@@ -16,9 +16,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - { app: hghub, run: '51929351489', exe: HGhub.exe, window: true }
-        - { app: multifunplayer, run: '51932480592', exe: MultiFunPlayer.exe, window: true }
-        - { app: doomretro, run: '51932647708', exe: doomretro.exe, window: true }
         - { app: omniget, run: '51929351591', exe: omniget.exe, window: true }
     steps:
     - name: Get the build
@@ -26,7 +23,11 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
-        gh run download ${{ matrix.run }} -R ${{ github.repository }} -D files
+        New-Item -ItemType Directory files | Out-Null
+        if ('${{ matrix.app }}' -eq 'omniget') {
+          # This job saves the EXE itself, not a ZIP.
+          cmd /c "gh api repos/${{ github.repository }}/actions/artifacts/17905934296/zip > files\omniget.exe"
+        } else { gh run download ${{ matrix.run }} -R ${{ github.repository }} -D files }
         # The self-contained ZIP doesn't need .NET on the machine.
         Get-ChildItem files -Recurse -Filter *.zip | Sort-Object Length -Descending | Select-Object -First 1 | ForEach-Object { Expand-Archive $_.FullName files/app }
         Get-ChildItem files -Recurse -File | Select-Object -First 15 FullName, Length | Format-Table -AutoSize
