@@ -1,4 +1,4 @@
-# szTheory/exifcleaner at cb145f5f6af3. The commands are the project's own. Only the patch comes from `portwright suggest`.
+# szTheory/exifcleaner at cb145f5f6af3. The commands and the tests are the project's own. Only the patch comes from `portwright suggest`.
 name: exifcleaner
 'on':
   workflow_dispatch:
@@ -9,8 +9,8 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: windows-latest
-    timeout-minutes: 90
+    runs-on: windows-2025
+    timeout-minutes: 60
     steps:
     - uses: actions/checkout@v4
       with:
@@ -25,16 +25,60 @@ jobs:
     - uses: actions/setup-node@v4
       with:
         node-version: '22'
-    - name: Install
-      run: yarn install --frozen-lockfile
-    - name: Build
-      run: yarn packwin
+    - run: yarn install --frozen-lockfile
+    - run: yarn packwin
+    - uses: actions/upload-artifact@v4
+      with:
+        name: installer
+        path: dist/*.exe
+        retention-days: 7
+  test:
+    needs: build
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: szTheory/exifcleaner
+        ref: cb145f5f6af33282485e45b4ed6abaf175b567c9
+        persist-credentials: false
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+    - run: yarn install --frozen-lockfile
+    - uses: actions/download-artifact@v4
+      with:
+        name: installer
+        path: dist
+    - name: Install the app
+      id: install
+      shell: pwsh
+      run: |
+        Get-ChildItem dist | Format-Table Name, Length
+        $app = ./scripts/smoke/install-windows.ps1 -DistDir dist
+        "executable=$app" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+        "folder=$(Split-Path $app)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+    - name: Is the installed app Arm64?
+      uses: kim-fung/portwright@v0.7.0
+      with:
+        path: ${{ steps.install.outputs.executable }}
+    - name: What else is installed
+      if: always()
+      uses: kim-fung/portwright@v0.7.0
+      with:
+        path: ${{ steps.install.outputs.folder }}
+        main: ExifCleaner.exe
+        fail: false
+    - name: The project's own tests of the installed app
+      env:
+        EXIFCLEANER_PACKAGED_APP: ${{ steps.install.outputs.executable }}
+      run: yarn test:smoke
     - uses: actions/upload-artifact@v4
       if: always()
       with:
-        name: app
+        name: test-results
         path: |
-          dist/**/*arm64*.exe
-          **/win-arm64-unpacked/**
-          !**/node_modules/**/node_modules/**
+          playwright-report/
+          test-results/
+        if-no-files-found: ignore
         retention-days: 7
