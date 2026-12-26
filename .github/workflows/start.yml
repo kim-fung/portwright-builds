@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - { app: pi-desktop, run: '51935860859', exe: PI-Desktop.exe, window: true }
+        - { app: tinta, run: '51934311664', exe: bib_tests.exe, window: true }
     steps:
     - name: Get the build
       shell: pwsh
