@@ -37,11 +37,15 @@ jobs:
 
         python -m pip install --upgrade pip
 
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
         # Windows build uses onnxruntime-windowsml (DirectML GPU acceleration + optional Windows ML vendor EPs).
 
         # See requirements-windows.txt.
 
         pip install -r requirements-windows.txt
+
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
         pip install pyinstaller pytest
 

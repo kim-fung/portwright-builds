@@ -524,5 +524,25 @@
    "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
    "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
   ]
+ },
+ {
+  "repo": "SanjaySoniLV/ProjectKestrel",
+  "group": "C/C++",
+  "commit": "ea5c87bae89e73b7ebdd70596f563a08d1aecc72",
+  "workflow": "projectkestrel",
+  "round": 6,
+  "patch": false,
+  "left_out": [
+   "Generate build attestation",
+   "Register build with worker"
+  ],
+  "notes": [
+   "The copy has the same permissions and secrets as build-installer. Remove the ones that it doesn't need.",
+   "The copy stops when an installation in `Create venv and install dependencies` fails. Without that, PowerShell goes on, and the job can finish with an app that lacks its packages.",
+   "Add a step with `kim-fung/portwright` before the job saves the app, and give it the folder, ZIP or EXE as `path`. It stops the job when the app isn't Arm64.",
+   "The copy uses Python 3.11, the oldest version for Windows Arm64. Check that your packages work with it.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
  }
 ]
