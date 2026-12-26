@@ -1,0 +1,56 @@
+# rtr46/meikipop at 91734954a5d0. The job build-windows-arm64 is what `portwright suggest --ci` writes for .github/workflows/build-windows.yml.
+name: meikipop
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/meikipop.yml
+permissions:
+  contents: read
+jobs:
+  build-windows-arm64:
+    runs-on: windows-11-arm
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: rtr46/meikipop
+        ref: 91734954a5d0cb1aa775db910389ea35bfc0d566
+        persist-credentials: false
+    - name: set up python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.13'
+        architecture: arm64
+    - name: install dependencies
+      run: 'python -m pip install --upgrade pip
+
+        pip install -e .
+
+        pip install pyinstaller
+
+        '
+    - name: clean previous builds
+      run: 'rmdir build -r -force -ErrorAction SilentlyContinue || true
+
+        rmdir dist -r -force -ErrorAction SilentlyContinue || true
+
+        '
+    - name: build with pyinstaller (windows)
+      run: pyinstaller meikipop.win.arm64.spec
+    - name: build windows archive
+      run: powershell -Command "Compress-Archive -Path dist/meikipop.exe -DestinationPath dist/meikipop.windows.arm64.zip"
+    - name: Check that the app is Arm64
+      uses: kim-fung/portwright@25b80d48aa161cf9927598d4afe0d87666c3c9ed
+      with:
+        path: dist/meikipop.windows.arm64.zip
+        fail: false
+    - name: upload windows artifact
+      id: upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: meikipop-windows-arm64
+        path: dist/meikipop.windows.arm64.zip
+        retention-days: 7
+    permissions:
+      contents: read
+    timeout-minutes: 90

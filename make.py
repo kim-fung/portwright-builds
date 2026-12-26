@@ -6,10 +6,13 @@ sys.path.insert(0, sys.argv[1])
 import portwright.suggest as suggest
 from portwright.frameworks import workflow_suggest as workflow
 
-LIMIT = {'C/C++': 3, '.NET': 2, 'Python': 2, 'Rust/Tauri': 2, 'Go': 1}
+# The first round took a few apps per language. The second one takes all that are left.
+ROUND = int(sys.argv[4]) if len(sys.argv) > 4 else 1
+LIMIT = {'C/C++': 3, '.NET': 2, 'Python': 2, 'Rust/Tauri': 2, 'Go': 1} if ROUND == 1 else dict.fromkeys(('C/C++', '.NET', 'Python', 'Rust/Tauri', 'Go'), 99)
 SKIP = {'indiff/qttabbar'}  # Windows Defender blocks its download.
-here, seen, taken, notes = pathlib.Path(__file__).parent, {}, {}, []
+here, seen, taken, notes = pathlib.Path(__file__).resolve().parent, {}, {}, []
 original = workflow.suggest
+done = {note['repo'] for note in json.loads((here / 'apps.json').read_text(encoding='utf-8'))} if ROUND > 1 else set()
 
 def spy(*args, **options):
     seen['result'] = original(*args, **options)
@@ -22,7 +25,7 @@ for module in (workflow, suggest):
 
 for app in json.loads(pathlib.Path(sys.argv[3]).read_text(encoding='utf-8')):
     repo, group = app['repo'], app['group']
-    if app['class'] != 'add-target' or group not in LIMIT or repo in SKIP or taken.get(group, 0) >= LIMIT[group]:
+    if app['class'] != 'add-target' or group not in LIMIT or repo in SKIP | done or taken.get(group, 0) >= LIMIT[group]:
         continue
     seen.clear()
     try:
@@ -36,8 +39,18 @@ for app in json.loads(pathlib.Path(sys.argv[3]).read_text(encoding='utf-8')):
     added = [name for name in new['jobs'] if name not in old['jobs']]
     if not added or new['jobs'][added[0]].get('needs'):
         continue
+    if 'inputs.' in str(new['jobs'][added[0]].get('if', '')):
+        continue  # Someone has to choose options to start it.
     job, left_out = new['jobs'][added[0]], []
     taken[group] = taken.get(group, 0) + 1
+    name, patch = repo.split('/')[1].lower(), ''
+    if ROUND > 1:
+        # A developer would make the change to the project first.
+        try:
+            plain = suggest.suggest(str(pathlib.Path(sys.argv[2], repo.replace('/', '__'))))
+            patch = plain['diff'] if not plain['path'].startswith('.github/') else ''
+        except (ValueError, LookupError, OSError):
+            pass
     steps = []
     for step in job['steps']:
         text, uses = json.dumps(step), step.get('uses', '')
@@ -49,6 +62,12 @@ for app in json.loads(pathlib.Path(sys.argv[3]).read_text(encoding='utf-8')):
         if uses.startswith('actions/upload-artifact@'):
             step.setdefault('with', {})['retention-days'] = 7
         steps.append(step)
+        if patch and uses.startswith('actions/checkout@') and step['with'].get('repository') == repo:
+            (here / 'patches').mkdir(exist_ok=True)
+            (here / 'patches' / f'{name}.patch').write_text(patch, encoding='utf-8', newline='\n')
+            steps.append({'name': 'Change that Portwright suggests for the project', 'shell': 'bash',
+                          'run': f'curl -fsSL "https://raw.githubusercontent.com/kim-fung/portwright-builds/${{{{ github.sha }}}}/patches/{name}.patch" -o "$RUNNER_TEMP/arm64.patch"\n'
+                                 'git apply --ignore-whitespace --verbose "$RUNNER_TEMP/arm64.patch"\n'})
     job.update(steps=steps, permissions={'contents': 'read'})
     job.setdefault('timeout-minutes', 90)
     job.pop('environment', None)
@@ -60,7 +79,6 @@ for app in json.loads(pathlib.Path(sys.argv[3]).read_text(encoding='utf-8')):
     job = json.loads(re.sub(r'(?<![\w])GITHUB_REF(_NAME)?(?!\w)', r'PROJECT_REF\1', text))
     if 'PROJECT_REF' in text or re.search(r'GITHUB_REF', text):
         job['env'] = {**job.get('env', {}), 'PROJECT_REF_NAME': tag, 'PROJECT_REF': f'refs/tags/{tag}'}
-    name = repo.split('/')[1].lower()
     file = here / '.github' / 'workflows' / f'{name}.yml'
     content = {'name': name, 'on': {'workflow_dispatch': None, 'push': {'paths': [f'.github/workflows/{name}.yml']}}, 'permissions': {'contents': 'read'}}
     content |= {key: new[key] for key in ('env', 'defaults') if key in new}
@@ -68,7 +86,8 @@ for app in json.loads(pathlib.Path(sys.argv[3]).read_text(encoding='utf-8')):
     head = f'# {repo} at {app["commit"][:12]}. The job {added[0]} is what `portwright suggest --ci` writes for {path}.\n'
     head += f'# Left out here, because they publish something or need secrets: {", ".join(left_out)}\n' if left_out else ''
     file.write_text(head + yaml.safe_dump(content, sort_keys=False, allow_unicode=True, width=1000), encoding='utf-8', newline='\n')
-    notes.append({'repo': repo, 'group': group, 'commit': app['commit'], 'workflow': name, 'left_out': left_out, 'notes': seen['result']['steps']})
-(here / 'apps.json').write_text(json.dumps(notes, indent=1, ensure_ascii=False) + '\n', encoding='utf-8', newline='\n')
+    notes.append({'repo': repo, 'group': group, 'commit': app['commit'], 'workflow': name, 'round': ROUND, 'patch': bool(patch), 'left_out': left_out, 'notes': seen['result']['steps']})
+before = json.loads((here / 'apps.json').read_text(encoding='utf-8')) if ROUND > 1 else []
+(here / 'apps.json').write_text(json.dumps(before + notes, indent=1, ensure_ascii=False) + '\n', encoding='utf-8', newline='\n')
 for note in notes:
-    print(note['group'], note['repo'], note['left_out'])
+    print(note['group'], note['repo'], 'patch' if note['patch'] else '', note['left_out'])

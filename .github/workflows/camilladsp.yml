@@ -1,0 +1,56 @@
+# HEnquist/camilladsp at 4378c9d0973b. The job windows-arm64 is what `portwright suggest --ci` writes for .github/workflows/publish.yml.
+# Left out here, because they publish something or need secrets: Upload binaries to release, Upload binary with ASIO backend to release
+name: camilladsp
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/camilladsp.yml
+permissions:
+  contents: read
+jobs:
+  windows-arm64:
+    name: Windows (Arm64)
+    runs-on: windows-11-arm
+    steps:
+    - name: Checkout sources
+      uses: actions/checkout@v5
+      with:
+        repository: HEnquist/camilladsp
+        ref: 4378c9d0973b8fffbc95bc2d0e37c0807a44ed48
+        persist-credentials: false
+    - name: Install stable toolchain
+      uses: dtolnay/rust-toolchain@stable
+    - name: Build
+      run: cargo build --release
+    - name: Compress
+      run: powershell Compress-Archive target/release/camilladsp.exe camilladsp.zip
+    - name: Check that this app is Arm64
+      uses: kim-fung/portwright@25b80d48aa161cf9927598d4afe0d87666c3c9ed
+      with:
+        path: camilladsp.zip
+        fail: false
+    - name: Upload binary artifact
+      uses: actions/upload-artifact@v6
+      with:
+        name: camilladsp-windows-arm64
+        path: camilladsp.zip
+        retention-days: 7
+    - name: Build with ASIO backend
+      run: cargo build --release --features asio-backend
+    - name: Compress with ASIO backend
+      run: powershell Compress-Archive target/release/camilladsp.exe camilladsp-asio.zip
+    - name: Check that this app is Arm64
+      uses: kim-fung/portwright@25b80d48aa161cf9927598d4afe0d87666c3c9ed
+      with:
+        path: camilladsp-asio.zip
+        fail: false
+    - name: Upload binary artifact with ASIO backend
+      uses: actions/upload-artifact@v6
+      with:
+        name: camilladsp-windows-asio-arm64
+        path: camilladsp-asio.zip
+        retention-days: 7
+    permissions:
+      contents: read
+    timeout-minutes: 90

@@ -1,0 +1,110 @@
+# rust-av/Av1an at e74c3e23f09a. The job build-arm64 is what `portwright suggest --ci` writes for .github/workflows/windows-build.yml.
+name: av1an
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/av1an.yml
+permissions:
+  contents: read
+jobs:
+  build-arm64:
+    runs-on: windows-11-arm
+    env:
+      CARGO_INCREMENTAL: 0
+      FFMS_LIB_DIR: C:\ffms2\arm64
+      FFMS_INCLUDE_DIR: C:\ffms2\include
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        fetch-depth: 0
+        ref: e74c3e23f09a696107345876ba256edecd34ab23
+        persist-credentials: false
+        repository: rust-av/Av1an
+    - name: NASM setup
+      uses: ilammy/setup-nasm@72793074d3c8cdda771dba85f6deafe00623038b
+      with:
+        from-source: false
+    - name: Zig setup
+      uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+      with:
+        version: 0.16.0
+    - name: Install uv
+      uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+      with:
+        python-version: 3.14
+        activate-environment: true
+    - name: VapourSynth Python package installation
+      run: 'uv pip install vapoursynth==79
+
+        vapoursynth config
+
+        "VSSCRIPT_PATH=$(vapoursynth get-vsscript)" >> "$env:GITHUB_ENV"
+
+        '
+    - name: FFMS2 installation
+      run: "curl.exe -fL -o ffms2.7z \"https://github.com/FFMS/ffms2/releases/download/5.0/ffms2-5.0-msvc.7z\"\nif ($LASTEXITCODE -ne 0) { throw 'FFMS2 download failed.' }\n$pin = (Get-Content .github/.env | Where-Object { $_ -match '^FFMS2_SHA256=' }) -replace '^FFMS2_SHA256=', ''\nif ($pin -notmatch '^[0-9a-f]{64}$' -or (Get-FileHash -Algorithm SHA256 ffms2.7z).Hash -ne $pin) {\n  throw 'FFMS2 SHA-256 mismatch or missing pin; refusing extraction.'\n}\n7z x ffms2.7z\nif ($LASTEXITCODE -ne 0) { throw 'FFMS2 extraction failed.' }\nMove-Item -Path \"ffms2-5.0-msvc\" -Destination \"C:\\ffms2\"\n"
+    - name: Install Rust stable
+      uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+      with:
+        toolchain: stable
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+    - name: Stage native libraries
+      shell: pwsh
+      run: ./.github/scripts/stage-native-libs.ps1 -StageDir target/release
+    - name: Record the native library search paths
+      shell: pwsh
+      run: '"VSHIP_PLUGIN_PATH=$env:GITHUB_WORKSPACE\target\release" >> "$env:GITHUB_ENV"
+
+        "VMAF_MODEL_PATH=$env:GITHUB_WORKSPACE\target\release\model" >> "$env:GITHUB_ENV"
+
+        "FMETRICS_LIB_DIR=$env:GITHUB_WORKSPACE\target\release" >> "$env:GITHUB_ENV"
+
+        '
+    - name: Condor build
+      run: cargo build --release --bin av1an
+    - name: Generate configuration schema
+      shell: pwsh
+      run: cargo run --release --bin generate-schema > california-condor/configuration.schema.json
+    - name: Package the release archive
+      shell: pwsh
+      run: ./.github/scripts/package-release.ps1
+    - name: Verify clean-extracted Windows runtime bundle
+      shell: pwsh
+      timeout-minutes: 10
+      run: '# The executable fixtures use only stdlib; the Bash policy harness stays on Linux.
+
+        Push-Location .github/scripts/tests
+
+        python -B -m unittest -v integration.test_verify_windows_bundle.VerifyWindowsBundleTests.test_archive_rejects_missing_empty_and_wrong_relative_entries unit.test_verify_windows_bundle.VerifyWindowsBundleTests.test_import_names_parses_normal_and_delay_imports_and_rejects_unrecognized_output unit.test_verify_windows_bundle.VerifyWindowsBundleTests.test_import_policy_requires_bundled_runtime_dependencies_and_rejects_unknown_dlls unit.test_verify_windows_bundle.VerifyWindowsBundleTests.test_import_policy_allows_vulkan_only_for_libvship_and_accepts_windows_inbox_dlls integration.test_native_installers.NativeInstallerTests.test_windows_vship_candidate_discovery_and_verified_downloads_preserve_existing_bytes integration.test_native_installers.NativeInstallerTests.test_windows_fmetrics_fetches_exact_detached_commit_and_applies_portability_patch_before_build integration.test_native_installers.NativeInstallerTests.test_windows_fmetrics_invalid_or_unreachable_commit_never_builds integration.test_native_installers.NativeInstallerTests.test_windows_fmetrics_wrong_or_missing_upstream_ancestry_never_fetches_dependencies
+        integration.test_native_installers.NativeInstallerTests.test_windows_fmetrics_missing_or_inapplicable_patch_never_compiles integration.test_native_installers.NativeInstallerTests.test_windows_requires_exact_zig_before_fetch integration.test_native_installers.NativeInstallerTests.test_windows_installers_owned_scratch_survives_failures_retry_and_creation_collisions integration.test_native_installers.NativeInstallerTests.test_windows_fmetrics_preserves_old_pid_checkout
+
+        if ($LASTEXITCODE -ne 0) { throw ''Offline release contracts failed.'' }
+
+        python -B -m unittest -v integration.test_native_installers.NativeInstallerTests.test_windows_missing_archive_never_uses_newer_index integration.test_native_installers.NativeInstallerTests.test_windows_vmaf_missing_or_invalid_package_digest_refuses_before_download_or_unpack integration.test_native_installers.NativeInstallerTests.test_windows_package_hash_precedes_unpack
+
+        if ($LASTEXITCODE -ne 0) { throw ''Offline pinned Windows package contracts failed.'' }
+
+        Pop-Location
+
+        $readobj = Join-Path $env:ProgramFiles ''LLVM/bin/llvm-readobj.exe''
+
+        if (-not (Test-Path $readobj -PathType Leaf)) { throw ''Runner prerequisite llvm-readobj is missing.'' }
+
+        python -B ./.github/scripts/verify-windows-bundle.py target/av1an-windows-arm64.zip --native --readobj $readobj
+
+        if ($LASTEXITCODE -ne 0) { throw ''Native Windows archive smoke failed.'' }
+
+        '
+    - name: Stage the release assets
+      shell: pwsh
+      run: python -B .github/scripts/coordinate-release.py stage windows
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: av1an-windows-arm64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: dist/
+        retention-days: 7
+        if-no-files-found: error
+    permissions:
+      contents: read
+    timeout-minutes: 90

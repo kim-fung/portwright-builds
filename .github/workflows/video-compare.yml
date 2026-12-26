@@ -1,0 +1,119 @@
+# pixop/video-compare at c0656fea00ae. The job build-windows-arm64 is what `portwright suggest --ci` writes for .github/workflows/build.yml.
+name: video-compare
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/video-compare.yml
+permissions:
+  contents: read
+jobs:
+  build-windows-arm64:
+    runs-on: windows-11-arm
+    permissions:
+      contents: read
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v6
+      with:
+        repository: pixop/video-compare
+        ref: c0656fea00ae598b1419dae4ed9925e8f9e5f958
+        persist-credentials: false
+    - name: Setup MSYS2 (MINGW64)
+      uses: msys2/setup-msys2@v2
+      with:
+        msystem: MINGW64
+        suppress-deprecation-warnings: msystem-mingw64
+        release: true
+        update: true
+        install: mingw-w64-clang-aarch64-gcc mingw-w64-clang-aarch64-make mingw-w64-clang-aarch64-binutils mingw-w64-clang-aarch64-ntldd wget unzip tar p7zip
+    - name: Download FFmpeg
+      shell: msys2 {0}
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: 'set -euxo pipefail
+
+        ./download_and_extract_windows_deps.sh ffmpeg
+
+        '
+    - name: Download SDL2
+      shell: msys2 {0}
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: 'set -euxo pipefail
+
+        ./download_and_extract_windows_deps.sh sdl2
+
+        '
+    - name: Download SDL2_ttf
+      shell: msys2 {0}
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: 'set -euxo pipefail
+
+        ./download_and_extract_windows_deps.sh sdl2_ttf
+
+        '
+    - name: Build
+      shell: msys2 {0}
+      run: 'set -euxo pipefail
+
+        mingw32-make -j$(nproc)
+
+        '
+    - name: Copy runtime DLLs
+      shell: msys2 {0}
+      run: "set -euxo pipefail\n\nntldd -R video-compare.exe | \\\n  awk '/mingw64/ {print $1}' | \\\n  sort -u | \\\n  while read dll; do\n    cp -f \"/mingw64/bin/$dll\" .\n  done\n"
+    - name: Run unit tests
+      shell: msys2 {0}
+      run: 'set -euxo pipefail
+
+        mingw32-make check
+
+        '
+    - name: Verify build output
+      shell: powershell
+      run: "if (Test-Path \"video-compare.exe\") {\n  $file = Get-Item \"video-compare.exe\"\n  Write-Host \"Build successful!\"\n  Write-Host \"File: $($file.Name)\"\n  Write-Host \"Size: $([math]::Round($file.Length / 1MB, 2)) MB\"\n  Write-Host \"Date: $($file.LastWriteTime)\"\n} else {\n  Write-Error \"Build failed: video-compare.exe not found\"\n  exit 1\n}\n"
+    - name: Strip executable
+      shell: msys2 {0}
+      run: 'set -euxo pipefail
+
+        strip video-compare.exe
+
+        '
+    - name: Verify FFmpeg source manifest
+      shell: msys2 {0}
+      run: 'set -euxo pipefail
+
+        test -s licenses/FFMPEG-SOURCE.txt
+
+        grep -q ''^Source and build information for the bundled FFmpeg libraries'' licenses/FFMPEG-SOURCE.txt
+
+        grep -q ''^Gyan release version:'' licenses/FFMPEG-SOURCE.txt
+
+        grep -q ''^FFmpeg upstream commit:'' licenses/FFMPEG-SOURCE.txt
+
+        grep -q ''^FFmpeg upstream archive:'' licenses/FFMPEG-SOURCE.txt
+
+        grep -q ''^Bundled shared-build archive:'' licenses/FFMPEG-SOURCE.txt
+
+        grep -q ''^Archive SHA-256:'' licenses/FFMPEG-SOURCE.txt
+
+        '
+    - name: Upload build artifacts
+      uses: actions/upload-artifact@v7
+      with:
+        name: video-compare-windows-arm64
+        path: 'video-compare.exe
+
+          *.dll
+
+          README.md
+
+          LICENSE.md
+
+          licenses/
+
+          '
+        retention-days: 7
+    timeout-minutes: 90

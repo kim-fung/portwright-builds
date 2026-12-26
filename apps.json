@@ -159,5 +159,121 @@
    "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
    "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
   ]
+ },
+ {
+  "repo": "pixop/video-compare",
+  "group": "C/C++",
+  "commit": "c0656fea00ae598b1419dae4ed9925e8f9e5f958",
+  "workflow": "video-compare",
+  "round": 2,
+  "patch": false,
+  "left_out": [],
+  "notes": [
+   "Check download_and_extract_windows_deps.sh. The job uses it, and it mentions x64, for example in download_and_extract_windows_deps.sh, line 416: `grep -m1 -oE \"https://[^\\\"]+/${file_name}-[^\\\"]+-win32-x64\\\\.zip\" <<< \"$release_data\" || true`.",
+   "The job uses GCC, which has no stable version for Windows Arm64. Build with Visual Studio or llvm-mingw instead.",
+   "Add a step with `kim-fung/portwright` before the job saves the app, and give it the folder, ZIP or EXE as `path`. It stops the job when the app isn't Arm64.",
+   "The job release-windows waits for build-windows. Add build-windows-arm64 to its `needs` where the Arm64 files are needed. If the files go to a release, give each one its own name, or the Arm64 file can replace the x64 file.",
+   "MSYS2 needs its CLANGARM64 packages. Check that each one exists.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
+ },
+ {
+  "repo": "bradharding/doomretro",
+  "group": "C/C++",
+  "commit": "48d18ab922979fb2e9709ddbf1750a20a155b3a3",
+  "workflow": "doomretro",
+  "round": 2,
+  "patch": true,
+  "left_out": [],
+  "notes": [
+   "Make the change that `suggest` gives without --ci first. This job builds the project as it is, so on its own it may give you an x64 app.",
+   "The copy uses arm64-windows-static-release.cmake, which the project doesn't have yet. Make it from x64-windows-static-release.cmake.",
+   "Add a step with `kim-fung/portwright` before the job saves the app, and give it the folder, ZIP or EXE as `path`. It stops the job when the app isn't Arm64.",
+   "The job build-windows builds for Windows too, and may need the same change.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
+ },
+ {
+  "repo": "Yoooi0/MultiFunPlayer",
+  "group": ".NET",
+  "commit": "36c08fbb99ac9398a63ff1cca1bbf68cd2228a94",
+  "workflow": "multifunplayer",
+  "round": 2,
+  "patch": false,
+  "left_out": [],
+  "notes": [
+   "Make the change that `suggest` gives without --ci first. This job builds the project as it is, so on its own it may give you an x64 app.",
+   "The copy leaves out `Create Release`, because two jobs would then publish or announce the same version twice. If your release needs the Arm64 file, let the job publish collect it.",
+   "The copy doesn't save the app now. Add a step with `actions/upload-artifact`.",
+   "Add a step with `kim-fung/portwright` before the job saves the app, and give it the folder, ZIP or EXE as `path`. It stops the job when the app isn't Arm64.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
+ },
+ {
+  "repo": "Breakthrough/PySceneDetect",
+  "group": "Python",
+  "commit": "889a6e7e1128b263186bad2ca2a0b78c7d6c672e",
+  "workflow": "pyscenedetect",
+  "round": 2,
+  "patch": false,
+  "left_out": [],
+  "notes": [
+   "The job checks `dist/scenedetect` with Portwright before it saves the app. For now, that step only warns. Remove `fail: false` after one good run, and the job stops when the app isn't Arm64. If there are several EXE files, add `main` to the step.",
+   "The job test waits for build. Add build-arm64 to its `needs` where the Arm64 files are needed. If the files go to a release, give each one its own name, or the Arm64 file can replace the x64 file.",
+   "The job sets up Python. Python for Windows Arm64 starts at version 3.11.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
+ },
+ {
+  "repo": "rtr46/meikipop",
+  "group": "Python",
+  "commit": "91734954a5d0cb1aa775db910389ea35bfc0d566",
+  "workflow": "meikipop",
+  "round": 2,
+  "patch": false,
+  "left_out": [],
+  "notes": [
+   "The copy uses meikipop.win.arm64.spec, which the project doesn't have yet. Make it from meikipop.win.x64.spec.",
+   "The job checks `dist/meikipop.windows.arm64.zip` with Portwright before it saves the app. For now, that step only warns. Remove `fail: false` after one good run, and the job stops when the app isn't Arm64. If there are several EXE files, add `main` to the step.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
+ },
+ {
+  "repo": "rust-av/Av1an",
+  "group": "Rust/Tauri",
+  "commit": "e74c3e23f09a696107345876ba256edecd34ab23",
+  "workflow": "av1an",
+  "round": 2,
+  "patch": false,
+  "left_out": [],
+  "notes": [
+   "Check .github/scripts/coordinate-release.py, .github/scripts/package-release.ps1, .github/scripts/stage-native-libs.ps1 and others. The job uses them, and they mention x64, for example in .github/scripts/coordinate-release.py, line 48: `archive = directory / f\"av1an-{platform}-x64.zip\"`.",
+   "Add a step with `kim-fung/portwright` before the job saves the app, and give it the folder, ZIP or EXE as `path`. It stops the job when the app isn't Arm64.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
+ },
+ {
+  "repo": "HEnquist/camilladsp",
+  "group": "Rust/Tauri",
+  "commit": "4378c9d0973b8fffbc95bc2d0e37c0807a44ed48",
+  "workflow": "camilladsp",
+  "round": 2,
+  "patch": false,
+  "left_out": [
+   "Upload binaries to release",
+   "Upload binary with ASIO backend to release"
+  ],
+  "notes": [
+   "The job sends files to a release. Give the Arm64 file its own name, or it can replace the x64 file. camilladsp.zip is the same for both.",
+   "The job checks `camilladsp.zip`, `camilladsp-asio.zip` with Portwright before it saves the app. For now, that step only warns. Remove `fail: false` after one good run, and the job stops when the app isn't Arm64. If there are several EXE files, add `main` to the step.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
  }
 ]
