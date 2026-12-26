@@ -12,7 +12,9 @@ LIMIT = {'C/C++': 3, '.NET': 2, 'Python': 2, 'Rust/Tauri': 2, 'Go': 1} if ROUND 
 SKIP = {'indiff/qttabbar'}  # Windows Defender blocks its download.
 here, seen, taken, notes = pathlib.Path(__file__).resolve().parent, {}, {}, []
 original = workflow.suggest
-done = {note['repo'] for note in json.loads((here / 'apps.json').read_text(encoding='utf-8'))} if ROUND > 1 else set()
+# Later rounds build the named apps again, with a newer Portwright.
+again = set(sys.argv[5:])
+done = {note['repo'] for note in json.loads((here / 'apps.json').read_text(encoding='utf-8'))} if ROUND == 2 else set()
 
 def spy(*args, **options):
     seen['result'] = original(*args, **options)
@@ -25,7 +27,7 @@ for module in (workflow, suggest):
 
 for app in json.loads(pathlib.Path(sys.argv[3]).read_text(encoding='utf-8')):
     repo, group = app['repo'], app['group']
-    if app['class'] != 'add-target' or group not in LIMIT or repo in SKIP | done or taken.get(group, 0) >= LIMIT[group]:
+    if app['class'] != 'add-target' or group not in LIMIT or repo in SKIP | done or again and repo.split('/')[1].lower() not in again or taken.get(group, 0) >= LIMIT[group]:
         continue
     seen.clear()
     try:

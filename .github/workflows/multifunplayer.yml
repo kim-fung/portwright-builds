@@ -30,13 +30,13 @@ jobs:
       id: gitversion
       uses: gittools/actions/gitversion/execute@v1.1.1
     - name: Install Dependencies
-      run: dotnet restore
+      run: dotnet restore -p:RuntimeIdentifier=win-arm64
     - name: Test
-      run: dotnet test --configuration Release
+      run: dotnet test -p:RuntimeIdentifier=win-arm64 --configuration Release
     - name: Build Framework Dependent
-      run: dotnet publish --self-contained false --configuration Release --property:PublishDir=.\bin\Release\win-arm64\publish\framework-dependent
+      run: dotnet publish -p:RuntimeIdentifier=win-arm64 --self-contained false --configuration Release --property:PublishDir=.\bin\Release\win-arm64\publish\framework-dependent
     - name: Build Self Contained
-      run: dotnet publish --self-contained true --configuration Release --property:PublishDir=.\bin\Release\win-arm64\publish\self-contained
+      run: dotnet publish -p:RuntimeIdentifier=win-arm64 --self-contained true --configuration Release --property:PublishDir=.\bin\Release\win-arm64\publish\self-contained
     - name: Setup NetBeauty
       run: dotnet tool install --global nulastudio.nbeauty
     - name: Run NetBeauty

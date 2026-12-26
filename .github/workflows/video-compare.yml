@@ -22,7 +22,7 @@ jobs:
     - name: Setup MSYS2 (MINGW64)
       uses: msys2/setup-msys2@v2
       with:
-        msystem: MINGW64
+        msystem: CLANGARM64
         suppress-deprecation-warnings: msystem-mingw64
         release: true
         update: true
@@ -63,7 +63,7 @@ jobs:
         '
     - name: Copy runtime DLLs
       shell: msys2 {0}
-      run: "set -euxo pipefail\n\nntldd -R video-compare.exe | \\\n  awk '/mingw64/ {print $1}' | \\\n  sort -u | \\\n  while read dll; do\n    cp -f \"/mingw64/bin/$dll\" .\n  done\n"
+      run: "set -euxo pipefail\n\nntldd -R video-compare.exe | \\\n  awk '/clangarm64/ {print $1}' | \\\n  sort -u | \\\n  while read dll; do\n    cp -f \"/clangarm64/bin/$dll\" .\n  done\n"
     - name: Run unit tests
       shell: msys2 {0}
       run: 'set -euxo pipefail

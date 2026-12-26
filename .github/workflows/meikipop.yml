@@ -36,7 +36,7 @@ jobs:
 
         '
     - name: build with pyinstaller (windows)
-      run: pyinstaller meikipop.win.arm64.spec
+      run: pyinstaller meikipop.win.x64.spec
     - name: build windows archive
       run: powershell -Command "Compress-Archive -Path dist/meikipop.exe -DestinationPath dist/meikipop.windows.arm64.zip"
     - name: Check that the app is Arm64
