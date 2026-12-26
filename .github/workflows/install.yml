@@ -16,6 +16,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+        - { app: Notesnook 3.4.15, url: 'https://github.com/streetwriters/notesnook/releases/download/v3.4.15/notesnook_win_arm64.exe' }
+        - { app: Notesnook 3.4.2 (expected fine), url: 'https://github.com/streetwriters/notesnook/releases/download/v3.4.2/notesnook_win_arm64.exe' }
+        - { app: Aerial 1.4.2 (known broken), url: 'https://github.com/AerialWindows/Aerial/releases/download/v1.4.2/Aerial-Setup.exe' }
+        - { app: Aerial 2.1.0 (expected fine), url: 'https://github.com/AerialWindows/Aerial/releases/download/v2.1.0/Aerial-Setup.exe' }
         - { app: Notesnook combined, url: 'https://github.com/streetwriters/notesnook/releases/download/v3.4.15/notesnook_win.exe' }
         - { app: Open CoDesign 0.5.1, url: 'https://github.com/OpenCoworkAI/open-codesign/releases/download/v0.5.1/open-codesign-0.5.1-arm64-setup.exe' }
         - { app: DbGate 7.4.0, url: 'https://github.com/dbgate/dbgate/releases/download/v7.4.0/dbgate-7.4.0-win_arm64.exe' }
@@ -34,6 +38,7 @@ jobs:
         curl.exe -sfL --retry 5 $env:URL -o setup.exe
         "Setup SHA-256: $((Get-FileHash setup.exe).Hash.ToLower())"
         $places = "$env:LOCALAPPDATA\Programs", $env:ProgramFiles, ${env:ProgramFiles(x86)}
+        New-Item -ItemType Directory $places[0] -Force | Out-Null
         $before = Get-ChildItem $places -Directory | ForEach-Object FullName
         $setup = Start-Process .\setup.exe -ArgumentList '/S' -PassThru
         if (!$setup.WaitForExit(300000)) { 'The installer did not finish in 5 minutes'; $setup.Kill() } else { "Installer exit code: $($setup.ExitCode)" }
