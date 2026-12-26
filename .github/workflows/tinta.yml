@@ -42,6 +42,12 @@ jobs:
       id: version
       shell: bash
       run: echo "VERSION=${PROJECT_REF#refs/tags/v}" >> $GITHUB_OUTPUT
+    - name: Save the app (only in this repository)
+      uses: actions/upload-artifact@v4
+      with:
+        name: app
+        path: build/Release/*.exe
+        retention-days: 7
     permissions:
       contents: read
     timeout-minutes: 90

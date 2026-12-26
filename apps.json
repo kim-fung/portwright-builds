@@ -394,5 +394,40 @@
    "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
    "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
   ]
+ },
+ {
+  "repo": "oipoistar/tinta",
+  "group": "C/C++",
+  "commit": "701f96ef34a682b332cfc6ed7b21a384f9d8905f",
+  "workflow": "tinta",
+  "round": 3,
+  "patch": false,
+  "left_out": [
+   "Create Release"
+  ],
+  "notes": [
+   "The job sends files to a release. Give the Arm64 file its own name, or it can replace the x64 file. `tinta.exe is the same for both.",
+   "Add a step with `kim-fung/portwright` before the job saves the app, and give it the folder, ZIP or EXE as `path`. It stops the job when the app isn't Arm64.",
+   "The job store waits for build. Add build-arm64 to its `needs` where the Arm64 files are needed. If the files go to a release, give each one its own name, or the Arm64 file can replace the x64 file.",
+   "GitHub's Windows Arm64 machine has only Visual Studio 2026, so the copied job uses that version.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
+ },
+ {
+  "repo": "rtr46/meikipop",
+  "group": "Python",
+  "commit": "91734954a5d0cb1aa775db910389ea35bfc0d566",
+  "workflow": "meikipop",
+  "round": 3,
+  "patch": false,
+  "left_out": [],
+  "notes": [
+   "Check the copied line that still mentions x64 or x86, such as `run: pyinstaller meikipop.win.x64.spec`.",
+   "The copy stops when a command in `install dependencies` fails. Without that, PowerShell goes on, and the job can finish with an app that lacks its packages.",
+   "The job checks `dist/meikipop.windows.arm64.zip` with Portwright before it saves the app. For now, that step only warns. Remove `fail: false` after one good run, and the job stops when the app isn't Arm64. If there are several EXE files, add `main` to the step.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
  }
 ]
