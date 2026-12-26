@@ -1,0 +1,40 @@
+# szTheory/exifcleaner at cb145f5f6af3. The commands are the project's own. Only the patch comes from `portwright suggest`.
+name: exifcleaner
+'on':
+  workflow_dispatch:
+  push:
+    paths:
+    - .github/workflows/exifcleaner.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: szTheory/exifcleaner
+        ref: cb145f5f6af33282485e45b4ed6abaf175b567c9
+        persist-credentials: false
+    - name: Change that Portwright suggests for the project
+      shell: bash
+      run: |
+        curl -fsSL "https://raw.githubusercontent.com/kim-fung/portwright-builds/${{ github.sha }}/patches/exifcleaner.patch" -o "$RUNNER_TEMP/arm64.patch"
+        git apply --ignore-whitespace --verbose "$RUNNER_TEMP/arm64.patch"
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+    - name: Install
+      run: yarn install --frozen-lockfile
+    - name: Build
+      run: yarn packwin
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: app
+        path: |
+          dist/**/*arm64*.exe
+          **/win-arm64-unpacked/**
+          !**/node_modules/**/node_modules/**
+        retention-days: 7

@@ -1,0 +1,41 @@
+# vastsa/PI-Desktop at 19b0c77b0fbf. The commands are the project's own. Only the patch comes from `portwright suggest`.
+name: pi-desktop
+'on':
+  workflow_dispatch:
+  push:
+    paths:
+    - .github/workflows/pi-desktop.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: vastsa/PI-Desktop
+        ref: 19b0c77b0fbfcbeb0dfcc097019c06ef981153fd
+        persist-credentials: false
+    - name: Change that Portwright suggests for the project
+      shell: bash
+      run: |
+        curl -fsSL "https://raw.githubusercontent.com/kim-fung/portwright-builds/${{ github.sha }}/patches/pi-desktop.patch" -o "$RUNNER_TEMP/arm64.patch"
+        git apply --ignore-whitespace --verbose "$RUNNER_TEMP/arm64.patch"
+    - uses: pnpm/action-setup@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '24'
+    - name: Install
+      run: pnpm install --frozen-lockfile
+    - name: Build
+      run: pnpm --filter @pi-desktop/desktop run dist:win --arm64
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: app
+        path: |
+          apps/desktop/**/*.exe
+          **/win-arm64-unpacked/**
+          !**/node_modules/**/node_modules/**
+        retention-days: 7

@@ -1,0 +1,40 @@
+# Geoxor/Amethyst at 73bb10f38bb7. The commands are the project's own. Only the patch comes from `portwright suggest`.
+name: amethyst
+'on':
+  workflow_dispatch:
+  push:
+    paths:
+    - .github/workflows/amethyst.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: Geoxor/Amethyst
+        ref: 73bb10f38bb7ab37254962d1a4e2ff93fa7cc17b
+        persist-credentials: false
+    - name: Change that Portwright suggests for the project
+      shell: bash
+      run: |
+        curl -fsSL "https://raw.githubusercontent.com/kim-fung/portwright-builds/${{ github.sha }}/patches/amethyst.patch" -o "$RUNNER_TEMP/arm64.patch"
+        git apply --ignore-whitespace --verbose "$RUNNER_TEMP/arm64.patch"
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '24.20.0'
+    - name: Install
+      run: yarn install
+    - name: Build
+      run: yarn package
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: app
+        path: |
+          release/build/*
+          **/win-arm64-unpacked/**
+          !**/node_modules/**/node_modules/**
+        retention-days: 7

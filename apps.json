@@ -429,5 +429,46 @@
    "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
    "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
   ]
+ },
+ {
+  "repo": "szTheory/exifcleaner",
+  "group": "Electron",
+  "commit": "cb145f5f6af33282485e45b4ed6abaf175b567c9",
+  "workflow": "exifcleaner",
+  "round": 4,
+  "patch": true,
+  "left_out": [],
+  "notes": [
+   "Check the architecture of the packaged app with `portwright inspect`. Test separate helper processes too.",
+   "Launch the Arm64 app on a Windows on Arm device and try its main task."
+  ]
+ },
+ {
+  "repo": "Geoxor/Amethyst",
+  "group": "Electron",
+  "commit": "73bb10f38bb7ab37254962d1a4e2ff93fa7cc17b",
+  "workflow": "amethyst",
+  "round": 4,
+  "patch": true,
+  "left_out": [],
+  "notes": [
+   "Check the architecture of the packaged app with `portwright inspect`. Test separate helper processes too.",
+   "Launch the Arm64 app on a Windows on Arm device and try its main task.",
+   "Test an update on both x64 and Arm64, starting from an app version people already have installed."
+  ]
+ },
+ {
+  "repo": "vastsa/PI-Desktop",
+  "group": "Electron",
+  "commit": "19b0c77b0fbfcbeb0dfcc097019c06ef981153fd",
+  "workflow": "pi-desktop",
+  "round": 4,
+  "patch": true,
+  "left_out": [],
+  "notes": [
+   "Check the architecture of the packaged app with `portwright inspect`. Test separate helper processes too.",
+   "Launch the Arm64 app on a Windows on Arm device and try its main task.",
+   "Test an update on both x64 and Arm64, starting from an app version people already have installed."
+  ]
  }
 ]

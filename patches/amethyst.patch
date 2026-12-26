@@ -1,0 +1,12 @@
+--- a/package.json
++++ b/package.json
+@@ -195,7 +195,8 @@
+         {
+           "target": "nsis",
+           "arch": [
+-            "x64"
++            "x64",
++            "arm64"
+           ]
+         }
+       ]
