@@ -28,6 +28,12 @@ jobs:
     - name: Set release date
       shell: bash
       run: echo "RELEASE_DATE=$(date -u +%Y.%m.%d)" >> ${GITHUB_ENV}
+    - name: Save the app (only in this repository)
+      uses: actions/upload-artifact@v4
+      with:
+        name: app
+        path: dist/*
+        retention-days: 7
     permissions:
       contents: read
     timeout-minutes: 90

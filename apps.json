@@ -342,5 +342,40 @@
    "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
    "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
   ]
+ },
+ {
+  "repo": "Yoooi0/MultiFunPlayer",
+  "group": ".NET",
+  "commit": "36c08fbb99ac9398a63ff1cca1bbf68cd2228a94",
+  "workflow": "multifunplayer",
+  "round": 3,
+  "patch": false,
+  "left_out": [],
+  "notes": [
+   "Source/MultiFunPlayer/MultiFunPlayer.csproj, line 5, sets the runtime to win-x64. The copy asks for win-arm64 in its `dotnet` commands instead.",
+   "The copy leaves out `Create Release`, because two jobs would then publish or announce the same version twice. If your release needs the Arm64 file, let the job publish collect it.",
+   "The copy doesn't save the app now. Add a step with `actions/upload-artifact`.",
+   "Add a step with `kim-fung/portwright` before the job saves the app, and give it the folder, ZIP or EXE as `path`. It stops the job when the app isn't Arm64.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
+ },
+ {
+  "repo": "pyinstxtractor/pyinstxtractor-ng",
+  "group": "Python",
+  "commit": "1ed86ccc575cf10a42454a217e72540adf359f2e",
+  "workflow": "pyinstxtractor-ng",
+  "round": 3,
+  "patch": false,
+  "left_out": [
+   "Create Release"
+  ],
+  "notes": [
+   "The job sends files to a release. Give the Arm64 file its own name, or it can replace the x64 file. pyinstxtractor-ng.exe is the same for both.",
+   "Add a step with `kim-fung/portwright` before the job saves the app, and give it the folder, ZIP or EXE as `path`. It stops the job when the app isn't Arm64.",
+   "The copy uses Python 3.11, the oldest version for Windows Arm64. Check that your packages work with it.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
  }
 ]

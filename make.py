@@ -14,6 +14,8 @@ here, seen, taken, notes = pathlib.Path(__file__).resolve().parent, {}, {}, []
 original = workflow.suggest
 # Later rounds build the named apps again, with a newer Portwright.
 again = set(sys.argv[5:])
+# These jobs only send the app to a release. Save it here, so that it can be checked.
+SAVE = {'multifunplayer': '*.zip', 'pyinstxtractor-ng': 'dist/*', 'tinta': 'build/Release/*.exe', 'net-merge': 'dist/*', 'logexpert': 'bin/*.*'}
 done = {note['repo'] for note in json.loads((here / 'apps.json').read_text(encoding='utf-8'))} if ROUND == 2 else set()
 
 def spy(*args, **options):
@@ -70,6 +72,8 @@ for app in json.loads(pathlib.Path(sys.argv[3]).read_text(encoding='utf-8')):
             steps.append({'name': 'Change that Portwright suggests for the project', 'shell': 'bash',
                           'run': f'curl -fsSL "https://raw.githubusercontent.com/kim-fung/portwright-builds/${{{{ github.sha }}}}/patches/{name}.patch" -o "$RUNNER_TEMP/arm64.patch"\n'
                                  'git apply --ignore-whitespace --verbose "$RUNNER_TEMP/arm64.patch"\n'})
+    if name in SAVE:
+        steps.append({'name': 'Save the app (only in this repository)', 'uses': 'actions/upload-artifact@v4', 'with': {'name': 'app', 'path': SAVE[name], 'retention-days': 7}})
     job.update(steps=steps, permissions={'contents': 'read'})
     job.setdefault('timeout-minutes', 90)
     job.pop('environment', None)

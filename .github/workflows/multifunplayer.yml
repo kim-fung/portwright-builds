@@ -45,6 +45,12 @@ jobs:
       run: 7z a MultiFunPlayer-${{ steps.gitversion.outputs.semVer }}.zip .\Source\MultiFunPlayer\bin\Release\win-arm64\publish\framework-dependent\*
     - name: Pack Self Contained
       run: 7z a MultiFunPlayer-${{ steps.gitversion.outputs.semVer }}-SelfContained.$(dotnet --version).zip .\Source\MultiFunPlayer\bin\Release\win-arm64\publish\self-contained\*
+    - name: Save the app (only in this repository)
+      uses: actions/upload-artifact@v4
+      with:
+        name: app
+        path: '*.zip'
+        retention-days: 7
     permissions:
       contents: read
     timeout-minutes: 90
