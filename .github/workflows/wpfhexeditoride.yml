@@ -1,0 +1,47 @@
+# abbaye/WpfHexEditorIDE at d6527fab4c03. The job publish-arm64 is what `portwright suggest --ci` writes for .github/workflows/publish-package.yml.
+name: wpfhexeditoride
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/wpfhexeditoride.yml
+permissions:
+  contents: read
+jobs:
+  publish-arm64:
+    name: Pack + Publish — v0.6.5.8 (Arm64)
+    runs-on: windows-11-arm
+    steps:
+    - name: 📥 Checkout
+      uses: actions/checkout@v4
+      with:
+        repository: abbaye/WpfHexEditorIDE
+        ref: d6527fab4c03df76092d2d0cf05aa59aa47f07d9
+        persist-credentials: false
+    - name: 🔧 Setup .NET 8
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 8.x
+    - name: 🔍 Resolve package
+      id: resolve
+      shell: pwsh
+      run: "# Map PackageId → relative .csproj path\n$map = @{\n  'WpfColorPicker'                            = 'Sources/Controls/WpfHexEditor.ColorPicker/WpfHexEditor.ColorPicker.csproj'\n  'WpfTerminal'                               = 'Sources/Controls/WpfHexEditor.Terminal/WpfHexEditor.Terminal.csproj'\n  'WpfHexEditor.Core.BinaryAnalysis'          = 'Sources/Core/WpfHexEditor.Core.BinaryAnalysis/WpfHexEditor.Core.BinaryAnalysis.csproj'\n  'WpfHexEditor.Core.ByteProvider'            = 'Sources/Core/WpfHexEditor.Core.ByteProvider/WpfHexEditor.Core.ByteProvider.csproj'\n  'WpfHexEditor.Core.Decompiler'              = 'Sources/Core/WpfHexEditor.Core.Decompiler/WpfHexEditor.Core.Decompiler.csproj'\n  'WpfHexEditor.Docking.Core'                 = 'Sources/Docking/WpfHexEditor.Docking.Core/WpfHexEditor.Docking.Core.csproj'\n  'WpfDocking'                                = 'Sources/Docking/WpfHexEditor.Docking.Wpf/WpfHexEditor.Docking.Wpf.csproj'\n  'WpfHexEditor.Editor.AudioViewer'         \
+        \  = 'Sources/Editors/WpfHexEditor.Editor.AudioViewer/WpfHexEditor.Editor.AudioViewer.csproj'\n  'WpfCodeEditor'                             = 'Sources/Editors/WpfHexEditor.Editor.CodeEditor/WpfHexEditor.Editor.CodeEditor.csproj'\n  'WpfHexEditor.Editor.DiffViewer'            = 'Sources/Editors/WpfHexEditor.Editor.DiffViewer/WpfHexEditor.Editor.DiffViewer.csproj'\n  'WpfHexEditor.Editor.DisassemblyViewer'     = 'Sources/Editors/WpfHexEditor.Editor.DisassemblyViewer/WpfHexEditor.Editor.DisassemblyViewer.csproj'\n  'WpfHexEditor.Editor.DocumentEditor.Core'   = 'Sources/Editors/WpfHexEditor.Editor.DocumentEditor.Core/WpfHexEditor.Editor.DocumentEditor.Core.csproj'\n  'WpfHexEditor.Editor.DocumentEditor'        = 'Sources/Editors/WpfHexEditor.Editor.DocumentEditor/WpfHexEditor.Editor.DocumentEditor.csproj'\n  'WpfHexEditor.Editor.EntropyViewer'         = 'Sources/Editors/WpfHexEditor.Editor.EntropyViewer/WpfHexEditor.Editor.EntropyViewer.csproj'\n  'WpfHexEditor.Editor.ImageViewer' \
+        \          = 'Sources/Editors/WpfHexEditor.Editor.ImageViewer/WpfHexEditor.Editor.ImageViewer.csproj'\n  'WpfHexEditor.Editor.MarkdownEditor.Core'   = 'Sources/Editors/WpfHexEditor.Editor.MarkdownEditor.Core/WpfHexEditor.Editor.MarkdownEditor.Core.csproj'\n  'WpfHexEditor.Editor.MarkdownEditor'        = 'Sources/Editors/WpfHexEditor.Editor.MarkdownEditor/WpfHexEditor.Editor.MarkdownEditor.csproj'\n  'WpfHexEditor.Editor.ScriptEditor'          = 'Sources/Editors/WpfHexEditor.Editor.ScriptEditor/WpfHexEditor.Editor.ScriptEditor.csproj'\n  'WpfHexEditor.Editor.StructureEditor'       = 'Sources/Editors/WpfHexEditor.Editor.StructureEditor/WpfHexEditor.Editor.StructureEditor.csproj'\n  'WpfHexEditor.Editor.TextEditor'            = 'Sources/Editors/WpfHexEditor.Editor.TextEditor/WpfHexEditor.Editor.TextEditor.csproj'\n  'WpfHexEditor.Editor.TileEditor'            = 'Sources/Editors/WpfHexEditor.Editor.TileEditor/WpfHexEditor.Editor.TileEditor.csproj'\n  'WPFHexaEditor'                 \
+        \            = 'Sources/Editors/WpfHexEditor.HexEditor/WpfHexEditor.HexEditor.csproj'\n  'WpfHexEditor.SDK'                          = 'Sources/Plugins/WpfHexEditor.SDK/WpfHexEditor.SDK.csproj'\n}\n\nif ('${{ github.event_name }}' -eq 'workflow_dispatch') {\n  $packageId = '${{ inputs.package_id }}'\n  $version   = '${{ inputs.version }}'\n} else {\n  # Tag format: PackageId/vX.Y.Z\n  $tag = 'v0.6.5.8'   # e.g. WPFHexaEditor/v3.0.5\n  $parts = $tag -split '/v', 2\n  $packageId = $parts[0]\n  $version   = $parts[1]\n}\n\n$csproj = $map[$packageId]\nif (-not $csproj) {\n  Write-Error \"Unknown PackageId '$packageId'. Add it to the PACKAGE_MAP in publish-package.yml.\"\n  exit 1\n}\n\necho \"PACKAGE_ID=$packageId\"   >> $env:GITHUB_OUTPUT\necho \"VERSION=$version\"        >> $env:GITHUB_OUTPUT\necho \"CSPROJ=$csproj\"          >> $env:GITHUB_OUTPUT\nWrite-Host \"✅ Resolved: $packageId v$version → $csproj\"\n"
+    - name: 📦 Restore
+      run: dotnet restore ${{ steps.resolve.outputs.CSPROJ }} --nologo
+    - name: 🏗️ Build Release
+      run: "dotnet build ${{ steps.resolve.outputs.CSPROJ }} `\n  -c Release --no-restore --nologo -v minimal\n"
+    - name: 📦 Pack
+      run: "dotnet pack ${{ steps.resolve.outputs.CSPROJ }} `\n  -c Release --no-build `\n  -p:Version=${{ steps.resolve.outputs.VERSION }} `\n  --output artifacts/nuget\n"
+      shell: pwsh
+    - name: 📤 Upload artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: nuget-${{ steps.resolve.outputs.PACKAGE_ID }}-${{ steps.resolve.outputs.VERSION }}-arm64
+        path: artifacts/nuget/${{ steps.resolve.outputs.PACKAGE_ID }}*.nupkg
+        retention-days: 7
+    permissions:
+      contents: read
+    timeout-minutes: 90

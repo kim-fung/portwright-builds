@@ -1,0 +1,101 @@
+# ilius/pyglossary at bd7011c91bf1. The job build-arm64 is what `portwright suggest --ci` writes for .github/workflows/build-windows-tk.yml.
+name: pyglossary
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/pyglossary.yml
+permissions:
+  contents: read
+jobs:
+  build-arm64:
+    name: Build (Arm64)
+    runs-on: windows-11-arm
+    env:
+      PYTHONWARNDEFAULTENCODING: true
+      APPNAME: PyGlossaryTk
+      DIST_DIR: dist.nuitka.tk
+      DEFAULT_UI: tk
+      MAIN_SCRIPT: main.py
+      RESOURCE_DIR: resources
+    steps:
+    - name: Check-out repository
+      uses: actions/checkout@v4
+      with:
+        submodules: true
+        fetch-depth: 0
+        fetch-tags: true
+        repository: ilius/pyglossary
+        ref: bd7011c91bf11daddee4c0c9e4f1f7c68c06d239
+        persist-credentials: false
+    - name: Set up Python 3.13
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.13'
+        architecture: arm64
+    - name: Set environment variables
+      shell: bash
+      run: 'VERSION=$(git describe --abbrev=0 --tags || git describe)
+
+        echo "VERSION=$VERSION" >> $GITHUB_ENV
+
+        echo "VERSION_WITH_HASH=$(git describe)" >> $GITHUB_ENV
+
+        echo "FILENAME_BASE=PyGlossaryTk-${VERSION}-Windows-${RUNNER_ARCH}" >> $GITHUB_ENV
+
+        '
+    - name: create and activate venv
+      shell: cmd
+      run: python3 -m venv .venv && .venv\Scripts\activate.bat
+    - name: Create entry script for nuitka build
+      shell: cmd
+      run: python3 scripts/ci/create_entry_script.py
+    - name: install nuitka
+      shell: cmd
+      run: python3 -m pip install nuitka
+    - name: Install Dependencies
+      shell: cmd
+      run: python3 scripts/ci/win/install-deps.py
+    - name: Nuitka build
+      env:
+        PYTHONWARNDEFAULTENCODING: 0
+      shell: cmd
+      run: python scripts/ci/win/nuitka-build.py
+    - name: Copy assets
+      shell: cmd
+      run: python3 scripts/ci/win/copy_assets.py
+    - name: Pack to zip before uploading
+      shell: cmd
+      working-directory: ${{ env.DIST_DIR }}\${{ env.APPNAME }}.dist
+      run: '7z a -tzip ..\..\${{ env.FILENAME_BASE }}-dist.zip .
+
+        '
+    - name: Check that this app is Arm64
+      uses: kim-fung/portwright@25b80d48aa161cf9927598d4afe0d87666c3c9ed
+      with:
+        path: ${{ env.FILENAME_BASE }}-dist.zip
+        fail: false
+    - name: Upload Artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ env.FILENAME_BASE }}-arm64
+        if-no-files-found: error
+        path: '${{ env.FILENAME_BASE }}-dist.zip
+
+          '
+        retention-days: 7
+    - name: Create Inno Installer
+      shell: cmd
+      run: iscc scripts/ci/win/inno_setup.iss /DMyAppName="PyGlossary (Tk)" /DMyAppExeName="${{ env.APPNAME }}.exe" /DOutputBaseFilenamePrefix="${{ env.APPNAME }}" /DMyAppVersion="${{ env.VERSION }}" /DSourceFilesGlob="${{ github.workspace }}\${{ env.DIST_DIR }}\${{ env.APPNAME }}.dist\*" /DLicenseFile="${{ github.workspace }}\LICENSE" /O${{ github.workspace }}\Output
+    - name: Upload Inno Installer EXE
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ env.FILENAME_BASE }}-installer-arm64
+        if-no-files-found: error
+        path: 'Output\*.exe
+
+          '
+        retention-days: 7
+    permissions:
+      contents: read
+    timeout-minutes: 90

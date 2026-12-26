@@ -1,0 +1,36 @@
+# net-merge/net-merge at e775c7d58e0e. The job release-arm64 is what `portwright suggest --ci` writes for .github/workflows/release.yml.
+name: net-merge
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/net-merge.yml
+permissions:
+  contents: read
+jobs:
+  release-arm64:
+    runs-on: windows-11-arm
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: net-merge/net-merge
+        ref: e775c7d58e0ecaff4e8ecf7a1d84e7fd109284ae
+        persist-credentials: false
+    - name: Release notes from CHANGELOG.md
+      shell: pwsh
+      run: scripts/release-notes.ps1 -Version ('v0.4.7'.TrimStart('v')) -Out release-notes.md
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: go.mod
+    - name: Install Inno Setup
+      run: choco install innosetup --no-progress -y
+    - name: Build installer
+      shell: pwsh
+      run: '$version = ''v0.4.7''.TrimStart(''v'')
+
+        scripts/build.ps1 -Version $version -RepoUrl "${{ github.server_url }}/net-merge/net-merge"
+
+        '
+    permissions:
+      contents: read
+    timeout-minutes: 90

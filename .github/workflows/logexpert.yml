@@ -1,0 +1,53 @@
+# LogExperts/LogExpert at feb532162024. The job release-arm64 is what `portwright suggest --ci` writes for .github/workflows/release.yml.
+# Left out here, because they publish something or need secrets: Generate GitHub App token, Create GitHub Release, Publish LogExpert to chocolatey.org
+name: logexpert
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/logexpert.yml
+permissions:
+  contents: read
+jobs:
+  release-arm64:
+    runs-on: windows-11-arm
+    name: Build and Release v1.60.0 (Arm64)
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        repository: LogExperts/LogExpert
+        ref: feb53216202499ffa3fb09526e442be60d157a22
+        persist-credentials: false
+    - name: Install .NET Core
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 10.0.x
+    - name: Install InnoSetup
+      run: choco install innosetup --no-progress -y
+    - name: Build and Package
+      run: ./build.ps1 --target Clean Pack --configuration Release
+    - name: Install nuget-license tool
+      run: dotnet tool install --global nuget-license
+    - name: Update usedComponents.json
+      shell: pwsh
+      run: "# Generate updated component list (packages already restored by build).\n# -override supplies license info for packages whose nuspec omits it (e.g. Nuke.GitHub),\n# which otherwise makes nuget-license exit non-zero.\n$output = nuget-license -i src/LogExpert.sln -o JsonPretty -override \"src/Solution Items/nuget-license-overrides.json\"\nif ($LASTEXITCODE -ne 0) {\n  Write-Host \"::error::nuget-license failed with exit code $LASTEXITCODE\"\n  Write-Host $output\n  exit 1\n}\nSet-Content -Path \"src/Solution Items/usedComponents.json\" -Value $output -Encoding UTF8\n"
+    - name: Go back to the release tag
+      id: release-tag
+      if: github.event_name == 'release' && !github.event.release.prerelease && !contains(github.ref_name, '-')
+      run: git checkout --force ${{ github.sha }}
+    - name: Log in to nuget.org
+      id: nuget
+      if: steps.release-tag.outcome == 'success'
+      uses: NuGet/login@v1
+      with:
+        user: Hirogen
+    - name: Publish ColumnizerLib and LogExpert to nuget.org
+      if: steps.release-tag.outcome == 'success'
+      run: ./build.ps1 --target PublishNuget --skip --configuration Release
+      env:
+        NugetApiKey: ${{ steps.nuget.outputs.NUGET_API_KEY }}
+    permissions:
+      contents: read
+    timeout-minutes: 90

@@ -1,0 +1,50 @@
+# oipoistar/tinta at 701f96ef34a6. The job build-arm64 is what `portwright suggest --ci` writes for .github/workflows/build.yml.
+# Left out here, because they publish something or need secrets: Create Release
+name: tinta
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/tinta.yml
+permissions:
+  contents: read
+jobs:
+  build-arm64:
+    if: github.event_name == 'push'
+    runs-on: windows-11-arm
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        repository: oipoistar/tinta
+        ref: 701f96ef34a682b332cfc6ed7b21a384f9d8905f
+        persist-credentials: false
+    - name: Configure CMake
+      run: 'cmake -B build -G "Visual Studio 18 2026" -A ARM64 -DCMAKE_BUILD_TYPE=Release -DTINTA_ARCH=SSE2 "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/INCREMENTAL:NO /MAP"
+
+        '
+      env:
+        CFLAGS: /MP
+        CXXFLAGS: /MP
+    - name: Build
+      run: cmake --build build --config Release --parallel
+    - name: Check the arm64 release executable for the AVX regression
+      run: 'python -B tests/test_release_cpu.py
+
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        python tests/check_release_cpu.py build
+
+        '
+    - name: Test
+      run: ctest --test-dir build -C Release --output-on-failure
+    - name: Get version from tag
+      id: version
+      shell: bash
+      run: echo "VERSION=${PROJECT_REF#refs/tags/v}" >> $GITHUB_OUTPUT
+    permissions:
+      contents: read
+    timeout-minutes: 90
+    env:
+      PROJECT_REF_NAME: v4.3.0
+      PROJECT_REF: refs/tags/v4.3.0

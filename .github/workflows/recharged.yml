@@ -1,0 +1,49 @@
+# previouslevelgames/recharged at fb62aa34bba1. The job windows-arm64 is what `portwright suggest --ci` writes for .github/workflows/build.yml.
+name: recharged
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/recharged.yml
+permissions:
+  contents: read
+jobs:
+  windows-arm64:
+    name: Windows host services (Arm64)
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 2
+      GIT_CONFIG_COUNT: 1
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        submodules: false
+        persist-credentials: false
+        repository: previouslevelgames/recharged
+        ref: fb62aa34bba1bd4847021de8f9db7f9066ab9ea0
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.12'
+    - name: Install pinned LLVM-MinGW
+      shell: pwsh
+      run: "New-Item -ItemType Directory -Force build/toolchain | Out-Null\n$archive = 'build/toolchain/llvm-mingw.zip'\nInvoke-WebRequest 'https://github.com/mstorsjo/llvm-mingw/releases/download/20261006/llvm-mingw-20261006-ucrt-x86_64.zip' -OutFile $archive\nif ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '317492c456aa27ee607a5919f1d2d38dcdc1112516a24d0bf4b00d078f52d17a') {\n  throw 'LLVM-MinGW archive checksum mismatch'\n}\nExpand-Archive $archive -DestinationPath build/toolchain\n(Resolve-Path 'build/toolchain/llvm-mingw-20261006-ucrt-x86_64/bin').Path >> $env:GITHUB_PATH\n"
+    - name: Initialize host-test source pins
+      run: git submodule update --init --checkout -- extern/mscharged-decomp extern/aurora
+    - name: Prepare original SDK headers and message source
+      run: python tools/prepare_sources.py --build-dir build/host-sources --clang-format off
+    - name: Prepare host SDK headers
+      run: python tools/prepare_sources.py --dependency aurora --build-dir build/host-sources
+    - name: Configure host service tests
+      run: cmake -S tests/host-platform -B build/host-checks -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=x86_64-w64-mingw32-clang -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-clang++ -DMSCHARGED_PREPARED_BUILD_DIR="${{ github.workspace }}/build/host-sources" -DMSCHARGED_PREPARED_CLANG_FORMAT=off
+    - name: Build host service tests
+      run: cmake --build build/host-checks
+    - name: Run host service tests
+      run: ctest --test-dir build/host-checks --output-on-failure
+    permissions:
+      contents: read

@@ -1,0 +1,76 @@
+# tonhowtf/omniget at 556a5ed63ca3. The job test-sign-windows-arm64 is what `portwright suggest --ci` writes for .github/workflows/signpath-test.yml.
+# Left out here, because they publish something or need secrets: Submit the signing request, Upload the signed executable
+name: omniget
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/omniget.yml
+permissions:
+  contents: read
+jobs:
+  test-sign-windows-arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 240
+    env:
+      TARGET: aarch64-pc-windows-msvc
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: tonhowtf/omniget
+        ref: 556a5ed63ca3c8216c1d06daee7587df8f5cf5d6
+        persist-credentials: false
+    - name: Pagefile
+      uses: al-cheb/configure-pagefile-action@9b6da52fb72a3c6147c1aad2df22d8d905681adc
+      with:
+        minimum-size: 16GB
+        maximum-size: 16GB
+        disk-root: 'D:'
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: lts/*
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+    - name: Rust toolchain (rust-toolchain.toml)
+      shell: bash
+      run: 'rustup toolchain install
+
+        rustup target add "$TARGET"
+
+        '
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      with:
+        workspaces: ./src-tauri
+        key: release-${{ env.TARGET }}
+    - name: Install dependencies
+      run: pnpm install --frozen-lockfile
+    - name: Build the executable (no installer)
+      shell: bash
+      env:
+        NODE_OPTIONS: --max-old-space-size=6144
+      run: pnpm tauri build --target "$TARGET" --no-bundle
+    - name: Locate the executable
+      id: exe
+      shell: bash
+      run: 'DIR=$(cargo metadata --no-deps --format-version 1 --manifest-path src-tauri/Cargo.toml | node -e ''let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).target_directory))'')
+
+        EXE="$DIR/$TARGET/release/omniget.exe"
+
+        test -f "$EXE" || { echo "::error::omniget.exe not found at $EXE"; exit 1; }
+
+        echo "path=$EXE" >> "$GITHUB_OUTPUT"
+
+        '
+    - name: Upload the unsigned executable
+      id: unsigned
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: artifact-arm64
+        path: ${{ steps.exe.outputs.path }}
+        archive: false
+        if-no-files-found: error
+        retention-days: 7
+    - name: Summary
+      shell: bash
+      run: echo "Signing request ${{ steps.sign.outputs.signing-request-web-url }}" >> "$GITHUB_STEP_SUMMARY"
+    permissions:
+      contents: read

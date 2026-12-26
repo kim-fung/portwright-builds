@@ -1,0 +1,163 @@
+[
+ {
+  "repo": "oipoistar/tinta",
+  "group": "C/C++",
+  "commit": "701f96ef34a682b332cfc6ed7b21a384f9d8905f",
+  "workflow": "tinta",
+  "left_out": [
+   "Create Release"
+  ],
+  "notes": [
+   "The job sends files to a release. Give the Arm64 file its own name, or it can replace the x64 file. `tinta.exe is the same for both.",
+   "Add a step with `kim-fung/portwright` before the job saves the app, and give it the folder, ZIP or EXE as `path`. It stops the job when the app isn't Arm64.",
+   "The job store waits for build. Add build-arm64 to its `needs` where the Arm64 files are needed. If the files go to a release, give each one its own name, or the Arm64 file can replace the x64 file.",
+   "GitHub's Windows Arm64 machine has only Visual Studio 2026, so the copied job uses that version.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
+ },
+ {
+  "repo": "onitama/OpenHSP",
+  "group": "C/C++",
+  "commit": "6fe630859467644ec77b5b81ee18ee45041a0324",
+  "workflow": "openhsp",
+  "left_out": [],
+  "notes": [
+   "Sort out the blockers listed above. Otherwise the build stops on them.",
+   "Make the change that `suggest` gives without --ci first. This job builds the project as it is, so on its own it may give you an x64 app.",
+   "Check the copied line that still mentions x64 or x86, such as `name: openhsp-win32-arm64`.",
+   "Check src/hsp3/vsbuild.bat, src/hsp3dish/vsbuild.bat, src/hspcmp/vsbuild.bat and others. The job uses them, and they mention x64.",
+   "Add a step with `kim-fung/portwright` before the job saves the app, and give it the folder, ZIP or EXE as `path`. It stops the job when the app isn't Arm64.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
+ },
+ {
+  "repo": "previouslevelgames/recharged",
+  "group": "C/C++",
+  "commit": "fb62aa34bba1bd4847021de8f9db7f9066ab9ea0",
+  "workflow": "recharged",
+  "left_out": [],
+  "notes": [
+   "Sort out the blockers listed above. Otherwise the build stops on them.",
+   "The job downloads 1 file for x64. Use the Arm64 version of anything that the app ships or links. A build tool can stay x64, because Windows on Arm emulates it.",
+   "Check the 3 copied lines that still mention x64 or x86, such as `(Resolve-Path 'build/toolchain/llvm-mingw-20261006-ucrt-x86_64/bin').Path >> $en`.",
+   "The job uses GCC, which has no stable version for Windows Arm64. Build with Visual Studio or llvm-mingw instead.",
+   "Add a step with `kim-fung/portwright` before the job saves the app, and give it the folder, ZIP or EXE as `path`. It stops the job when the app isn't Arm64.",
+   "The job sets up Python. Python for Windows Arm64 starts at version 3.11.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
+ },
+ {
+  "repo": "LogExperts/LogExpert",
+  "group": ".NET",
+  "commit": "feb53216202499ffa3fb09526e442be60d157a22",
+  "workflow": "logexpert",
+  "left_out": [
+   "Generate GitHub App token",
+   "Create GitHub Release",
+   "Publish LogExpert to chocolatey.org"
+  ],
+  "notes": [
+   "Make the change that `suggest` gives without --ci first. This job builds the project as it is, so on its own it may give you an x64 app.",
+   "The copy leaves out `Open PR with generated files`, because two jobs would then publish or announce the same version twice. If your release needs the Arm64 file, let the job release collect it.",
+   "The copy has the same permissions and secrets as release. Remove the ones that it doesn't need.",
+   "Check the copied line that still mentions x64 or x86, such as `bin/SftpFileSystem.x86.*.zip`.",
+   "The job sends files to a release. Give the Arm64 file its own name, or it can replace the x64 file. LogExpert-Setup-*.exe is the same for both.",
+   "Add a step with `kim-fung/portwright` before the job saves the app, and give it the folder, ZIP or EXE as `path`. It stops the job when the app isn't Arm64.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
+ },
+ {
+  "repo": "abbaye/WpfHexEditorIDE",
+  "group": ".NET",
+  "commit": "d6527fab4c03df76092d2d0cf05aa59aa47f07d9",
+  "workflow": "wpfhexeditoride",
+  "left_out": [],
+  "notes": [
+   "Make the change that `suggest` gives without --ci first. This job builds the project as it is, so on its own it may give you an x64 app.",
+   "The copy leaves out `🚀 Push to NuGet.org`, because two jobs would then publish or announce the same version twice. If your release needs the Arm64 file, let the job publish collect it.",
+   "Add a step with `kim-fung/portwright` before the job saves the app, and give it the folder, ZIP or EXE as `path`. It stops the job when the app isn't Arm64.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
+ },
+ {
+  "repo": "ilius/pyglossary",
+  "group": "Python",
+  "commit": "bd7011c91bf11daddee4c0c9e4f1f7c68c06d239",
+  "workflow": "pyglossary",
+  "left_out": [],
+  "notes": [
+   "Check scripts/ci/win/inno_setup.iss, scripts/ci/win/install-deps.py, scripts/ci/win/qt6/inno_setup.iss and others. The job uses them, and they mention x64.",
+   "The job checks `${{ env.FILENAME_BASE }}-dist.zip` with Portwright before it saves the app. For now, that step only warns. Remove `fail: false` after one good run, and the job stops when the app isn't Arm64. If there are several EXE files, add `main` to the step.",
+   "The job release waits for build. Add build-arm64 to its `needs` where the Arm64 files are needed. If the files go to a release, give each one its own name, or the Arm64 file can replace the x64 file.",
+   "The job sets up Python. Python for Windows Arm64 starts at version 3.11.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
+ },
+ {
+  "repo": "pyinstxtractor/pyinstxtractor-ng",
+  "group": "Python",
+  "commit": "1ed86ccc575cf10a42454a217e72540adf359f2e",
+  "workflow": "pyinstxtractor-ng",
+  "left_out": [
+   "Create Release"
+  ],
+  "notes": [
+   "The job sends files to a release. Give the Arm64 file its own name, or it can replace the x64 file. pyinstxtractor-ng.exe is the same for both.",
+   "Add a step with `kim-fung/portwright` before the job saves the app, and give it the folder, ZIP or EXE as `path`. It stops the job when the app isn't Arm64.",
+   "The job sets up Python. Python for Windows Arm64 starts at version 3.11.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
+ },
+ {
+  "repo": "tonhowtf/omniget",
+  "group": "Rust/Tauri",
+  "commit": "556a5ed63ca3c8216c1d06daee7587df8f5cf5d6",
+  "workflow": "omniget",
+  "left_out": [
+   "Submit the signing request",
+   "Upload the signed executable"
+  ],
+  "notes": [
+   "The copy has the same permissions and secrets as test-sign-windows. Remove the ones that it doesn't need.",
+   "Add a step with `kim-fung/portwright` before the job saves the app, and give it the folder, ZIP or EXE as `path`. It stops the job when the app isn't Arm64.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
+ },
+ {
+  "repo": "Minireel/HGhub",
+  "group": "Rust/Tauri",
+  "commit": "c8e001cc436796f5855e6a9ab43eb3bd6127b418",
+  "workflow": "hghub",
+  "left_out": [],
+  "notes": [
+   "Add a step with `kim-fung/portwright` before the job saves the app, and give it the folder, ZIP or EXE as `path`. It stops the job when the app isn't Arm64.",
+   "The job release waits for windows. Add windows-arm64 to its `needs` where the Arm64 files are needed. If the files go to a release, give each one its own name, or the Arm64 file can replace the x64 file.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
+ },
+ {
+  "repo": "net-merge/net-merge",
+  "group": "Go",
+  "commit": "e775c7d58e0ecaff4e8ecf7a1d84e7fd109284ae",
+  "workflow": "net-merge",
+  "left_out": [],
+  "notes": [
+   "The copy leaves out `Publish release`, because two jobs would then publish or announce the same version twice. If your release needs the Arm64 file, let the job release collect it.",
+   "The copy doesn't save the app now. Add a step with `actions/upload-artifact`.",
+   "Check scripts/build.ps1. The job uses it, and it mentions x64.",
+   "Add a step with `kim-fung/portwright` before the job saves the app, and give it the folder, ZIP or EXE as `path`. It stops the job when the app isn't Arm64.",
+   "The jobs linux, macos wait for release. Add release-arm64 to their `needs` where the Arm64 files are needed. If the files go to a release, give each one its own name, or the Arm64 file can replace the x64 file.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
+ }
+]
