@@ -26,7 +26,10 @@ jobs:
       with:
         node-version: '22'
     - run: yarn install --frozen-lockfile
+    # electron-builder 26.15 packs Arm64 files in a way that its own installer can't unpack: electron-builder#9983
     - run: yarn packwin
+      env:
+        ELECTRON_BUILDER_7Z_FILTER: BCJ
     - uses: actions/upload-artifact@v4
       with:
         name: installer
