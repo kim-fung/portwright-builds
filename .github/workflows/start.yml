@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - { app: omniget, run: '51929351591', exe: omniget.exe, window: true }
+        - { app: exifcleaner, run: '51935860763', exe: ExifCleaner.exe, window: true }
     steps:
     - name: Get the build
       shell: pwsh
