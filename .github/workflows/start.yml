@@ -1,0 +1,68 @@
+# Starts the finished Arm64 builds on an Arm64 machine and takes a picture. It shows that an app starts, not that every feature works.
+name: start
+'on':
+  workflow_dispatch:
+  push:
+    paths:
+    - .github/workflows/start.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  start:
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { app: hghub, run: '51929351489', exe: HGhub.exe, window: true }
+        - { app: meikipop, run: '51932156089', exe: meikipop.exe, window: true }
+        - { app: multifunplayer, run: '51932480592', exe: MultiFunPlayer.exe, window: true }
+        - { app: pyinstxtractor-ng, run: '51932480649', exe: pyinstxtractor-ng.exe, window: false }
+    steps:
+    - name: Get the build
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh run download ${{ matrix.run }} -R ${{ github.repository }} -D files
+        # The self-contained ZIP doesn't need .NET on the machine.
+        Get-ChildItem files -Recurse -Filter *.zip | Sort-Object Length -Descending | Select-Object -First 1 | ForEach-Object { Expand-Archive $_.FullName files/app }
+        Get-ChildItem files -Recurse -File | Select-Object -First 15 FullName, Length | Format-Table -AutoSize
+    - name: Run the command-line tool on itself
+      if: '!matrix.window'
+      shell: pwsh
+      run: |
+        $exe = (Get-ChildItem files -Recurse -Filter ${{ matrix.exe }})[0].FullName
+        & $exe $exe
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        "Files taken out: $((Get-ChildItem -Recurse -File | Where-Object FullName -match '_extracted').Count)"
+    - name: Start the app
+      if: matrix.window
+      shell: pwsh
+      run: |
+        $exe = (Get-ChildItem files -Recurse -Filter ${{ matrix.exe }})[0].FullName
+        $app = Start-Process $exe -WorkingDirectory (Split-Path $exe) -PassThru
+        Start-Sleep 45
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $picture = [Drawing.Bitmap]::new($area.Width, $area.Height)
+        [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
+        $picture.Save("$PWD/${{ matrix.app }}.png")
+        Add-Type 'using System; using System.Runtime.InteropServices; public class W { [DllImport("kernel32.dll")] public static extern bool IsWow64Process2(IntPtr p, out ushort m, out ushort n); }'
+        $app.Refresh()
+        if ($app.HasExited) { "The app closed itself with code $($app.ExitCode)."; $failed = $true }
+        else {
+          Get-Process | Where-Object MainWindowTitle | ForEach-Object { "window: $($_.ProcessName): $($_.MainWindowTitle)" }
+          $m = [uint16]0; $n = [uint16]0; [void][W]::IsWow64Process2($app.Handle, [ref]$m, [ref]$n)
+          'running, emulated machine {0:x}, own machine {1:x}, memory {2} MB' -f $m, $n, [int]($app.WorkingSet64 / 1MB)
+        }
+        Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1026; StartTime = (Get-Date).AddMinutes(-5) } -ErrorAction Ignore | Select-Object -First 3 | ForEach-Object { $_.Message }
+        if ($failed) { exit 1 }
+    - uses: actions/upload-artifact@v4
+      if: always() && matrix.window
+      with:
+        name: picture-${{ matrix.app }}
+        path: '*.png'
+        retention-days: 7
