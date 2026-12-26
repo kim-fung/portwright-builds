@@ -60,7 +60,7 @@ jobs:
       shell: pwsh
       run: '$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 
-        $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.arm64 -property installationPath
+        $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath
 
         if (!$vs) { throw ''Visual Studio C++ tools were not found.'' }
 

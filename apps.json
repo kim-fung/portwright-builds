@@ -377,5 +377,22 @@
    "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
    "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
   ]
+ },
+ {
+  "repo": "bradharding/doomretro",
+  "group": "C/C++",
+  "commit": "48d18ab922979fb2e9709ddbf1750a20a155b3a3",
+  "workflow": "doomretro",
+  "round": 3,
+  "patch": true,
+  "left_out": [],
+  "notes": [
+   "Make the change that `suggest` gives without --ci first. This job builds the project as it is, so on its own it may give you an x64 app.",
+   "The copy uses arm64-windows-static-release.cmake, which the project doesn't have yet. Make it from x64-windows-static-release.cmake.",
+   "Add a step with `kim-fung/portwright` before the job saves the app, and give it the folder, ZIP or EXE as `path`. It stops the job when the app isn't Arm64.",
+   "The job build-windows builds for Windows too, and may need the same change.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
  }
 ]
