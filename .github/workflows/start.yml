@@ -17,9 +17,8 @@ jobs:
       matrix:
         include:
         - { app: hghub, run: '51929351489', exe: HGhub.exe, window: true }
-        - { app: meikipop, run: '51932156089', exe: meikipop.exe, window: true }
         - { app: multifunplayer, run: '51932480592', exe: MultiFunPlayer.exe, window: true }
-        - { app: pyinstxtractor-ng, run: '51932480649', exe: pyinstxtractor-ng.exe, window: false }
+        - { app: doomretro, run: '51932647708', exe: doomretro.exe, window: true }
     steps:
     - name: Get the build
       shell: pwsh
@@ -43,6 +42,8 @@ jobs:
       shell: pwsh
       run: |
         $exe = (Get-ChildItem files -Recurse -Filter ${{ matrix.exe }})[0].FullName
+        # A Windows setup page covers the screen of a new machine.
+        Get-Process WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost* -ErrorAction Ignore | Stop-Process -Force
         $app = Start-Process $exe -WorkingDirectory (Split-Path $exe) -PassThru
         Start-Sleep 45
         Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -51,6 +52,12 @@ jobs:
         [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
         $picture.Save("$PWD/${{ matrix.app }}.png")
         Add-Type 'using System; using System.Runtime.InteropServices; public class W { [DllImport("kernel32.dll")] public static extern bool IsWow64Process2(IntPtr p, out ushort m, out ushort n); }'
+        Add-Type -ReferencedAssemblies System.Drawing.Common, System.Drawing.Primitives, System.Collections, System.Console 'using System; using System.Drawing; using System.Text; using System.Runtime.InteropServices; public class V { public delegate bool F(IntPtr h, IntPtr l); [StructLayout(LayoutKind.Sequential)] public struct R { public int a, b, c, d; }
+          [DllImport("user32.dll")] static extern bool EnumWindows(F f, IntPtr l); [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n); [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r); [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
+          public static void Save(uint id, string name) { int n = 0; EnumWindows((h, l) => { GetWindowThreadProcessId(h, out uint p); if (p != id || !IsWindowVisible(h)) return true; GetWindowRect(h, out R r); var s = new StringBuilder(300); GetWindowText(h, s, 300); int w = r.c - r.a, t = r.d - r.b;
+            Console.WriteLine("window: \"" + s + "\" " + w + "x" + t); if (w < 50 || t < 50) return true; using (var b = new Bitmap(w, t)) { using (var g = Graphics.FromImage(b)) { var dc = g.GetHdc(); PrintWindow(h, dc, 2); g.ReleaseHdc(dc); } b.Save(name + "-" + (++n) + ".png"); } return true; }, IntPtr.Zero); } }'
+        if (!$app.HasExited) { [V]::Save($app.Id, "$PWD/${{ matrix.app }}-window") }
         $app.Refresh()
         if ($app.HasExited) { "The app closed itself with code $($app.ExitCode)."; $failed = $true }
         else {
