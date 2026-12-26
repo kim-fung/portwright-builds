@@ -1,0 +1,39 @@
+# Install published installers on Arm64 and list what arrives. The apps are not started.
+name: install
+'on':
+  workflow_dispatch:
+  push:
+    paths:
+    - .github/workflows/install.yml
+permissions:
+  contents: read
+jobs:
+  install:
+    name: ${{ matrix.app }}
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { app: Notesnook 3.4.15, url: 'https://github.com/streetwriters/notesnook/releases/download/v3.4.15/notesnook_win_arm64.exe' }
+        - { app: Notesnook 3.4.2, url: 'https://github.com/streetwriters/notesnook/releases/download/v3.4.2/notesnook_win_arm64.exe' }
+        - { app: Aerial 1.4.2, url: 'https://github.com/AerialWindows/Aerial/releases/download/v1.4.2/Aerial-Setup.exe' }
+        - { app: Aerial 2.1.0, url: 'https://github.com/AerialWindows/Aerial/releases/download/v2.1.0/Aerial-Setup.exe' }
+    steps:
+    - shell: pwsh
+      env:
+        URL: ${{ matrix.url }}
+      run: |
+        curl.exe -sfL --retry 5 $env:URL -o setup.exe
+        "Setup SHA-256: $((Get-FileHash setup.exe).Hash.ToLower())"
+        $places = "$env:LOCALAPPDATA\Programs", $env:ProgramFiles, ${env:ProgramFiles(x86)}
+        $before = Get-ChildItem $places -Directory | ForEach-Object FullName
+        $setup = Start-Process .\setup.exe -ArgumentList '/S' -PassThru
+        if (!$setup.WaitForExit(300000)) { 'The installer did not finish in 5 minutes'; $setup.Kill() } else { "Installer exit code: $($setup.ExitCode)" }
+        Start-Sleep 10
+        foreach ($folder in Get-ChildItem $places -Directory | Where-Object FullName -NotIn $before) {
+          "Installed: $($folder.FullName)"
+          Get-ChildItem $folder -File | ForEach-Object { "  $($_.Name) $($_.Length)" }
+          "Programs in the main folder: $(@(Get-ChildItem $folder -File | Where-Object { $_.Extension -in '.exe', '.dll' -and $_.Name -notlike 'Uninstall*' }).Count)"
+        }
