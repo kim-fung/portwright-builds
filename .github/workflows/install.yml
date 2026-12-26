@@ -16,10 +16,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - { app: Notesnook 3.4.15, url: 'https://github.com/streetwriters/notesnook/releases/download/v3.4.15/notesnook_win_arm64.exe' }
-        - { app: Notesnook 3.4.2, url: 'https://github.com/streetwriters/notesnook/releases/download/v3.4.2/notesnook_win_arm64.exe' }
-        - { app: Aerial 1.4.2, url: 'https://github.com/AerialWindows/Aerial/releases/download/v1.4.2/Aerial-Setup.exe' }
-        - { app: Aerial 2.1.0, url: 'https://github.com/AerialWindows/Aerial/releases/download/v2.1.0/Aerial-Setup.exe' }
+        - { app: Notesnook combined, url: 'https://github.com/streetwriters/notesnook/releases/download/v3.4.15/notesnook_win.exe' }
+        - { app: Open CoDesign 0.5.1, url: 'https://github.com/OpenCoworkAI/open-codesign/releases/download/v0.5.1/open-codesign-0.5.1-arm64-setup.exe' }
+        - { app: DbGate 7.4.0, url: 'https://github.com/dbgate/dbgate/releases/download/v7.4.0/dbgate-7.4.0-win_arm64.exe' }
+        - { app: DeepChat 1.2.0, url: 'https://github.com/ThinkInAIXYZ/deepchat/releases/download/v1.2.0/DeepChat-1.2.0-windows-arm64.exe' }
+        - { app: bilibili-linux 1.21.2, url: 'https://github.com/msojocs/bilibili-linux/releases/download/v1.21.2-1/bilibili-1.21.2-arm64.exe' }
+        - { app: wnr 1.35.0, url: 'https://github.com/RoderickQiu/wnr/releases/download/v1.35.0-patch/wnr-1.35.0-patch-Setup-arm64.exe' }
+        - { app: Nimbalyst 0.87.2 (expected fine), url: 'https://github.com/nimbalyst/nimbalyst/releases/download/v0.87.2/Nimbalyst-Windows-arm64.exe' }
+        - { app: Cyrene 1.3.7 (expected fine), url: 'https://github.com/Playa-Cyrene/Cyrene-Agent/releases/download/v1.3.7/Cyrene-Setup-1.3.7.exe' }
+        - { app: Intrigue 1.6.0, url: 'https://github.com/shaunabanana/intrigue/releases/download/v1.6.0/Intrigue-Windows-arm64-1.6.0.exe' }
+        - { app: marknote-pro 1.4.6, url: 'https://github.com/scott20201225/marknote-pro/releases/download/v1.4.6/marknotepro-win-arm64-1.4.6-setup.exe' }
     steps:
     - shell: pwsh
       env:
