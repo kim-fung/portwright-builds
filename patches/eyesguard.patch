@@ -1,0 +1,11 @@
+--- a/Source/EyesGuard/EyesGuard.csproj
++++ b/Source/EyesGuard/EyesGuard.csproj
+@@ -6,6 +6,8 @@
+     <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+     <ProjectGuid>{C9BF8494-EC16-4090-82E5-208CF56216D4}</ProjectGuid>
+     <OutputType>WinExe</OutputType>
++    <Prefer32Bit Condition="'$(Platform)' == 'AnyCPU'">false</Prefer32Bit>
++    <PreferNativeArm64 Condition="'$(Platform)' == 'AnyCPU'">true</PreferNativeArm64>
+     <RootNamespace>EyesGuard</RootNamespace>
+     <AssemblyName>EyesGuard</AssemblyName>
+     <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>

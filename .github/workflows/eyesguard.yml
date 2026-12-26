@@ -1,0 +1,77 @@
+# avestura/EyesGuard at 4d4787a12c74. The job build-arm64 is what `portwright suggest --ci` writes for .github/workflows/ci.yml.
+# Left out here, because they publish something or need secrets: Decode the pfx, Create the app package
+name: eyesguard
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/eyesguard.yml
+permissions:
+  contents: read
+jobs:
+  build-arm64:
+    strategy:
+      matrix:
+        configuration:
+        - Debug
+        - Release
+    runs-on: windows-11-arm
+    env:
+      Solution_Name: EyesGuard.sln
+      Wap_Project_Directory: StorePackage
+      Wap_Project_Path: StorePackage/StorePackage.wapproj
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v3
+      with:
+        fetch-depth: 0
+        repository: avestura/EyesGuard
+        ref: 4d4787a12c74f8829e867dda31bb49dcc207ed72
+        persist-credentials: false
+    - name: Change that Portwright suggests for the project
+      shell: bash
+      run: 'curl -fsSL "https://raw.githubusercontent.com/kim-fung/portwright-builds/${{ github.sha }}/patches/eyesguard.patch" -o "$RUNNER_TEMP/arm64.patch"
+
+        git apply --ignore-whitespace --verbose "$RUNNER_TEMP/arm64.patch"
+
+        '
+    - name: Install .NET Core
+      uses: actions/setup-dotnet@v3
+      with:
+        dotnet-version: 6.0.x
+    - name: Setup MSBuild.exe
+      uses: microsoft/setup-msbuild@v1.0.2
+    - name: Install paket
+      run: dotnet tool install paket --global
+    - name: Restore the application
+      run: msbuild $env:Solution_Name /t:Restore /p:Configuration=$env:Configuration
+      env:
+        Configuration: ${{ matrix.configuration }}
+    - name: Remove the pfx
+      run: Remove-Item -path $env:Wap_Project_Directory\GitHubActionsWorkflow.pfx
+    - name: Upload build artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: MSIX Package-arm64
+        path: ${{ env.Wap_Project_Directory }}\AppPackages
+        retention-days: 7
+    - name: Build Installer
+      uses: caphyon/advinst-github-action@v1.0
+      if: ${{ matrix.configuration == 'Release' }}
+      with:
+        advinst-version: '21.4'
+        advinst-enable-automation: 'true'
+        aip-path: ${{ github.workspace }}\AdvancedInstaller\EyesGuard.aip
+        aip-commands: 'SetVersion 0.0.0
+
+          '
+    - name: Publish setup artifact
+      if: ${{ matrix.configuration == 'Release' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: setup-arm64
+        path: ${{ github.workspace }}\AdvancedInstaller\Setup\EyesGuard-Setup-0.0.0.exe
+        retention-days: 7
+    permissions:
+      contents: read
+    timeout-minutes: 90

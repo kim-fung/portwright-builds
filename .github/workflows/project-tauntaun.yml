@@ -1,0 +1,64 @@
+# UOAF/project-tauntaun at bf42f2610713. The job build-arm64 is what `portwright suggest --ci` writes for .github/workflows/exe_release.yml.
+name: project-tauntaun
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/project-tauntaun.yml
+permissions:
+  contents: read
+jobs:
+  build-arm64:
+    runs-on: windows-11-arm
+    strategy:
+      matrix:
+        python-version:
+        - '3.8'
+        - '3.9'
+        - '3.10'
+    steps:
+    - uses: actions/checkout@v2
+      with:
+        submodules: true
+        repository: UOAF/project-tauntaun
+        ref: bf42f2610713047b6380759aaab1d9de2221bb47
+        persist-credentials: false
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v2
+      with:
+        python-version: ${{ matrix.python-version }}
+    - name: Set up Node
+      uses: actions/setup-node@v1
+      with:
+        node-version: '16'
+    - name: Install Poetry
+      uses: snok/install-poetry@v1
+    - name: Install Python dependencies
+      run: poetry install --no-interaction --no-root
+    - name: Build frontend
+      run: 'cd ./frontend
+
+        yarn --network-timeout 500000
+
+        $env:CI="false"
+
+        yarn build
+
+        Copy-Item -r .\build ..\tauntaun_live_editor\data\client
+
+        '
+    - name: Build binaries
+      run: poetry run python -m PyInstaller --noconfirm tauntaun_live_editor.spec
+    - name: Check that the app is Arm64
+      uses: kim-fung/portwright@25b80d48aa161cf9927598d4afe0d87666c3c9ed
+      with:
+        path: dist/tauntaun_live_editor
+        fail: false
+    - uses: actions/upload-artifact@v2
+      with:
+        name: tauntaun_live_editor-arm64
+        path: dist/tauntaun_live_editor
+        retention-days: 7
+    permissions:
+      contents: read
+    timeout-minutes: 90

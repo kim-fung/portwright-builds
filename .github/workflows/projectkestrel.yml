@@ -1,0 +1,117 @@
+# SanjaySoniLV/ProjectKestrel at ea5c87bae89e. The job build-installer-arm64 is what `portwright suggest --ci` writes for .github/workflows/main.yml.
+# Left out here, because they publish something or need secrets: Generate build attestation, Register build with worker
+name: projectkestrel
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/projectkestrel.yml
+permissions:
+  contents: read
+jobs:
+  build-installer-arm64:
+    runs-on: windows-11-arm
+    steps:
+    - name: Checkout repo
+      uses: actions/checkout@v4
+      with:
+        lfs: true
+        repository: SanjaySoniLV/ProjectKestrel
+        ref: ea5c87bae89e73b7ebdd70596f563a08d1aecc72
+        persist-credentials: false
+    - name: Locate makeappx.exe
+      id: find_makeappx
+      shell: powershell
+      run: "Write-Host 'Searching for makeappx.exe in common Windows SDK locations...'\nWrite-Host ''\n\n$locations = @(\n  'C:\\Program Files (x86)\\Windows Kits\\10\\bin\\arm64\\makeappx.exe',\n  'C:\\Program Files (x86)\\Windows Kits\\11\\bin\\arm64\\makeappx.exe',\n  'C:\\Program Files\\Windows Kits\\10\\bin\\arm64\\makeappx.exe',\n  'C:\\Program Files\\Windows Kits\\11\\bin\\arm64\\makeappx.exe',\n  'C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.19041.0\\arm64\\makeappx.exe',\n  'C:\\Program Files (x86)\\Windows Kits\\11\\bin\\11.0.0.0\\arm64\\makeappx.exe',\n  'C:\\Program Files (x86)\\Windows Kits\\10\\App Certification Kit\\makeappx.exe'\n)\n\n$foundPaths = @()\nforeach ($location in $locations) {\n  Write-Host \"  Checking: $location\"\n  if (Test-Path $location) {\n    Write-Host '    Found (standard)'\n    $foundPaths += (Get-Item $location).FullName\n  }\n}\n\nif ($foundPaths.Count -eq 0 -and (Test-Path 'C:\\Program Files (x86)\\Windows Kits')) {\n  Write-Host ''\n  Write-Host\
+        \ 'No standard hits; searching Windows Kits recursively for makeappx.exe (this may take a moment)...'\n  Get-ChildItem -Recurse 'C:\\Program Files (x86)\\Windows Kits' -Filter 'makeappx.exe' -ErrorAction SilentlyContinue | ForEach-Object {\n    Write-Host (\"  Found: $($_.FullName)\")\n    $foundPaths += $_.FullName\n  }\n}\n\nif ($foundPaths.Count -eq 0) {\n  Write-Host ''\n  Write-Host 'No makeappx.exe found on runner.'\n} else {\n  Write-Host ''\n  Write-Host 'Evaluating preferred makeappx.exe candidate...'\n\n  # Prefer versioned x64 path under a \\bin\\<version>\\x64\\makeappx.exe\n  $preferred = $foundPaths | Where-Object { $_ -match '\\\\bin\\\\[^\\\\]+\\\\arm64\\\\makeappx.exe$' } | Select-Object -First 1\n\n  # Fallback: any x64 in a bin folder\n  if (-not $preferred) {\n    $preferred = $foundPaths | Where-Object { $_ -match '\\\\bin\\\\arm64\\\\makeappx.exe$' } | Select-Object -First 1\n  }\n\n  # If multiple candidates, exclude App Certification Kit entry if others exist\n\
+        \  if ($foundPaths.Count -gt 1) {\n    $nonCert = $foundPaths | Where-Object { $_ -notmatch 'App Certification Kit' }\n    if ($nonCert.Count -gt 0) { $foundPaths = $nonCert }\n  }\n\n  $choice = $preferred\n  if (-not $choice) { $choice = $foundPaths[0] }\n\n  Write-Host (\"Selected: $choice\")\n  Add-Content -Path $env:GITHUB_OUTPUT -Value (\"makeappx=$choice\")\n\n  # Add the directory containing makeappx.exe to PATH for subsequent steps\n  $dir = Split-Path $choice\n  Add-Content -Path $env:GITHUB_PATH -Value $dir\n  Write-Host (\"Added $dir to PATH for later steps\")\n}\n"
+    - name: Set up Python 3.11
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    - name: Create venv and install dependencies
+      shell: powershell
+      run: 'python -m venv .venv2
+
+        .\.venv2\Scripts\Activate.ps1
+
+        python -m pip install --upgrade pip
+
+        # Windows build uses onnxruntime-windowsml (DirectML GPU acceleration + optional Windows ML vendor EPs).
+
+        # See requirements-windows.txt.
+
+        pip install -r requirements-windows.txt
+
+        pip install pyinstaller pytest
+
+        '
+    - name: Test gate — pytest (skip ui marker)
+      shell: powershell
+      run: '.\.venv2\Scripts\Activate.ps1
+
+        python -m pytest analyzer/tests/ -m "not ui" -q --tb=short
+
+        if ($LASTEXITCODE -ne 0) { throw "pytest gate failed" }
+
+        '
+    - name: Smoke test CLI from source (repo root, first 2 test images)
+      shell: powershell
+      run: "$smokeDir = Join-Path $env:RUNNER_TEMP \"kestrel-smoke-source-input\"\nRemove-Item -Recurse -Force $smokeDir -ErrorAction Ignore\nNew-Item -ItemType Directory -Path $smokeDir | Out-Null\n\n$images = Get-ChildItem -Path \"test_imgs\" -File | Sort-Object Name | Select-Object -First 2\nif ($images.Count -lt 2) {\n  throw \"Expected at least 2 images in test_imgs/ for source smoke test\"\n}\n\nforeach ($img in $images) {\n  Copy-Item $img.FullName -Destination $smokeDir\n}\n\n& \".\\.venv2\\Scripts\\python.exe\" \"analyzer\\cli.py\" $smokeDir --no-gpu --parallel-prefetch 1\n\n$metadataPath = Join-Path $smokeDir \".kestrel\\kestrel_database.csv\"\nif (!(Test-Path $metadataPath)) {\n  throw \"Source CLI smoke test did not produce kestrel_database.csv\"\n}\n$processedRows = (Get-Content $metadataPath | Measure-Object -Line).Lines - 1\nif ($processedRows -lt 2) {\n  throw \"Source CLI smoke test processed fewer than 2 images (rows=$processedRows)\"\n}\n"
+    - name: Build ProjectKestrel with PyInstaller
+      shell: cmd
+      run: packaging\build_installer_headless.bat
+    - name: Smoke test built executable (first 2 test images)
+      id: smoke_test
+      continue-on-error: true
+      shell: powershell
+      run: "$smokeDir = Join-Path $env:RUNNER_TEMP \"kestrel-smoke-input\"\nRemove-Item -Recurse -Force $smokeDir -ErrorAction Ignore\nNew-Item -ItemType Directory -Path $smokeDir | Out-Null\n\n$images = Get-ChildItem -Path \"test_imgs\" -File | Sort-Object Name | Select-Object -First 2\nif ($images.Count -lt 2) {\n  throw \"Expected at least 2 images in test_imgs/ for smoke test\"\n}\n\nforeach ($img in $images) {\n  Copy-Item $img.FullName -Destination $smokeDir\n}\n\n# The frozen .exe is a GUI-subsystem (console=False) app; PowerShell's\n# call operator does NOT wait for windowed processes, so `& exe` fell\n# straight through to Test-Path before analysis finished. Start-Process\n# + WaitForExit blocks until the exe exits and the pipeline has written\n# kestrel_database.csv.\n$proc = Start-Process -FilePath \"analyzer\\dist\\ProjectKestrel\\ProjectKestrel.exe\" `\n  -NoNewWindow -PassThru -ArgumentList @(\n    '--cli', $smokeDir, '--no-gpu', '--parallel-prefetch', '1'\n  )\n$proc.Handle\
+        \ | Out-Null  # cache native handle so .ExitCode populates\n$proc.WaitForExit()\nWrite-Host \"ProjectKestrel.exe exited with code $($proc.ExitCode)\"\n\n$metadataPath = Join-Path $smokeDir \".kestrel\\kestrel_database.csv\"\nif (!(Test-Path $metadataPath)) {\n  throw \"Smoke test did not produce kestrel_database.csv (exit code $($proc.ExitCode))\"\n}\n$processedRows = (Get-Content $metadataPath | Measure-Object -Line).Lines - 1\nif ($processedRows -lt 2) {\n  throw \"Smoke test processed fewer than 2 images (rows=$processedRows)\"\n}\n"
+    - name: Warn if smoke test failed
+      if: ${{ always() && steps.smoke_test.outcome == 'failure' }}
+      shell: powershell
+      run: Write-Host "::warning::Smoke test failed on Windows installer build; continuing to publish available artifacts."
+    - name: Create MSIX package
+      shell: powershell
+      run: "Write-Host 'Preparing MSIX staging folder...'\nRemove-Item -Recurse -Force \"analyzer\\msix\" -ErrorAction Ignore\nNew-Item -ItemType Directory -Force -Path \"analyzer\\msix\" | Out-Null\nNew-Item -ItemType Directory -Force -Path \"analyzer\\msix\\Assets\\Squares\" | Out-Null\n\n# Copying files\nCopy-Item -Recurse \"analyzer\\dist\\ProjectKestrel\" \"analyzer\\msix\\ProjectKestrel\"\nCopy-Item \"packaging\\ProjectKestrel.appxmanifest\" \"analyzer\\msix\\AppxManifest.xml\" -Force\nCopy-Item \"assets\\StoreLogo.png\"                 \"analyzer\\msix\\Assets\\StoreLogo.png\"\nCopy-Item \"assets\\SplashScreen.png\"              \"analyzer\\msix\\Assets\\SplashScreen.png\"\nCopy-Item \"assets\\Wide310x150Logo.png\"           \"analyzer\\msix\\Assets\\Wide310x150Logo.png\"\nCopy-Item \"assets\\squares\\Square44x44Logo.png\"   \"analyzer\\msix\\Assets\\Squares\\Square44x44Logo.png\"\nCopy-Item \"assets\\squares\\Square150x150Logo.png\" \"analyzer\\msix\\Assets\\Squares\\Square150x150Logo.png\"\
+        \n\n$makeappx = \"${{ steps.find_makeappx.outputs.makeappx }}\"\n\nif ($makeappx -and (Test-Path \"$makeappx\")) {\n    Write-Host \"Using makeappx from: $makeappx\"\n\n    if (!(Test-Path \"dist\\installer\")) {\n        New-Item -ItemType Directory -Force -Path \"dist\\installer\" | Out-Null\n    }\n\n    # Step 1 - Create the .msix as before\n    Write-Host 'Creating MSIX package...'\n    & \"$makeappx\" pack /d \"analyzer\\msix\" /p \"dist\\installer\\ProjectKestrel.msix\" /o\n    Write-Host 'MSIX created at dist\\installer\\ProjectKestrel.msix'\n\n    # Step 2 - Create a bundle staging folder containing just the .msix\n    New-Item -ItemType Directory -Force -Path \"dist\\installer\\bundle_staging\" | Out-Null\n    Copy-Item \"dist\\installer\\ProjectKestrel.msix\" \"dist\\installer\\bundle_staging\\ProjectKestrel.msix\"\n\n    # Step 3 - Wrap into a .msixbundle\n    Write-Host 'Creating MSIX bundle...'\n    & \"$makeappx\" bundle /d \"dist\\installer\\bundle_staging\" /p \"\
+        dist\\installer\\ProjectKestrel.msixbundle\" /o\n    Write-Host 'MSIX bundle created at dist\\installer\\ProjectKestrel.msixbundle'\n\n} else {\n    Write-Host 'ERROR: makeappx.exe not found. MSIX packaging skipped.'\n    Write-Host \"Path attempted: $makeappx\"\n    exit 1\n}\n"
+    - name: Upload MSIX package
+      if: ${{ always() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: windows-msix-arm64
+        path: dist/installer/ProjectKestrel.msix
+        retention-days: 7
+    - name: Upload MSIX bundle
+      if: ${{ always() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: windows-msixbundle-arm64
+        path: dist/installer/ProjectKestrel.msixbundle
+        retention-days: 7
+    - name: Install Inno Setup 6
+      shell: powershell
+      run: "# Pinned to a versioned GitHub release asset, NOT jrsoftware.org/download.php/is.exe.\n# That old redirector now lands on an HTML download page (302 -> /isdl.php,\n# Content-Type: text/html), so the \"installer\" it saved was ~10 KB of markup and\n# Start-Process failed with \"The file or directory is corrupted and unreadable.\"\n# Stay on 6.x: the ISCC path checked below is version-specific, and Inno Setup 7\n# installs elsewhere.\n$ErrorActionPreference = \"Stop\"\n$url    = \"https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe\"\n$sha256 = \"9C73C3BAE7ED48D44112A0F48E66742C00090BDB5BEF71D9D3C056C66E97B732\"\n\nfor ($attempt = 1; $attempt -le 3; $attempt++) {\n  try {\n    Invoke-WebRequest -Uri $url -OutFile is.exe -MaximumRedirection 5\n    # Verify we got the real binary before trying to run it, so a bad download\n    # reports what actually went wrong instead of a confusing exec error.\n    $got = (Get-FileHash is.exe -Algorithm SHA256).Hash\n\
+        \    if ($got -ne $sha256) { throw \"checksum mismatch: got $got, expected $sha256\" }\n    $head = [System.IO.File]::ReadAllBytes((Resolve-Path is.exe))[0..1]\n    if ($head[0] -ne 0x4D -or $head[1] -ne 0x5A) { throw \"not a PE binary (no MZ header)\" }\n    Write-Host \"Downloaded and verified Inno Setup 6.7.3.\"\n    break\n  } catch {\n    Write-Host \"Attempt $attempt failed: $($_.Exception.Message)\"\n    if ($attempt -eq 3) { throw }\n    Remove-Item is.exe -ErrorAction SilentlyContinue\n    Start-Sleep -Seconds (5 * $attempt)\n  }\n}\n\nStart-Process -FilePath .\\is.exe -ArgumentList \"/VERYSILENT\",\"/SUPPRESSMSGBOXES\",\"/NORESTART\",\"/SP-\" -Wait\nif (-not (Test-Path \"C:\\Program Files (x86)\\Inno Setup 6\\ISCC.exe\")) {\n  throw \"Inno Setup not found after install\"\n}\nWrite-Host \"Inno Setup 6 installed.\"\n"
+    - name: Build ProjectKestrel Installer
+      shell: cmd
+      run: packaging\build_installer_headless_part2.bat
+    - name: Upload Windows installer
+      if: ${{ always() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: windows-installer-arm64
+        path: dist/installer/*.exe
+        retention-days: 7
+    - name: Upload ProjectKestrel onedir bundle
+      if: ${{ always() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: windows-bundle-arm64
+        path: analyzer/dist/ProjectKestrel/
+        include-hidden-files: true
+        retention-days: 7
+    permissions:
+      contents: read
+    timeout-minutes: 90

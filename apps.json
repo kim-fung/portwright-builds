@@ -470,5 +470,59 @@
    "Launch the Arm64 app on a Windows on Arm device and try its main task.",
    "Test an update on both x64 and Arm64, starting from an app version people already have installed."
   ]
+ },
+ {
+  "repo": "SanjaySoniLV/ProjectKestrel",
+  "group": "C/C++",
+  "commit": "ea5c87bae89e73b7ebdd70596f563a08d1aecc72",
+  "workflow": "projectkestrel",
+  "round": 5,
+  "patch": false,
+  "left_out": [
+   "Generate build attestation",
+   "Register build with worker"
+  ],
+  "notes": [
+   "The copy has the same permissions and secrets as build-installer. Remove the ones that it doesn't need.",
+   "Add a step with `kim-fung/portwright` before the job saves the app, and give it the folder, ZIP or EXE as `path`. It stops the job when the app isn't Arm64.",
+   "The copy uses Python 3.11, the oldest version for Windows Arm64. Check that your packages work with it.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
+ },
+ {
+  "repo": "UOAF/project-tauntaun",
+  "group": "C/C++",
+  "commit": "bf42f2610713047b6380759aaab1d9de2221bb47",
+  "workflow": "project-tauntaun",
+  "round": 5,
+  "patch": false,
+  "left_out": [],
+  "notes": [
+   "The job checks `dist/tauntaun_live_editor` with Portwright before it saves the app. For now, that step only warns. Remove `fail: false` after one good run, and the job stops when the app isn't Arm64. If there are several EXE files, add `main` to the step.",
+   "The job sets up Python. Python for Windows Arm64 starts at version 3.11.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
+ },
+ {
+  "repo": "avestura/EyesGuard",
+  "group": "C/C++",
+  "commit": "4d4787a12c74f8829e867dda31bb49dcc207ed72",
+  "workflow": "eyesguard",
+  "round": 5,
+  "patch": true,
+  "left_out": [
+   "Decode the pfx",
+   "Create the app package"
+  ],
+  "notes": [
+   "Make the change that `suggest` gives without --ci first. This job builds the project as it is, so on its own it may give you an x64 app.",
+   "The copy has the same permissions and secrets as build. Remove the ones that it doesn't need.",
+   "Check the copied line that still mentions x64 or x86, such as `Appx_Bundle_Platforms: x86|arm64`.",
+   "Add a step with `kim-fung/portwright` before the job saves the app, and give it the folder, ZIP or EXE as `path`. It stops the job when the app isn't Arm64.",
+   "Check that no step of the new build publishes anything. Then run the workflow on a branch or in your fork, and download the result.",
+   "Run `portwright inspect` on it, because a job that succeeds can still contain x64 files. Then try it on a Windows on Arm PC."
+  ]
  }
 ]
