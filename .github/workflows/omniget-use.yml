@@ -55,7 +55,7 @@ jobs:
         $app = Start-Process .\omniget.exe -PassThru
         Start-Sleep 20
         Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object CommandLine -NotMatch '--type=' | ForEach-Object { "webview: $($_.CommandLine)" }
-        node scripts/omniget.mjs 'https://speed.cloudflare.com/__down?bytes=5242880' https://media.w3.org/2010/05/sintel/trailer.mp4 https://download.blender.org/durian/trailer/sintel_trailer-480p.mp4 https://framatube.org/w/9c9de5e8-0a1e-484a-b099-e80766180a6d
+        node scripts/omniget.mjs https://download.blender.org/durian/trailer/sintel_trailer-480p.mp4 https://archive.org/details/ElephantsDream 'https://commons.wikimedia.org/wiki/File:Big_Buck_Bunny_Trailer_400p.ogv'
         $code = $LASTEXITCODE
         $app.Refresh(); if ($app.HasExited) { "The app closed itself with code $($app.ExitCode)"; $code = 1 } else { 'The app is still running' }
         'Helper programs that the app fetched:'
