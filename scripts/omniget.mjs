@@ -60,7 +60,7 @@ for (const [index, entry] of links.entries()) {
   await ask('Input.insertText', { text: link });
   if (audio) {
     let mode = null;
-    for (let i = 0; i < 60 && !mode; i++) { await wait(2000); mode = await js("(() => { const b = [...document.querySelectorAll('button[aria-pressed]')].find((b) => b.offsetParent && /^audio/i.test(b.innerText.trim())); if (b) { b.click(); return b.innerText.trim(); } })()"); }
+    for (let i = 0; i < 60 && !mode; i++) { await wait(2000); mode = await js("(() => { document.querySelectorAll('details.options-panel').forEach((d) => (d.open = true)); const b = [...document.querySelectorAll('button[aria-pressed]')].find((b) => b.offsetParent && /audio/i.test(b.innerText)); if (b) { b.click(); return b.innerText.trim(); } })()"); }
     console.log('MODE', mode);
     await wait(1500);
     await picture(`audio-${index}`);
@@ -77,7 +77,7 @@ for (const [index, entry] of links.entries()) {
   const started = Date.now();
   for (let i = 0; i < 50 && !done; i++) {
     await wait(3000);
-    const now = files().filter((f) => !before.has(f) && !/\.(part|ytdl|tmp|temp|json|omniget\w*)$/i.test(f) && statSync(f).size > 100_000);
+    const now = files().filter((f) => !before.has(f) && (!audio || /\.(mp3|m4a|aac|opus|ogg|oga|flac|wav)$/i.test(f)) && !/\.(part|ytdl|tmp|temp|json|omniget\w*)$/i.test(f) && statSync(f).size > 100_000);
     const key = now.map((f) => `${f} ${statSync(f).size}`).join();
     if (key && key === last) done = now;
     last = key;

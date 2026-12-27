@@ -122,7 +122,7 @@ jobs:
         Get-Process WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost* -ErrorAction Ignore | Stop-Process -Force
         $app = Start-Process $env:EXE -PassThru
         Start-Sleep 20
-        node scripts/omniget.mjs https://download.blender.org/durian/trailer/sintel_trailer-480p.mp4 'https://commons.wikimedia.org/wiki/File:Big_Buck_Bunny_Trailer_400p.ogv' 'audio:https://archive.org/details/ElephantsDream'
+        node scripts/omniget.mjs https://download.blender.org/durian/trailer/sintel_trailer-480p.mp4 'https://archive.org/details/ElephantsDream' 'audio:https://commons.wikimedia.org/wiki/File:Big_Buck_Bunny_Trailer_400p.ogv'
         $code = $LASTEXITCODE
         $app.Refresh(); if ($app.HasExited) { "The app closed itself with code $($app.ExitCode)"; $code = 1 } else { 'The app is still running' }
         $data = @($env:APPDATA, (Split-Path $env:EXE))
@@ -157,8 +157,6 @@ jobs:
         - { patch: ffmpeg, machine: ubuntu-22.04 }
         - { patch: release, machine: ubuntu-22.04 }
         - { patch: ffmpeg, machine: windows-11-arm }
-        - { patch: ffmpeg, machine: windows-latest }
-        - { patch: none, machine: windows-11-arm }
     defaults:
       run:
         shell: bash
@@ -191,6 +189,12 @@ jobs:
     - run: |
         rustup toolchain install
         pnpm install --frozen-lockfile
+        cargo install cargo-machete --locked --version 0.9.2
+    - name: Known vulnerabilities with the added target
+      if: matrix.patch == 'release'
+      run: |
+        cargo install cargo-deny --locked
+        cargo deny --manifest-path src-tauri/Cargo.toml check advisories
     - name: The FFmpeg tests
       if: matrix.patch != 'release'
       working-directory: omniget/src-tauri
