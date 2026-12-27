@@ -44,6 +44,11 @@ for (const [name, force] of [['yt-dlp', false], ['yt-dlp', true], ['FFmpeg', fal
   console.log(`INSTALL ${name}${force ? ' again' : ''} after ${Math.round((Date.now() - from) / 1000)}s:`, answer);
 }
 console.log('TOOLS', await invoke('check_dependencies'));
+const tunnel = async (what) => { const a = await invoke(what); try { const s = JSON.parse(a); return `${s.state} ${s.error ?? ''} link: ${!!s.url}`; } catch { return a; } };
+console.log('TUNNEL start', await tunnel('connect_tunnel_start'));
+for (let i = 0; i < 30 && /^(downloading|starting)/.test(await tunnel('connect_tunnel_status')); i++) await wait(2000);
+console.log('TUNNEL status', await tunnel('connect_tunnel_status'));
+console.log('TUNNEL stop', await tunnel('connect_tunnel_stop'));
 console.log('home:', await text());
 const roots = [join(process.env.USERPROFILE, 'Downloads'), join(process.env.USERPROFILE, 'Videos'), join(process.env.USERPROFILE, 'Desktop'), join(process.env.USERPROFILE, 'Documents')];
 const files = () => roots.flatMap((root) => { try { return readdirSync(root, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name)); } catch { return []; } });

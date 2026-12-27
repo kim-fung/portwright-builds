@@ -128,7 +128,7 @@ jobs:
         $data = @($env:APPDATA, (Split-Path $env:EXE))
         $probe = Get-ChildItem $data -Recurse -Filter ffprobe.exe -Force -ErrorAction Ignore | Select-Object -First 1
         Get-ChildItem $env:USERPROFILE\Downloads -Recurse -File | Where-Object Length -gt 100000 | ForEach-Object { "STREAMS $($_.Name): $((& $probe.FullName -v error -show_entries stream=codec_type,codec_name -of csv=p=0 $_.FullName) -join ' ')" }
-        Get-ChildItem $data -Recurse -File -Force -ErrorAction Ignore | Where-Object Name -Match '^(yt-dlp|ffmpeg|ffprobe|deno|aria2c)[^\\]*\.exe$' | ForEach-Object {
+        Get-ChildItem $data -Recurse -File -Force -ErrorAction Ignore | Where-Object Name -Match '^(yt-dlp|ffmpeg|ffprobe|deno|aria2c|cloudflared)[^\\]*\.exe$' | ForEach-Object {
           $b = [IO.File]::ReadAllBytes($_.FullName); $m = [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4); "  HELPER $($_.FullName) $(@{ 34404 = 'x64'; 43620 = 'Arm64'; 332 = 'x86' }[[int]$m])" }
         Get-ChildItem $data -Recurse -Directory -Force -Filter .ffmpeg-staging-* -ErrorAction Ignore | ForEach-Object { "LEFTOVER $($_.FullName)" }
         exit $code
