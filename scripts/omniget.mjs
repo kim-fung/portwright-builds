@@ -6,7 +6,8 @@ mkdirSync('pictures', { recursive: true });
 let tab;
 for (let i = 0; i < 60 && !tab; i++) {
   await wait(2000);
-  const tabs = await fetch('http://127.0.0.1:9222/json').then((r) => r.json()).catch(() => []);
+  const tabs = await fetch('http://127.0.0.1:9222/json').then((r) => r.json()).catch((e) => { if (i % 15 === 0) console.log('no connection:', e.cause?.code ?? e.message); return []; });
+  if (i % 15 === 0) console.log('pages:', tabs.map((t) => `${t.type} ${t.url}`));
   tab = tabs.find((t) => t.type === 'page' && /tauri\.localhost\/?($|[?#])/.test(t.url)) ?? tabs.find((t) => t.type === 'page' && t.url.includes('tauri.localhost'));
 }
 if (!tab) throw new Error('The window did not open its page.');
