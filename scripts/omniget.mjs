@@ -37,6 +37,11 @@ const install = await click('/^install now/i');
 console.log('install FFmpeg:', install);
 for (let i = 0; i < 60 && install && (await js("/FFmpeg . Missing/.test(document.body.innerText)")); i++) await wait(3000);
 console.log('FFmpeg still missing:', await js("/FFmpeg . Missing/.test(document.body.innerText)"));
+for (let i = 0; i < 2; i++) {
+  const from = Date.now();
+  const answer = await js("window.__TAURI_INTERNALS__.invoke('install_dependency', { name: 'FFmpeg' }).then((v) => 'installed ' + v, (e) => 'error ' + (e.message ?? JSON.stringify(e)))");
+  console.log(`FFmpeg answer after ${Math.round((Date.now() - from) / 1000)}s:`, answer);
+}
 console.log('home:', await text());
 const roots = [join(process.env.USERPROFILE, 'Downloads'), join(process.env.USERPROFILE, 'Videos'), join(process.env.USERPROFILE, 'Desktop'), join(process.env.USERPROFILE, 'Documents')];
 const files = () => roots.flatMap((root) => { try { return readdirSync(root, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name)); } catch { return []; } });

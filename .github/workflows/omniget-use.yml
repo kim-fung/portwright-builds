@@ -58,6 +58,10 @@ jobs:
         node scripts/omniget.mjs https://download.blender.org/durian/trailer/sintel_trailer-480p.mp4 https://archive.org/details/ElephantsDream 'https://commons.wikimedia.org/wiki/File:Big_Buck_Bunny_Trailer_400p.ogv'
         $code = $LASTEXITCODE
         $app.Refresh(); if ($app.HasExited) { "The app closed itself with code $($app.ExitCode)"; $code = 1 } else { 'The app is still running' }
+        Get-ChildItem $env:APPDATA\wtf.tonho.omniget\logs -Recurse -File -ErrorAction Ignore | ForEach-Object { Get-Content $_.FullName } | Select-String 'ffmpeg' | Select-Object -First 25 | ForEach-Object { "applog: $($_.Line)" }
+        "Defender scans files as they are opened: $((Get-MpComputerStatus -ErrorAction Ignore).RealTimeProtectionEnabled)"
+        Get-ChildItem $env:APPDATA\wtf.tonho.omniget\bin -Force -Directory | ForEach-Object { $f = $_.FullName; "folder: $($_.Name)"; Get-ChildItem $f -Recurse -File | Select-Object -First 12 | ForEach-Object { "  file: $($_.Name) $($_.Length)" } }
+        Get-Process ffmpeg, ffprobe -ErrorAction Ignore | ForEach-Object { "still running: $($_.Path)" }
         'Helper programs that the app fetched:'
         Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA -Recurse -File -ErrorAction Ignore | Where-Object Name -Match '^(yt-dlp|ffmpeg|ffprobe|deno|aria2c)[^\\]*\.exe$' | ForEach-Object {
           $b = [IO.File]::ReadAllBytes($_.FullName); $m = [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4); "  $($_.FullName) $(@{ 34404 = 'x64'; 43620 = 'Arm64'; 332 = 'x86' }[[int]$m])" }
