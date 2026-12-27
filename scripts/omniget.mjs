@@ -1,0 +1,70 @@
+// Use OmniGet's own window like a person would: skip the welcome screens, enter a link, click Download.
+import { writeFileSync, readdirSync, statSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+mkdirSync('pictures', { recursive: true });
+let tab;
+for (let i = 0; i < 60 && !tab; i++) {
+  await wait(2000);
+  const tabs = await fetch('http://127.0.0.1:9222/json').then((r) => r.json()).catch(() => []);
+  tab = tabs.find((t) => t.type === 'page' && /tauri\.localhost\/?($|[?#])/.test(t.url)) ?? tabs.find((t) => t.type === 'page' && t.url.includes('tauri.localhost'));
+}
+if (!tab) throw new Error('The window did not open its page.');
+console.log('page', tab.url, '|', tab.title);
+const ws = new WebSocket(tab.webSocketDebuggerUrl);
+await new Promise((r) => (ws.onopen = r));
+let n = 0;
+const ask = (method, params = {}) => new Promise((r) => { const id = ++n; const h = (e) => { const m = JSON.parse(e.data); if (m.id === id) { ws.removeEventListener('message', h); r(m.result ?? m); } }; ws.addEventListener('message', h); ws.send(JSON.stringify({ id, method, params })); });
+const js = async (expression) => (await ask('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result?.value;
+let shot = 0;
+const picture = async (name) => { const p = await ask('Page.captureScreenshot'); if (p.data) writeFileSync(`pictures/${++shot}-${name}.png`, Buffer.from(p.data, 'base64')); };
+const text = () => js("document.body.innerText.replace(/\\s*\\n\\s*/g, ' | ').slice(0, 900)");
+const visible = "[...document.querySelectorAll('button')].filter((b) => b.offsetParent && !b.disabled)";
+const click = (words) => js(`(() => { const b = ${visible}.find((b) => ${words}.test((b.innerText || b.ariaLabel || '').trim())); if (b) b.click(); return b ? (b.innerText || b.ariaLabel).trim() : null; })()`);
+console.log('app processor:', await js("navigator.userAgent"));
+await wait(8000);
+await picture('start');
+console.log('start:', await text());
+for (let i = 0; i < 8; i++) {
+  const hit = await click('/^(skip|skip setup|i understand|i agree|agree|accept|got it|continue|close|not now)/i');
+  if (!hit) break;
+  console.log('clicked', hit);
+  await wait(2500);
+}
+await picture('home');
+console.log('home:', await text());
+const roots = [join(process.env.USERPROFILE, 'Downloads'), join(process.env.USERPROFILE, 'Videos'), join(process.env.USERPROFILE, 'Desktop'), join(process.env.USERPROFILE, 'Documents')];
+const files = () => roots.flatMap((root) => { try { return readdirSync(root, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name)); } catch { return []; } });
+let good = 0;
+const links = process.argv.slice(2);
+for (const [index, link] of links.entries()) {
+  console.log('\n====', link);
+  const before = new Set(files());
+  await js("location.pathname === '/' || document.querySelector('a[href=\"/\"]')?.click()");
+  await wait(3000);
+  await js("(() => { const i = document.querySelector('.url-input'); i.focus(); i.select(); })()");
+  await ask('Input.insertText', { text: link });
+  let clicked = null;
+  for (let i = 0; i < 90 && !clicked; i++) {
+    await wait(2000);
+    clicked = await js("(() => { const b = [...document.querySelectorAll('.download-primary-btn')].find((b) => b.offsetParent && !b.disabled && /download/i.test(b.innerText)); if (b) { b.click(); return b.innerText.trim(); } })()");
+    if (i === 10 || i === 45) { await picture(`waiting-${index}`); console.log('waiting:', await text()); }
+  }
+  console.log('clicked:', clicked);
+  if (!clicked) await click('/^(retry|try again)/i');
+  let done = null, last = '';
+  for (let i = 0; i < 100 && !done; i++) {
+    await wait(3000);
+    const now = files().filter((f) => !before.has(f) && !/\.(part|ytdl|tmp|temp|json|omniget\w*)$/i.test(f) && statSync(f).size > 100_000);
+    const key = now.map((f) => `${f} ${statSync(f).size}`).join();
+    if (key && key === last) done = now;
+    last = key;
+  }
+  await picture(`after-${index}`);
+  console.log('after:', await text());
+  if (done) { good++; for (const f of done) console.log('FILE', f, statSync(f).size); } else console.log('NO FILE', files().filter((f) => !before.has(f)));
+}
+writeFileSync('files.txt', files().filter((f) => /\.(mp4|webm|mkv|mov)$/i.test(f)).join('\n'));
+ws.close();
+console.log(`\n${good} of ${links.length} downloads finished`);
+process.exit(good === links.length ? 0 : 1);

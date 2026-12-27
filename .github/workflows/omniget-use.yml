@@ -1,0 +1,49 @@
+# Start our Arm64 build of OmniGet on Arm64 and download two freely licensed videos with it.
+name: omniget-use
+'on':
+  workflow_dispatch:
+  push:
+    paths:
+    - .github/workflows/omniget-use.yml
+    - scripts/omniget.mjs
+permissions:
+  contents: read
+  actions: read
+jobs:
+  use:
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+    - name: Get the build
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: cmd /c "gh api repos/${{ github.repository }}/actions/artifacts/17905934296/zip > omniget.exe"
+    - uses: kim-fung/portwright@v0.8.0
+      with:
+        path: omniget.exe
+    - name: Use the app
+      shell: pwsh
+      env:
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --remote-debugging-port=9222 --remote-allow-origins=*
+      run: |
+        $app = Start-Process .\omniget.exe -PassThru
+        node scripts/omniget.mjs https://media.w3.org/2010/05/sintel/trailer.mp4 https://framatube.org/w/9c9de5e8-0a1e-484a-b099-e80766180a6d
+        $code = $LASTEXITCODE
+        $app.Refresh(); if ($app.HasExited) { "The app closed itself with code $($app.ExitCode)"; $code = 1 } else { 'The app is still running' }
+        'Helper programs that the app fetched:'
+        Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA -Recurse -File -ErrorAction Ignore | Where-Object Name -Match '^(yt-dlp|ffmpeg|ffprobe|deno|aria2c)[^\\]*\.exe$' | ForEach-Object {
+          $b = [IO.File]::ReadAllBytes($_.FullName); $m = [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4); "  $($_.Name) $(@{ 34404 = 'x64'; 43620 = 'Arm64'; 332 = 'x86' }[[int]$m])" }
+        exit $code
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: pictures
+        path: pictures
+        retention-days: 7
