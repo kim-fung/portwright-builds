@@ -1,4 +1,4 @@
-# Run the FFmpeg that OmniGet 1.0.5 downloads, to see why its check doesn't finish on Arm64.
+# OmniGet 1.0.5 runs FFmpeg once and then renames its folder. Find out why the rename fails on Arm64, and for how long.
 name: omniget-ffmpeg
 'on':
   workflow_dispatch:
@@ -18,24 +18,33 @@ jobs:
     steps:
     - shell: pwsh
       run: |
-        curl.exe -sfL --retry 3 -o a.zip 'https://www.shutterencoder.com/old%20versions/Windows/Shutter%20Encoder%2020.5%20Windows%2064bits.zip'
-        "SHA-256 as expected: $((Get-FileHash a.zip).Hash -eq '7045294174b215d95e4877672d6a68d1d051afa42c0c853ee47ae1bc19fc7313')"
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        New-Item -ItemType Directory f | Out-Null; $zip = [IO.Compression.ZipFile]::OpenRead("$PWD\a.zip")
-        foreach ($e in $zip.Entries) { if ($e.FullName -match '^Shutter Encoder/app/Library/((ffmpeg|ffprobe)\.exe|(av|sw)\w+-\d+\.dll)$') { [IO.Compression.ZipFileExtensions]::ExtractToFile($e, "$PWD\f\$($e.Name)") } }
-        Get-ChildItem f | ForEach-Object { "$($_.Name) $($_.Length)" }
-        foreach ($name in 'ffmpeg', 'ffprobe', 'ffmpeg') {
-          $time = [Diagnostics.Stopwatch]::StartNew()
-          $p = Start-Process ".\f\$name.exe" '-version' -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt; $null = $p.Handle
-          if ($p.WaitForExit(120000)) { "$name exit $('{0:x8}' -f $p.ExitCode) after $([int]$time.Elapsed.TotalSeconds)s: $(Get-Content out.txt -First 1)" }
-          else { $p.Refresh(); "$name still running after 120s, CPU $([int]$p.TotalProcessorTime.TotalSeconds)s, window '$($p.MainWindowTitle)', modules $($p.Modules.Count)"
-            Get-Process | Where-Object MainWindowTitle | ForEach-Object { "  window: $($_.ProcessName) '$($_.MainWindowTitle)'" }; $p.Kill() }
+        Add-Type @"
+        using System; using System.Collections.Generic; using System.Runtime.InteropServices;
+        public static class Holders {
+          [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Info { public int Id; public System.Runtime.InteropServices.ComTypes.FILETIME Start; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string App; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string Service; public int Type; public uint Status; public uint Session; [MarshalAs(UnmanagedType.Bool)] public bool Restartable; }
+          [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] static extern int RmStartSession(out uint h, int f, string k);
+          [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] static extern int RmRegisterResources(uint h, uint n, string[] files, uint a, IntPtr b, uint c, IntPtr d);
+          [DllImport("rstrtmgr.dll")] static extern int RmGetList(uint h, out uint need, ref uint n, [In, Out] Info[] i, ref uint why);
+          [DllImport("rstrtmgr.dll")] static extern int RmEndSession(uint h);
+          public static string Of(string file) { uint h; var names = new List<string>(); if (RmStartSession(out h, 0, Guid.NewGuid().ToString("N")) != 0) return "?"; try { RmRegisterResources(h, 1, new[] { file }, 0, IntPtr.Zero, 0, IntPtr.Zero); uint need, n = 20, why = 0; var list = new Info[20]; if (RmGetList(h, out need, ref n, list, ref why) == 0) for (int i = 0; i < n; i++) names.Add(list[i].App + "/" + list[i].Service + "#" + list[i].Id); } finally { RmEndSession(h); } return string.Join(", ", names); }
         }
-        Get-WinEvent -FilterHashtable @{ LogName = 'Application', 'System'; StartTime = (Get-Date).AddMinutes(-10); Id = 26, 1000 } -ErrorAction Ignore | Select-Object -First 4 | ForEach-Object { "event: $($_.Message)" }
-    - uses: kim-fung/portwright@v0.8.0
-      if: always() && matrix.machine == 'windows-11-arm'
-      with:
-        path: f
-        main: ffmpeg.exe
-        expect: x64
-        fail: false
+        "@
+        if ('${{ matrix.machine }}' -eq 'windows-latest') { Set-MpPreference -DisableRealtimeMonitoring $false; Start-Sleep 10 }
+        "Defender on: $((Get-MpComputerStatus).RealTimeProtectionEnabled)"
+        curl.exe -sfL --retry 3 -o a.zip 'https://www.shutterencoder.com/old%20versions/Windows/Shutter%20Encoder%2020.5%20Windows%2064bits.zip'
+        Add-Type -AssemblyName System.IO.Compression.FileSystem; $zip = [IO.Compression.ZipFile]::OpenRead("$PWD\a.zip")
+        foreach ($case in 'not run', 'run', 'not run', 'run') {
+          $from = "$PWD\s$([guid]::NewGuid().ToString('N').Substring(0, 6))"; New-Item -ItemType Directory $from | Out-Null
+          foreach ($e in $zip.Entries) { if ($e.FullName -match '^Shutter Encoder/app/Library/((ffmpeg|ffprobe)\.exe|(av|sw)\w+-\d+\.dll)$') { [IO.Compression.ZipFileExtensions]::ExtractToFile($e, "$from\$($e.Name)") } }
+          if ($case -eq 'run') { & "$from\ffmpeg.exe" -version *> $null; & "$from\ffprobe.exe" -version *> $null }
+          $clock = [Diagnostics.Stopwatch]::StartNew(); $tries = 0; $who = @{}; $first = $null
+          while ($true) {
+            $tries++
+            try { [IO.Directory]::Move($from, "$from-done"); break } catch { $first ??= $_.Exception.InnerException.Message }
+            if ($clock.Elapsed.TotalSeconds -gt 90) { $tries = -1; break }
+            foreach ($f in Get-ChildItem $from) { $w = [Holders]::Of($f.FullName); if ($w) { $who["$($f.Name): $w"] = 1 } }
+            Start-Sleep -Milliseconds 200
+          }
+          "RESULT ${case}: renamed after $([math]::Round($clock.Elapsed.TotalSeconds, 1))s, tries $tries. First error: $first"
+          $who.Keys | ForEach-Object { "  HELD $_" }
+        }
