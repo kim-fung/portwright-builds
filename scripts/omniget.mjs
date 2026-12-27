@@ -67,7 +67,7 @@ for (const [index, link] of links.entries()) {
     last = key;
     if (!key && i > 3 && await js("/\\b1 failed/.test(document.body.innerText) && !/downloading/.test(document.body.innerText)")) break;
   }
-  await js("document.querySelector('a[href^=\\"/downloads\\"]')?.click()");
+  await js("document.querySelector('a[href^=\"/downloads\"]')?.click()");
   await wait(2500);
   await picture(`after-${index}`);
   console.log('downloads page:', await js("(document.querySelector('main') ?? document.body).innerText.replace(/\\s*\\n\\s*/g, ' | ').slice(0, 900)"));
