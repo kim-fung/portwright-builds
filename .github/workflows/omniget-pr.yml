@@ -1,0 +1,199 @@
+# Try two changes for tonhowtf/omniget before they are proposed: the FFmpeg installation fix and the Windows on Arm release build.
+name: omniget-pr
+'on':
+  workflow_dispatch:
+  push:
+    paths:
+    - .github/workflows/omniget-pr.yml
+    - patches/omniget-*
+    - scripts/omniget.mjs
+permissions:
+  contents: read
+env:
+  BASE: 428be1a75e222422e5ba62d8d41bdc7746ec2ea0
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  release:
+    name: Release build on Arm64
+    runs-on: windows-11-arm
+    timeout-minutes: 300
+    env:
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+      TAG: v1.0.5
+      TARGET: aarch64-pc-windows-msvc
+    defaults:
+      run:
+        shell: bash
+        working-directory: omniget
+    steps:
+    - uses: actions/checkout@v4
+      with: { path: own, persist-credentials: false }
+    - uses: actions/checkout@v4
+      with: { repository: tonhowtf/omniget, ref: '${{ env.BASE }}', path: omniget, persist-credentials: false }
+    - run: |
+        git config user.name test; git config user.email test@example.com
+        git am ../own/patches/omniget-ffmpeg.patch ../own/patches/omniget-release.patch
+        git tag "$TAG"
+    - uses: al-cheb/configure-pagefile-action@9b6da52fb72a3c6147c1aad2df22d8d905681adc
+      with: { minimum-size: 16GB, maximum-size: 16GB, disk-root: 'D:' }
+    - run: choco install zip -y --no-progress
+    - uses: actions/setup-node@v4
+      with: { node-version: lts/* }
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      with: { package_json_file: omniget/package.json }
+    - run: |
+        rustup toolchain install
+        rustup target add "$TARGET"
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      with: { workspaces: './omniget/src-tauri', key: 'pr-release' }
+    - run: pnpm install --frozen-lockfile
+    - name: Make a throwaway updater key
+      run: |
+        pnpm tauri signer generate --ci -p test -w "$RUNNER_TEMP/test.key" > /dev/null
+        { echo "TAURI_SIGNING_PRIVATE_KEY=$(cat "$RUNNER_TEMP/test.key")"; echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=test"; } >> "$GITHUB_ENV"
+    - name: Build, sign and collect
+      env:
+        OMNIGET_UPDATER_SIGNING: ci
+        NODE_OPTIONS: --max-old-space-size=6144
+      run: node scripts/release-local.mjs --target $TARGET --cli --out dist-release
+    - name: The same without updater signatures
+      env:
+        OMNIGET_UPDATER_SIGNING: offline
+      run: node scripts/release-local.mjs --target $TARGET --cli --out dist-offline --skip-build
+    - name: Compare with the list of required files
+      run: |
+        cat > check.mjs <<'JS'
+        import { requiredReleaseFiles } from './scripts/release/sign-updater.mjs';
+        import { readdirSync } from 'node:fs';
+        import assert from 'node:assert/strict';
+        const want = requiredReleaseFiles('1.0.5').filter((f) => /arm64|aarch64-pc/.test(f)).sort();
+        for (const dir of ['dist-release', 'dist-offline']) {
+          const got = readdirSync(`${dir}/v1.0.5`);
+          console.log('RESULT', dir, got.join(' '));
+          assert.deepEqual(got.filter((f) => !/\.sig$|^SHA256SUMS$/.test(f)).sort(), want);
+        }
+        JS
+        node check.mjs
+        cd "dist-release/$TAG"; grep '  omniget-cli-' SHA256SUMS > cli.sha256; test "$(wc -l < cli.sha256)" -eq 1; sha256sum -c cli.sha256
+    - uses: actions/upload-artifact@v4
+      with:
+        name: omniget-arm64
+        path: omniget/dist-release/v1.0.5/*
+        retention-days: 7
+
+  use:
+    name: Install and use on Arm64 (${{ matrix.kind }})
+    needs: release
+    runs-on: windows-11-arm
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [setup, msi, portable]
+    steps:
+    - uses: actions/checkout@v4
+      with: { persist-credentials: false }
+    - uses: actions/setup-node@v4
+      with: { node-version: '22' }
+    - uses: actions/download-artifact@v4
+      with: { name: omniget-arm64, path: files }
+    - uses: kim-fung/portwright@v0.8.0
+      if: matrix.kind == 'setup'
+      with: { path: files, fail: false }
+    - name: Install
+      shell: pwsh
+      run: |
+        $kind = '${{ matrix.kind }}'
+        if ($kind -eq 'setup') { $p = Start-Process (Get-Item files\*arm64-setup.exe) '/S' -Wait -PassThru; "INSTALLER exit $($p.ExitCode)" }
+        if ($kind -eq 'msi') { $p = Start-Process msiexec "/i `"$((Get-Item files\*.msi).FullName)`" /qn /l*v msi.log" -Wait -PassThru; "INSTALLER exit $($p.ExitCode)" }
+        if ($kind -eq 'portable') { Expand-Archive files\*arm64-portable.zip portable; Set-Content portable\portable.txt '' }
+        $exe = if ($kind -eq 'portable') { Get-Item portable\omniget.exe } else { Get-ChildItem $env:LOCALAPPDATA, $env:ProgramFiles, ${env:ProgramFiles(x86)} -Recurse -Filter omniget.exe -ErrorAction Ignore | Select-Object -First 1 }
+        "INSTALLED $($exe.FullName)"
+        Get-ChildItem $exe.DirectoryName -Filter *.exe | ForEach-Object { $b = [IO.File]::ReadAllBytes($_.FullName); $m = [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4); "  PROGRAM $($_.Name) $(@{ 34404 = 'x64'; 43620 = 'Arm64'; 332 = 'x86' }[[int]$m]) $((Get-AuthenticodeSignature $_.FullName).Status)" }
+        "EXE=$($exe.FullName)" | Add-Content $env:GITHUB_ENV
+    - name: Use the app
+      shell: pwsh
+      env:
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --remote-debugging-port=9222 --remote-allow-origins=*
+      run: |
+        $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+        New-Item $key -Force | Out-Null; Set-ItemProperty $key 'omniget.exe' $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+        Get-Process WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost* -ErrorAction Ignore | Stop-Process -Force
+        $app = Start-Process $env:EXE -PassThru
+        Start-Sleep 20
+        node scripts/omniget.mjs https://download.blender.org/durian/trailer/sintel_trailer-480p.mp4 'https://commons.wikimedia.org/wiki/File:Big_Buck_Bunny_Trailer_400p.ogv' 'audio:https://archive.org/details/ElephantsDream'
+        $code = $LASTEXITCODE
+        $app.Refresh(); if ($app.HasExited) { "The app closed itself with code $($app.ExitCode)"; $code = 1 } else { 'The app is still running' }
+        $data = @($env:APPDATA, (Split-Path $env:EXE))
+        $probe = Get-ChildItem $data -Recurse -Filter ffprobe.exe -Force -ErrorAction Ignore | Select-Object -First 1
+        Get-ChildItem $env:USERPROFILE\Downloads -Recurse -File | Where-Object Length -gt 100000 | ForEach-Object { "STREAMS $($_.Name): $((& $probe.FullName -v error -show_entries stream=codec_type,codec_name -of csv=p=0 $_.FullName) -join ' ')" }
+        Get-ChildItem $data -Recurse -File -Force -ErrorAction Ignore | Where-Object Name -Match '^(yt-dlp|ffmpeg|ffprobe|deno|aria2c)[^\\]*\.exe$' | ForEach-Object {
+          $b = [IO.File]::ReadAllBytes($_.FullName); $m = [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4); "  HELPER $($_.FullName) $(@{ 34404 = 'x64'; 43620 = 'Arm64'; 332 = 'x86' }[[int]$m])" }
+        Get-ChildItem $data -Recurse -Directory -Force -Filter .ffmpeg-staging-* -ErrorAction Ignore | ForEach-Object { "LEFTOVER $($_.FullName)" }
+        exit $code
+    - name: Uninstall
+      if: always() && matrix.kind == 'setup'
+      shell: pwsh
+      run: |
+        Get-Process omniget* | Stop-Process -Force; Start-Sleep 3
+        $p = Start-Process "$(Split-Path $env:EXE)\uninstall.exe" '/S' -Wait -PassThru; Start-Sleep 10
+        "UNINSTALLER exit $($p.ExitCode), app still there: $(Test-Path $env:EXE)"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: pictures-${{ matrix.kind }}
+        path: pictures
+        retention-days: 7
+
+  verify:
+    name: verify ${{ matrix.patch }} on ${{ matrix.machine }}
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { patch: ffmpeg, machine: ubuntu-22.04 }
+        - { patch: release, machine: ubuntu-22.04 }
+        - { patch: ffmpeg, machine: windows-11-arm }
+        - { patch: ffmpeg, machine: windows-latest }
+        - { patch: none, machine: windows-11-arm }
+    defaults:
+      run:
+        shell: bash
+        working-directory: omniget
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      OMNIGET_SHARED_TARGET: 0
+    steps:
+    - uses: actions/checkout@v4
+      with: { path: own, persist-credentials: false }
+    - uses: actions/checkout@v4
+      with: { repository: tonhowtf/omniget, ref: '${{ env.BASE }}', path: omniget, persist-credentials: false }
+    - if: matrix.patch != 'none'
+      run: |
+        git config user.name test; git config user.email test@example.com
+        git am ../own/patches/omniget-${{ matrix.patch }}.patch
+    - if: runner.os == 'Linux'
+      run: |
+        sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+        sudo apt-get update
+        sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libpipewire-0.3-dev clang libclang-dev
+    - if: runner.os == 'Windows'
+      uses: al-cheb/configure-pagefile-action@9b6da52fb72a3c6147c1aad2df22d8d905681adc
+      with: { minimum-size: 16GB, maximum-size: 16GB, disk-root: 'D:' }
+    - uses: actions/setup-node@v4
+      with: { node-version: lts/* }
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      with: { package_json_file: omniget/package.json }
+    - run: |
+        rustup toolchain install
+        pnpm install --frozen-lockfile
+    - name: The FFmpeg tests
+      if: matrix.patch != 'release'
+      working-directory: omniget/src-tauri
+      run: cargo test -p omniget-core --lib windows_ffmpeg
+    - name: pnpm verify
+      run: pnpm verify --serial

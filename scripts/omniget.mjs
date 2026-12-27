@@ -37,23 +37,34 @@ const install = await click('/^install now/i');
 console.log('install FFmpeg:', install);
 for (let i = 0; i < 60 && install && (await js("/FFmpeg . Missing/.test(document.body.innerText)")); i++) await wait(3000);
 console.log('FFmpeg still missing:', await js("/FFmpeg . Missing/.test(document.body.innerText)"));
-for (let i = 0; i < 2; i++) {
+const invoke = (name, args) => js(`window.__TAURI_INTERNALS__.invoke('${name}', ${JSON.stringify(args ?? {})}).then((v) => JSON.stringify(v), (e) => 'error ' + (e.message ?? JSON.stringify(e)))`);
+for (const [name, force] of [['yt-dlp', false], ['yt-dlp', true], ['FFmpeg', false], ['FFmpeg', true], ['FFmpeg', true]]) {
   const from = Date.now();
-  const answer = await js("window.__TAURI_INTERNALS__.invoke('install_dependency', { name: 'FFmpeg' }).then((v) => 'installed ' + v, (e) => 'error ' + (e.message ?? JSON.stringify(e)))");
-  console.log(`FFmpeg answer after ${Math.round((Date.now() - from) / 1000)}s:`, answer);
+  const answer = await invoke('install_dependency', { name, force });
+  console.log(`INSTALL ${name}${force ? ' again' : ''} after ${Math.round((Date.now() - from) / 1000)}s:`, answer);
 }
+console.log('TOOLS', await invoke('check_dependencies'));
 console.log('home:', await text());
 const roots = [join(process.env.USERPROFILE, 'Downloads'), join(process.env.USERPROFILE, 'Videos'), join(process.env.USERPROFILE, 'Desktop'), join(process.env.USERPROFILE, 'Documents')];
 const files = () => roots.flatMap((root) => { try { return readdirSync(root, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name)); } catch { return []; } });
 let good = 0;
 const links = process.argv.slice(2);
-for (const [index, link] of links.entries()) {
-  console.log('\n====', link);
+for (const [index, entry] of links.entries()) {
+  const audio = entry.startsWith('audio:');
+  const link = entry.replace(/^audio:/, '');
+  console.log('\n====', entry);
   const before = new Set(files());
   await js("location.pathname === '/' || document.querySelector('a[href=\"/\"]')?.click()");
   await wait(3000);
   await js("(() => { const i = document.querySelector('.url-input'); i.focus(); i.select(); })()");
   await ask('Input.insertText', { text: link });
+  if (audio) {
+    let mode = null;
+    for (let i = 0; i < 60 && !mode; i++) { await wait(2000); mode = await js("(() => { const b = [...document.querySelectorAll('button[aria-pressed]')].find((b) => b.offsetParent && /^audio/i.test(b.innerText.trim())); if (b) { b.click(); return b.innerText.trim(); } })()"); }
+    console.log('MODE', mode);
+    await wait(1500);
+    await picture(`audio-${index}`);
+  }
   let clicked = null;
   for (let i = 0; i < 90 && !clicked; i++) {
     await wait(2000);

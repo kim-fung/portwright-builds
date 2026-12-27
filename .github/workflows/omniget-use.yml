@@ -5,7 +5,6 @@ name: omniget-use
   push:
     paths:
     - .github/workflows/omniget-use.yml
-    - scripts/omniget.mjs
 permissions:
   contents: read
   actions: read
