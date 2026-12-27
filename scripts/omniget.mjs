@@ -33,6 +33,10 @@ for (let i = 0; i < 8; i++) {
   await wait(2500);
 }
 await picture('home');
+const install = await click('/^install now/i');
+console.log('install FFmpeg:', install);
+for (let i = 0; i < 60 && install && (await js("/FFmpeg . Missing/.test(document.body.innerText)")); i++) await wait(3000);
+console.log('FFmpeg still missing:', await js("/FFmpeg . Missing/.test(document.body.innerText)"));
 console.log('home:', await text());
 const roots = [join(process.env.USERPROFILE, 'Downloads'), join(process.env.USERPROFILE, 'Videos'), join(process.env.USERPROFILE, 'Desktop'), join(process.env.USERPROFILE, 'Documents')];
 const files = () => roots.flatMap((root) => { try { return readdirSync(root, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name)); } catch { return []; } });
@@ -54,16 +58,21 @@ for (const [index, link] of links.entries()) {
   console.log('clicked:', clicked);
   if (!clicked) await click('/^(retry|try again)/i');
   let done = null, last = '';
-  for (let i = 0; i < 100 && !done; i++) {
+  const started = Date.now();
+  for (let i = 0; i < 50 && !done; i++) {
     await wait(3000);
     const now = files().filter((f) => !before.has(f) && !/\.(part|ytdl|tmp|temp|json|omniget\w*)$/i.test(f) && statSync(f).size > 100_000);
     const key = now.map((f) => `${f} ${statSync(f).size}`).join();
     if (key && key === last) done = now;
     last = key;
+    if (!key && i > 3 && await js("/\\b1 failed/.test(document.body.innerText) && !/downloading/.test(document.body.innerText)")) break;
   }
+  await js("document.querySelector('a[href^=\\"/downloads\\"]')?.click()");
+  await wait(2500);
   await picture(`after-${index}`);
-  console.log('after:', await text());
-  if (done) { good++; for (const f of done) console.log('FILE', f, statSync(f).size); } else console.log('NO FILE', files().filter((f) => !before.has(f)));
+  console.log('downloads page:', await js("(document.querySelector('main') ?? document.body).innerText.replace(/\\s*\\n\\s*/g, ' | ').slice(0, 900)"));
+  await click('/^(dismiss notice|clear (finished|failed|all))/i');
+  if (done) { good++; for (const f of done) console.log('FILE', f, statSync(f).size, `${Math.round((Date.now() - started) / 1000)}s`); } else console.log('NO FILE, unfinished parts:', files().filter((f) => !before.has(f)).length);
 }
 writeFileSync('files.txt', files().filter((f) => /\.(mp4|webm|mkv|mov)$/i.test(f)).join('\n'));
 ws.close();

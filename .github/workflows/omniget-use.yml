@@ -1,4 +1,4 @@
-# Start our Arm64 build of OmniGet on Arm64 and download two freely licensed videos with it.
+# Start OmniGet and download freely licensed videos with it. The official x64 version does the same, for comparison.
 name: omniget-use
 'on':
   workflow_dispatch:
@@ -11,8 +11,16 @@ permissions:
   actions: read
 jobs:
   use:
-    runs-on: windows-11-arm
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.machine }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { name: Our Arm64 build on Arm64, machine: windows-11-arm, own: true }
+        - { name: Official x64 version on Arm64, machine: windows-11-arm }
+        - { name: Official x64 version on x64, machine: windows-latest }
     steps:
     - uses: actions/checkout@v4
       with:
@@ -24,8 +32,16 @@ jobs:
       shell: pwsh
       env:
         GH_TOKEN: ${{ github.token }}
-      run: cmd /c "gh api repos/${{ github.repository }}/actions/artifacts/17905934296/zip > omniget.exe"
+      run: |
+        if ('${{ matrix.own }}' -eq 'true') { cmd /c "gh api repos/${{ github.repository }}/actions/artifacts/17905934296/zip > omniget.exe" }
+        else {
+          gh release download v1.0.5 -R tonhowtf/omniget -p 'omniget_1.0.5_x64-setup.exe'
+          Start-Process .\omniget_1.0.5_x64-setup.exe -ArgumentList '/S' -Wait
+          $exe = Get-ChildItem $env:LOCALAPPDATA, $env:ProgramFiles -Recurse -Filter omniget.exe -ErrorAction Ignore | Select-Object -First 1
+          "Installed: $($exe.FullName)"; Copy-Item "$($exe.DirectoryName)\*" . -Recurse -Force -Exclude *.md
+        }
     - uses: kim-fung/portwright@v0.8.0
+      if: matrix.own
       with:
         path: omniget.exe
     - name: Use the app
@@ -39,16 +55,16 @@ jobs:
         $app = Start-Process .\omniget.exe -PassThru
         Start-Sleep 20
         Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object CommandLine -NotMatch '--type=' | ForEach-Object { "webview: $($_.CommandLine)" }
-        node scripts/omniget.mjs https://media.w3.org/2010/05/sintel/trailer.mp4 https://framatube.org/w/9c9de5e8-0a1e-484a-b099-e80766180a6d
+        node scripts/omniget.mjs 'https://speed.cloudflare.com/__down?bytes=5242880' https://media.w3.org/2010/05/sintel/trailer.mp4 https://download.blender.org/durian/trailer/sintel_trailer-480p.mp4 https://framatube.org/w/9c9de5e8-0a1e-484a-b099-e80766180a6d
         $code = $LASTEXITCODE
         $app.Refresh(); if ($app.HasExited) { "The app closed itself with code $($app.ExitCode)"; $code = 1 } else { 'The app is still running' }
         'Helper programs that the app fetched:'
         Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA -Recurse -File -ErrorAction Ignore | Where-Object Name -Match '^(yt-dlp|ffmpeg|ffprobe|deno|aria2c)[^\\]*\.exe$' | ForEach-Object {
-          $b = [IO.File]::ReadAllBytes($_.FullName); $m = [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4); "  $($_.Name) $(@{ 34404 = 'x64'; 43620 = 'Arm64'; 332 = 'x86' }[[int]$m])" }
+          $b = [IO.File]::ReadAllBytes($_.FullName); $m = [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4); "  $($_.FullName) $(@{ 34404 = 'x64'; 43620 = 'Arm64'; 332 = 'x86' }[[int]$m])" }
         exit $code
     - uses: actions/upload-artifact@v4
       if: always()
       with:
-        name: pictures
+        name: pictures ${{ matrix.name }}
         path: pictures
         retention-days: 7
