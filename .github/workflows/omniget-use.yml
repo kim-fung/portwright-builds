@@ -33,7 +33,7 @@ jobs:
       env:
         WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --remote-debugging-port=9222 --remote-allow-origins=*
       run: |
-        $key = 'HKCU:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+        $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
         New-Item $key -Force | Out-Null; Set-ItemProperty $key 'omniget.exe' $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
         Get-Process WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost* -ErrorAction Ignore | Stop-Process -Force
         $app = Start-Process .\omniget.exe -PassThru
