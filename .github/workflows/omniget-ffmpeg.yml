@@ -31,19 +31,20 @@ jobs:
         "@
         if ('${{ matrix.machine }}' -eq 'windows-latest') { Set-MpPreference -DisableRealtimeMonitoring $false; Start-Sleep 10 }
         "Defender on: $((Get-MpComputerStatus).RealTimeProtectionEnabled)"
+        foreach ($i in 1..4) { $d = [Diagnostics.Stopwatch]::StartNew(); curl.exe -sfL -o NUL 'https://www.shutterencoder.com/old%20versions/Windows/Shutter%20Encoder%2020.5%20Windows%2064bits.zip'; "RESULT download $([math]::Round($d.Elapsed.TotalSeconds, 1))s" }
         curl.exe -sfL --retry 3 -o a.zip 'https://www.shutterencoder.com/old%20versions/Windows/Shutter%20Encoder%2020.5%20Windows%2064bits.zip'
         Add-Type -AssemblyName System.IO.Compression.FileSystem; $zip = [IO.Compression.ZipFile]::OpenRead("$PWD\a.zip")
-        foreach ($case in 'not run', 'run', 'not run', 'run') {
+        foreach ($case in @('run') * 12) {
           $from = "$PWD\s$([guid]::NewGuid().ToString('N').Substring(0, 6))"; New-Item -ItemType Directory $from | Out-Null
           foreach ($e in $zip.Entries) { if ($e.FullName -match '^Shutter Encoder/app/Library/((ffmpeg|ffprobe)\.exe|(av|sw)\w+-\d+\.dll)$') { [IO.Compression.ZipFileExtensions]::ExtractToFile($e, "$from\$($e.Name)") } }
           if ($case -eq 'run') { & "$from\ffmpeg.exe" -version *> $null; & "$from\ffprobe.exe" -version *> $null }
           $clock = [Diagnostics.Stopwatch]::StartNew(); $tries = 0; $who = @{}; $first = $null
           while ($true) {
             $tries++
-            try { [IO.Directory]::Move($from, "$from-done"); break } catch { $first ??= $_.Exception.InnerException.Message }
+            try { [IO.Directory]::Move($from, "$from-ready"); [IO.Directory]::Move("$from-ready", "$from-done"); break } catch { $first ??= $_.Exception.InnerException.Message }
             if ($clock.Elapsed.TotalSeconds -gt 90) { $tries = -1; break }
             foreach ($f in Get-ChildItem $from) { $w = [Holders]::Of($f.FullName); if ($w) { $who["$($f.Name): $w"] = 1 } }
-            Start-Sleep -Milliseconds 200
+            Start-Sleep -Milliseconds 100
           }
           "RESULT ${case}: renamed after $([math]::Round($clock.Elapsed.TotalSeconds, 1))s, tries $tries. First error: $first"
           $who.Keys | ForEach-Object { "  HELD $_" }
