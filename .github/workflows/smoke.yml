@@ -40,7 +40,8 @@ jobs:
         - { app: wnr, turn: 1, result: fail, says: "isn't there", url: 'https://github.com/RoderickQiu/wnr/releases/download/v1.35.0-patch/wnr-1.35.0-patch-Setup-arm64.exe' }
         - { app: marknote-pro, turn: 1, result: fail, says: "isn't there", url: 'https://github.com/scott20201225/marknote-pro/releases/download/v1.4.7/marknotepro-win-arm64-1.4.7-setup.exe' }
         - { app: notepad++-x64, turn: 1, result: fail, says: 'emulation', url: 'https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.Installer.x64.exe' }
-        - { app: tabby-without-dll, turn: 1, result: fail, says: 'DLL that it needs is missing', remove: ffmpeg.dll, url: 'https://github.com/Eugeny/tabby/releases/download/v1.0.238/tabby-1.0.238-portable-arm64.zip' }
+        - { app: tabby-without-dll, turn: 1, result: fail, says: 'shows no window', remove: ffmpeg.dll, url: 'https://github.com/Eugeny/tabby/releases/download/v1.0.238/tabby-1.0.238-portable-arm64.zip' }
+        - { app: keepassxc-without-dll, turn: 1, result: fail, says: 'DLL that it needs is missing', remove: 'Qt*Core.dll', url: 'https://github.com/keepassxreboot/keepassxc/releases/download/2.8.0/KeePassXC-2.8.0-ARM64.zip' }
     steps:
     - name: Download
       shell: pwsh
@@ -56,7 +57,7 @@ jobs:
         if ($env:REMOVE) { Expand-Archive $file dist/app; Remove-Item $file; Get-ChildItem dist/app -Recurse -Filter $env:REMOVE | Remove-Item; Compress-Archive dist/app/* dist/app.zip; Remove-Item dist/app -Recurse }
     - id: smoke
       continue-on-error: true
-      uses: kim-fung/portwright/smoke@86e790866b588bd72b8b0cd87a23f6097382741b
+      uses: kim-fung/portwright/smoke@d80d1bf926cad35c3647c998ae402230018e08ab
       with:
         path: dist/*
         window: ${{ matrix.window || 'true' }}
