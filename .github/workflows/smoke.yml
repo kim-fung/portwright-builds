@@ -41,7 +41,7 @@ jobs:
         - { app: marknote-pro, turn: 1, result: fail, says: "isn't there", url: 'https://github.com/scott20201225/marknote-pro/releases/download/v1.4.7/marknotepro-win-arm64-1.4.7-setup.exe' }
         - { app: notepad++-x64, turn: 1, result: fail, says: 'emulation', url: 'https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.Installer.x64.exe' }
         - { app: tabby-without-dll, turn: 1, result: fail, says: 'shows no window', remove: ffmpeg.dll, url: 'https://github.com/Eugeny/tabby/releases/download/v1.0.238/tabby-1.0.238-portable-arm64.zip' }
-        - { app: keepassxc-without-dll, turn: 1, result: fail, says: 'DLL that it needs is missing', remove: 'Qt*Core.dll', url: 'https://github.com/keepassxreboot/keepassxc/releases/download/2.8.0/KeePassXC-2.8.0-ARM64.zip' }
+        - { app: keepassxc-without-dll, turn: 1, result: fail, says: 'DLL that it needs is missing', remove: 'Qt*Core.dll', main: KeePassXC.exe, url: 'https://github.com/keepassxreboot/keepassxc/releases/download/2.8.0/KeePassXC-2.8.0-ARM64.zip' }
     steps:
     - name: Download
       shell: pwsh
@@ -57,11 +57,12 @@ jobs:
         if ($env:REMOVE) { Expand-Archive $file dist/app; Remove-Item $file; Get-ChildItem dist/app -Recurse -Filter $env:REMOVE | Remove-Item; Compress-Archive dist/app/* dist/app.zip; Remove-Item dist/app -Recurse }
     - id: smoke
       continue-on-error: true
-      uses: kim-fung/portwright/smoke@bc9154a546ecb576324d9e986a7fd386b1fbd43d
+      uses: kim-fung/portwright/smoke@355515e89fa159edebf2df4ed9f01040ce63d786
       with:
         path: dist/*
         window: ${{ matrix.window || 'true' }}
         arguments: ${{ matrix.arguments }}
+        main: ${{ matrix.main }}
         artifact: ''
     - uses: actions/upload-artifact@v7
       if: always()
