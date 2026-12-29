@@ -57,7 +57,7 @@ jobs:
         if ($env:REMOVE) { Expand-Archive $file dist/app; Remove-Item $file; Get-ChildItem dist/app -Recurse -Filter $env:REMOVE | Remove-Item; Compress-Archive dist/app/* dist/app.zip; Remove-Item dist/app -Recurse }
     - id: smoke
       continue-on-error: true
-      uses: kim-fung/portwright/smoke@355515e89fa159edebf2df4ed9f01040ce63d786
+      uses: kim-fung/portwright/smoke@622ae1b10a7140996b679ba5f5fbe9b2f176c6fd
       with:
         path: dist/*
         window: ${{ matrix.window || 'true' }}
