@@ -29,7 +29,7 @@ jobs:
         - { app: ripgrep, url: 'https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-aarch64-pc-windows-msvc.zip', window: 'false', arguments: '--version' }
         - { app: electerm, turn: 1, result: pass, url: 'https://github.com/electerm/electerm/releases/download/v7.0.6/electerm-7.0.6-win-arm64-installer.exe' }
         - { app: esearch, turn: 1, result: pass, window: 'false', url: 'https://github.com/xushengfeng/eSearch/releases/download/15.8.0/eSearch-15.8.0-win32-arm64.exe' }
-        - { app: deskreen, turn: 1, result: pass, url: 'https://github.com/pavlobu/deskreen/releases/download/v3.2.16/deskreen-ce-3.2.16-arm64.exe' }
+        - { app: deskreen, turn: 1, result: fail, says: 'did not finish', url: 'https://github.com/pavlobu/deskreen/releases/download/v3.2.16/deskreen-ce-3.2.16-arm64.exe' }
         - { app: zyfun, turn: 1, result: pass, url: 'https://github.com/Hiram-Wong/zyfun/releases/download/v3.4.7/zyfun-win-3.4.7-arm64-setup.exe' }
         - { app: heroic, turn: 1, result: pass, url: 'https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher/releases/download/v2.22.4/Heroic-2.22.4-Setup-arm64.exe' }
         - { app: next-ai-draw-io, turn: 1, result: pass, url: 'https://github.com/DayuanJiang/next-ai-draw-io/releases/download/v0.5.3/Next.AI.Draw.io.Setup.0.5.3.exe' }
@@ -57,7 +57,7 @@ jobs:
         if ($env:REMOVE) { Expand-Archive $file dist/app; Remove-Item $file; Get-ChildItem dist/app -Recurse -Filter $env:REMOVE | Remove-Item; Compress-Archive dist/app/* dist/app.zip; Remove-Item dist/app -Recurse }
     - id: smoke
       continue-on-error: true
-      uses: kim-fung/portwright/smoke@012c1c6b9a1c862b733d34d1e48f1e4afa17997f
+      uses: kim-fung/portwright/smoke@a5d5a3e9353f17503d54737709a577d5dab6e06e
       with:
         path: dist/*
         window: ${{ matrix.window || 'true' }}
