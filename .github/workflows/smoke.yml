@@ -1,0 +1,85 @@
+# Tests Portwright's install-and-start action on published apps, and on builds that are known to be broken.
+name: smoke
+'on':
+  workflow_dispatch:
+  push:
+    paths:
+    - .github/workflows/smoke.yml
+permissions:
+  contents: read
+jobs:
+  smoke:
+    name: ${{ matrix.app }}, ${{ matrix.result }}, run ${{ matrix.turn }}
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 15
+      matrix:
+        app: [notepad++, vscodium, winmerge, marktext, keepassxc, tabby-zip, ripgrep]
+        turn: [1, 2, 3]
+        result: [pass]
+        include:
+        - { app: notepad++, url: 'https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.Installer.arm64.exe' }
+        - { app: vscodium, url: 'https://github.com/VSCodium/vscodium/releases/download/1.143.17232/VSCodiumUserSetup-arm64-1.143.17232.exe' }
+        - { app: winmerge, url: 'https://github.com/WinMerge/winmerge/releases/download/v2.16.60.2/WinMerge-2.16.60.2-ARM64-Setup.exe' }
+        - { app: marktext, url: 'https://github.com/marktext/marktext/releases/download/v0.24.0/marktext-win-arm64-0.24.0-setup.exe' }
+        - { app: keepassxc, url: 'https://github.com/keepassxreboot/keepassxc/releases/download/2.8.0/KeePassXC-2.8.0-ARM64.msi' }
+        - { app: tabby-zip, url: 'https://github.com/Eugeny/tabby/releases/download/v1.0.238/tabby-1.0.238-portable-arm64.zip' }
+        - { app: ripgrep, url: 'https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-aarch64-pc-windows-msvc.zip', window: 'false', arguments: '--version' }
+        - { app: electerm, turn: 1, result: pass, url: 'https://github.com/electerm/electerm/releases/download/v7.0.6/electerm-7.0.6-win-arm64-installer.exe' }
+        - { app: esearch, turn: 1, result: pass, url: 'https://github.com/xushengfeng/eSearch/releases/download/15.8.0/eSearch-15.8.0-win32-arm64.exe' }
+        - { app: deskreen, turn: 1, result: pass, url: 'https://github.com/pavlobu/deskreen/releases/download/v3.2.16/deskreen-ce-3.2.16-arm64.exe' }
+        - { app: zyfun, turn: 1, result: pass, url: 'https://github.com/Hiram-Wong/zyfun/releases/download/v3.4.7/zyfun-win-3.4.7-arm64-setup.exe' }
+        - { app: heroic, turn: 1, result: pass, url: 'https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher/releases/download/v2.22.4/Heroic-2.22.4-Setup-arm64.exe' }
+        - { app: next-ai-draw-io, turn: 1, result: pass, url: 'https://github.com/DayuanJiang/next-ai-draw-io/releases/download/v0.5.3/Next.AI.Draw.io.Setup.0.5.3.exe' }
+        - { app: picgo, turn: 1, result: pass, url: 'https://github.com/Molunerfinn/PicGo/releases/download/v3.1.0/PicGo-3.1.0-arm64.exe' }
+        - { app: openscreen, turn: 1, result: pass, url: 'https://github.com/getopenscreen/openscreen/releases/download/v2.5.0/Openscreen.Setup.2.5.0-arm64.exe' }
+        - { app: deepchat-beta, turn: 1, result: pass, url: 'https://github.com/ThinkInAIXYZ/deepchat/releases/download/v1.2.1-beta.12/DeepChat-1.2.1-beta.12-windows-arm64.exe' }
+        - { app: deepchat, turn: 1, result: fail, says: "isn't there", url: 'https://github.com/ThinkInAIXYZ/deepchat/releases/download/v1.2.0/DeepChat-1.2.0-windows-arm64.exe' }
+        - { app: wnr, turn: 1, result: fail, says: "isn't there", url: 'https://github.com/RoderickQiu/wnr/releases/download/v1.35.0-patch/wnr-1.35.0-patch-Setup-arm64.exe' }
+        - { app: marknote-pro, turn: 1, result: fail, says: "isn't there", url: 'https://github.com/scott20201225/marknote-pro/releases/download/v1.4.7/marknotepro-win-arm64-1.4.7-setup.exe' }
+        - { app: notepad++-x64, turn: 1, result: fail, says: 'emulation', url: 'https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.Installer.x64.exe' }
+        - { app: tabby-without-dll, turn: 1, result: fail, says: 'closed by itself', remove: ffmpeg.dll, url: 'https://github.com/Eugeny/tabby/releases/download/v1.0.238/tabby-1.0.238-portable-arm64.zip' }
+    steps:
+    - name: Download
+      shell: pwsh
+      env:
+        URL: ${{ matrix.url }}
+        REMOVE: ${{ matrix.remove }}
+      run: |
+        $null = New-Item -ItemType Directory dist
+        $file = Join-Path dist (Split-Path $env:URL -Leaf)
+        curl.exe -sfL --retry 5 $env:URL -o $file
+        if ($LASTEXITCODE) { exit 1 }
+        "SHA-256: $((Get-FileHash $file).Hash.ToLower())"
+        if ($env:REMOVE) { Expand-Archive $file dist/app; Remove-Item $file; Get-ChildItem dist/app -Recurse -Filter $env:REMOVE | Remove-Item; Compress-Archive dist/app/* dist/app.zip; Remove-Item dist/app -Recurse }
+    - id: smoke
+      continue-on-error: true
+      uses: kim-fung/portwright/smoke@b45fe81c6d86eaa4ad60901d2aec8f34bccd9708
+      with:
+        path: dist/*
+        window: ${{ matrix.window || 'true' }}
+        arguments: ${{ matrix.arguments }}
+        artifact: ''
+    - uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: ${{ matrix.app }}-${{ matrix.turn }}
+        path: ${{ steps.smoke.outputs.results }}
+        retention-days: 7
+    - name: Compare with what is known
+      if: always()
+      shell: pwsh
+      env:
+        OUTCOME: ${{ steps.smoke.outcome }}
+        PASSED: ${{ steps.smoke.outputs.passed }}
+        RESULT: ${{ matrix.result }}
+        SAYS: ${{ matrix.says }}
+        RESULTS: ${{ steps.smoke.outputs.results }}
+      run: |
+        $report = Get-Content (Join-Path $env:RESULTS report.txt) -Raw
+        $report
+        $right = if ($env:RESULT -eq 'pass') { $env:OUTCOME -eq 'success' -and $env:PASSED -eq 'true' } else { $env:OUTCOME -eq 'failure' -and $env:PASSED -eq 'false' -and $report.Contains($env:SAYS) }
+        "As expected: $right"
+        exit [int]!$right
