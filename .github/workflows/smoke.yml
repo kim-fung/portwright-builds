@@ -28,7 +28,7 @@ jobs:
         - { app: tabby-zip, url: 'https://github.com/Eugeny/tabby/releases/download/v1.0.238/tabby-1.0.238-portable-arm64.zip' }
         - { app: ripgrep, url: 'https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-aarch64-pc-windows-msvc.zip', window: 'false', arguments: '--version' }
         - { app: electerm, turn: 1, result: pass, url: 'https://github.com/electerm/electerm/releases/download/v7.0.6/electerm-7.0.6-win-arm64-installer.exe' }
-        - { app: esearch, turn: 1, result: pass, url: 'https://github.com/xushengfeng/eSearch/releases/download/15.8.0/eSearch-15.8.0-win32-arm64.exe' }
+        - { app: esearch, turn: 1, result: pass, window: 'false', url: 'https://github.com/xushengfeng/eSearch/releases/download/15.8.0/eSearch-15.8.0-win32-arm64.exe' }
         - { app: deskreen, turn: 1, result: pass, url: 'https://github.com/pavlobu/deskreen/releases/download/v3.2.16/deskreen-ce-3.2.16-arm64.exe' }
         - { app: zyfun, turn: 1, result: pass, url: 'https://github.com/Hiram-Wong/zyfun/releases/download/v3.4.7/zyfun-win-3.4.7-arm64-setup.exe' }
         - { app: heroic, turn: 1, result: pass, url: 'https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher/releases/download/v2.22.4/Heroic-2.22.4-Setup-arm64.exe' }
@@ -40,7 +40,7 @@ jobs:
         - { app: wnr, turn: 1, result: fail, says: "isn't there", url: 'https://github.com/RoderickQiu/wnr/releases/download/v1.35.0-patch/wnr-1.35.0-patch-Setup-arm64.exe' }
         - { app: marknote-pro, turn: 1, result: fail, says: "isn't there", url: 'https://github.com/scott20201225/marknote-pro/releases/download/v1.4.7/marknotepro-win-arm64-1.4.7-setup.exe' }
         - { app: notepad++-x64, turn: 1, result: fail, says: 'emulation', url: 'https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.Installer.x64.exe' }
-        - { app: tabby-without-dll, turn: 1, result: fail, says: 'closed by itself', remove: ffmpeg.dll, url: 'https://github.com/Eugeny/tabby/releases/download/v1.0.238/tabby-1.0.238-portable-arm64.zip' }
+        - { app: tabby-without-dll, turn: 1, result: fail, says: 'DLL that it needs is missing', remove: ffmpeg.dll, url: 'https://github.com/Eugeny/tabby/releases/download/v1.0.238/tabby-1.0.238-portable-arm64.zip' }
     steps:
     - name: Download
       shell: pwsh
@@ -56,7 +56,7 @@ jobs:
         if ($env:REMOVE) { Expand-Archive $file dist/app; Remove-Item $file; Get-ChildItem dist/app -Recurse -Filter $env:REMOVE | Remove-Item; Compress-Archive dist/app/* dist/app.zip; Remove-Item dist/app -Recurse }
     - id: smoke
       continue-on-error: true
-      uses: kim-fung/portwright/smoke@b45fe81c6d86eaa4ad60901d2aec8f34bccd9708
+      uses: kim-fung/portwright/smoke@86e790866b588bd72b8b0cd87a23f6097382741b
       with:
         path: dist/*
         window: ${{ matrix.window || 'true' }}
