@@ -1,5 +1,5 @@
 # Tries the example job for Portwright's start test on what other projects' own builds uploaded.
-# Only the name of the artifact is set. Nothing is changed for a single project.
+# Only the name of the artifact is set, and for command-line programs also window and arguments.
 name: artifacts
 'on':
   workflow_dispatch:
@@ -37,6 +37,24 @@ jobs:
         - { repo: reignstudios/Git-It-GUI, name: desktop-win-arm64, run: 51722212114 }
         - { repo: shikoko/tributary, name: windows-setup-arm64, run: 52593481843 }
         - { repo: brijr/gui, name: windows-arm64, run: 52672120677 }
+        - { repo: rustdesk/rustdesk, name: rustdesk-unsigned-windows-aarch64, run: 52643666243 }
+        - { repo: uvwt/agentdock, name: agentdock-windows-setup-arm64, run: 50848590983 }
+        - { repo: MaaXYZ/MXU, name: MXU-win-aarch64-dev, run: 52715664783 }
+        - { repo: SECTL/SecRandom, name: win-arm64_setup, run: 47510991374 }
+        - { repo: nicoSWD/put.io-adder, name: dist-windows-arm64, run: 42308818888 }
+        - { repo: GuangYu-yu/CFnat, name: windows-arm64, run: 40177290875 }
+        - { repo: RoaycL/Murge, name: winui-setup-arm64, run: 52716266076 }
+        - { repo: DimoADE/Dimo, name: Dimo-windows-arm64, run: 52520860356 }
+        - { repo: NerfTrack/NerfTrack, name: release-windows-arm64-setup.exe, run: 46490382844 }
+        - { repo: ad-si/LuaCAD, name: luacad-studio-aarch64-pc-windows-msvc, run: 49828641258 }
+        - { repo: richardwilkes/unison, name: example-windows-arm64, run: 52588309914 }
+        - { repo: DotHarness/dotcraft, name: DotCraft-win-arm64, run: 52576835218 }
+        - { repo: debpalash/VoiceStudio, name: electron-release-win32-arm64, run: 52700495961 }
+        - { repo: jj-vcs/jj, name: jj-aarch64-pc-windows-msvc, run: 52709985619, window: 'false', arguments: --version }
+        - { repo: sharkdp/vivid, name: vivid-v0.11.1-aarch64-pc-windows-msvc.zip, run: 50334100135, window: 'false', arguments: --version }
+        - { repo: rhythmcache/payload-dumper-rust, name: payload_dumper-windows-aarch64, run: 44455728225, window: 'false', arguments: --version }
+        - { repo: CanOfSocks/livestream_dl, name: livestream_dl-windows-arm64.exe, run: 51771910897, window: 'false', arguments: --version }
+        - { repo: r-lib/rig, name: rig-windows-aarch64, run: 52725406961, window: 'false', arguments: --version }
     steps:
     - uses: actions/download-artifact@v8
       with:
@@ -45,7 +63,9 @@ jobs:
         repository: ${{ matrix.repo }}
         run-id: ${{ matrix.run }}
         github-token: ${{ github.token }}
-    - uses: kim-fung/portwright/smoke@cba95d8b96dc165cde47d2787b812190eb595130
+    - uses: kim-fung/portwright/smoke@8e57232988d136ca0f4ac405bc646b8daf74faa3
       with:
         path: app
+        window: ${{ matrix.window || 'true' }}
+        arguments: ${{ matrix.arguments }}
         artifact: start-${{ strategy.job-index }}

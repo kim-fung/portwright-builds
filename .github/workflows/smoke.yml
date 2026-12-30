@@ -42,7 +42,7 @@ jobs:
         - { app: notepad++-x64, turn: 1, result: fail, says: 'emulation', url: 'https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.Installer.x64.exe' }
         - { app: tabby-without-dll, turn: 1, result: fail, says: 'shows no window', remove: ffmpeg.dll, url: 'https://github.com/Eugeny/tabby/releases/download/v1.0.238/tabby-1.0.238-portable-arm64.zip' }
         - { app: keepassxc-without-dll, turn: 1, result: fail, says: 'DLL that it needs is missing', remove: 'Qt*Core.dll', main: KeePassXC.exe, url: 'https://github.com/keepassxreboot/keepassxc/releases/download/2.8.0/KeePassXC-2.8.0-ARM64.zip' }
-        - { app: notesnook-portable, turn: 1, result: pass, url: 'https://github.com/streetwriters/notesnook/releases/download/v3.4.15/notesnook_win_arm64_portable.exe' }
+        - { app: notesnook-portable, turn: 1, result: fail, says: 'leaves out the app', url: 'https://github.com/streetwriters/notesnook/releases/download/v3.4.15/notesnook_win_arm64_portable.exe' }
         - { app: ferdium-portable, turn: 1, result: pass, url: 'https://github.com/ferdium/ferdium-app/releases/download/v7.2.3/Ferdium-win-Portable-7.2.3-arm64.exe' }
         - { app: cherry-studio-portable, turn: 1, result: pass, url: 'https://github.com/CherryHQ/cherry-studio/releases/download/v2.2.12/Cherry-Studio-2.2.12-win-arm64-portable.exe' }
         - { app: beekeeper-portable, turn: 1, result: pass, url: 'https://github.com/beekeeper-studio/beekeeper-studio/releases/download/v6.3.7/Beekeeper-Studio-6.3.7-arm64-portable.exe' }
@@ -67,7 +67,7 @@ jobs:
         if ($env:REMOVE) { Expand-Archive $file dist/app; Remove-Item $file; Get-ChildItem dist/app -Recurse -Filter $env:REMOVE | Remove-Item; Compress-Archive dist/app/* dist/app.zip; Remove-Item dist/app -Recurse }
     - id: smoke
       continue-on-error: true
-      uses: kim-fung/portwright/smoke@cba95d8b96dc165cde47d2787b812190eb595130
+      uses: kim-fung/portwright/smoke@8e57232988d136ca0f4ac405bc646b8daf74faa3
       with:
         path: dist/*
         window: ${{ matrix.window || 'true' }}
