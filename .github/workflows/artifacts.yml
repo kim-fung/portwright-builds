@@ -1,0 +1,51 @@
+# Tries the example job for Portwright's start test on what other projects' own builds uploaded.
+# Only the name of the artifact is set. Nothing is changed for a single project.
+name: artifacts
+'on':
+  workflow_dispatch:
+  push:
+    paths:
+    - .github/workflows/artifacts.yml
+permissions:
+  contents: read
+jobs:
+  start-test:
+    name: ${{ matrix.repo }}
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { repo: mifi/lossless-cut, name: LosslessCut-win-arm64.7z, run: 52726368542 }
+        - { repo: harmonoid/harmonoid, name: windows-arm64, run: 51676336679 }
+        - { repo: YACReader/yacreader, name: windows-arm64-qt6-unsigned-261227550, run: 52094855046 }
+        - { repo: database64128/youtube-dl-wpf, name: youtube-dl-wpf-4dfc1a5d467fa485e369f4b4296abd7b4ecac333-windows-arm64, run: 52248430120 }
+        - { repo: drawpile/Drawpile, name: Drawpile-Windows-arm64-Qt5.15.18, run: 52603856847 }
+        - { repo: GeopJr/Tuba, name: tuba_windows_portable_aarch64, run: 42002413074 }
+        - { repo: opentyrian/opentyrian, name: opentyrian-windows-arm64, run: 41366315429 }
+        - { repo: nikunjsingh93/react-glass-keep, name: Glass-Keep-Windows-arm64, run: 42520883231 }
+        - { repo: mmvanheusden/SteamDepotDownloaderGUI, name: windows-arm64, run: 43062167259 }
+        - { repo: ffMathy/shapeshifter, name: Shapeshifter-win-arm64, run: 49279847831 }
+        - { repo: hades-emu/Hades, name: hades-1.3.0-dev-win-arm64.exe, run: 47178802733 }
+        - { repo: Ameyanagi/ReShiki, name: signing-input-windows-installer-arm64-attempt-1, run: 52640624086 }
+        - { repo: jackharvest/shapecraft, name: windows-arm64, run: 52138331200 }
+        - { repo: lbormann/darts-hub, name: darts-hub-windows-arm64, run: 48517020934 }
+        - { repo: debuglebowski/slayzone, name: release-build-windows-arm64, run: 52559785810 }
+        - { repo: XKNX/xknx-editor, name: XKNX-Editor-windows-installer-arm64.exe, run: 52554049176 }
+        - { repo: Rdiger-36/StudioBridge, name: windows-arm64, run: 45580641674 }
+        - { repo: reignstudios/Git-It-GUI, name: desktop-win-arm64, run: 51722212114 }
+        - { repo: shikoko/tributary, name: windows-setup-arm64, run: 52593481843 }
+        - { repo: brijr/gui, name: windows-arm64, run: 52672120677 }
+    steps:
+    - uses: actions/download-artifact@v8
+      with:
+        name: ${{ matrix.name }}
+        path: app
+        repository: ${{ matrix.repo }}
+        run-id: ${{ matrix.run }}
+        github-token: ${{ github.token }}
+    - uses: kim-fung/portwright/smoke@cba95d8b96dc165cde47d2787b812190eb595130
+      with:
+        path: app
+        artifact: start-${{ strategy.job-index }}
