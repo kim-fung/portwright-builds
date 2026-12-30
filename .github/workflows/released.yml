@@ -1,0 +1,32 @@
+# Uses the released start test exactly as the guide says.
+name: released
+'on':
+  workflow_dispatch:
+  push:
+    paths:
+    - .github/workflows/released.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+    - run: curl.exe -sfLO --retry 5 https://github.com/ThinkInAIXYZ/deepchat/releases/download/v1.2.1/DeepChat-1.2.1-windows-arm64.exe
+    - uses: actions/upload-artifact@v7
+      with:
+        name: MyApp-win-arm64
+        path: "*.exe"
+        retention-days: 1
+  start-test:
+    needs: build
+    runs-on: windows-11-arm
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/download-artifact@v8
+      with:
+        name: MyApp-win-arm64
+        path: app
+    - uses: kim-fung/portwright/smoke@v0.10.0
+      with:
+        path: app
