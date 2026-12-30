@@ -1,0 +1,107 @@
+# Installs and starts the apps on Portwright's status page, to check its answers.
+name: apps
+'on':
+  workflow_dispatch:
+  push:
+    paths:
+    - .github/workflows/apps.yml
+permissions:
+  contents: read
+jobs:
+  start:
+    name: ${{ matrix.app }}
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 18
+      matrix:
+        include:
+        - { app: 'PowerToys', url: 'https://github.com/microsoft/PowerToys/releases/download/v0.103.3622/PowerToysSetup-0.103.3622.0-arm64.exe' }
+        - { app: 'RustDesk', url: 'https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-aarch64.msi' }
+        - { app: 'Godot', url: 'https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_windows_arm64.exe.zip' }
+        - { app: 'Windows-Terminal', url: 'https://github.com/microsoft/terminal/releases/download/v1.25.3551.0/Microsoft.WindowsTerminal_1.25.3551.0_arm64.zip' }
+        - { app: 'Stirling-PDF', url: 'https://github.com/Stirling-Tools/Stirling-PDF/releases/download/v3.6.3/Stirling-PDF-windows-arm64-setup.exe' }
+        - { app: 'Zed', url: 'https://github.com/zed-industries/zed/releases/download/v1.33.0/Zed-aarch64.exe' }
+        - { app: 'AFFiNE', url: 'https://github.com/toeverything/AFFiNE/releases/download/v0.27.5/affine-0.27.5-stable-windows-arm64.exe' }
+        - { app: 'Alacritty', url: 'https://github.com/alacritty/alacritty/releases/download/v0.17.0/Alacritty-v0.17.0-installer.msi' }
+        - { app: 'MarkText', url: 'https://github.com/marktext/marktext/releases/download/v0.24.0/marktext-win-arm64-0.24.0-setup.exe' }
+        - { app: 'draw.io', url: 'https://github.com/jgraph/drawio-desktop/releases/download/v33.0.9/draw.io-arm64-33.0.9-windows-arm64-installer.exe' }
+        - { app: 'Motrix', url: 'https://github.com/agalwood/Motrix/releases/download/v2.7.3/Motrix-Setup-2.7.3-arm64.exe' }
+        - { app: 'Joplin', url: 'https://github.com/laurent22/joplin/releases/download/v3.7.27/Joplin-Setup-3.7.27.exe' }
+        - { app: 'ImHex', url: 'https://github.com/WerWolv/ImHex/releases/download/v1.38.1/imhex-1.38.1-Windows-arm64.msi' }
+        - { app: 'Upscayl', url: 'https://github.com/upscayl/upscayl/releases/download/v2.15.0/upscayl-2.15.0-win.exe' }
+        - { app: 'Cherry-Studio', url: 'https://github.com/CherryHQ/cherry-studio/releases/download/v2.2.12/Cherry-Studio-2.2.12-win-arm64-setup.exe' }
+        - { app: 'Bruno', url: 'https://github.com/usebruno/bruno/releases/download/v4.4.0/bruno_4.4.0_arm64_win.msi' }
+        - { app: 'SiYuan', url: 'https://github.com/siyuan-note/siyuan/releases/download/v3.9.1/siyuan-3.9.1-win-arm64.exe' }
+        - { app: 'LosslessCut', url: 'https://github.com/mifi/lossless-cut/releases/download/v3.70.2/LosslessCut-win-arm64.7z' }
+        - { app: 'Jan', url: 'https://github.com/janhq/jan/releases/download/v0.8.8/Jan_0.8.8_arm64-setup.exe' }
+        - { app: 'Logseq', url: 'https://github.com/logseq/logseq/releases/download/2.0.4/Logseq-win-arm64-2.0.4-nsis.exe' }
+        - { app: 'Sunshine', url: 'https://github.com/SunshineStream/Sunshine/releases/download/v2026.914.233613/Sunshine-Windows-ARM64-installer.msi' }
+        - { app: 'Sniffnet', url: 'https://github.com/GyulyVGC/sniffnet/releases/download/v1.6.0/Sniffnet_Windows_arm64.msi' }
+        - { app: 'Handy', url: 'https://github.com/cjpais/Handy/releases/download/v0.10.3/Handy_0.10.3_arm64-setup.exe' }
+        - { app: 'Insomnia', url: 'https://github.com/Kong/insomnia/releases/download/core%4013.5.0/Insomnia.Core-13.5.0.exe' }
+        - { app: 'Trilium-Notes', url: 'https://github.com/TriliumNext/Trilium/releases/download/v0.109.0/TriliumNotes-v0.109.0-windows-arm64.exe' }
+        - { app: 'Lapce', url: 'https://github.com/lapce/lapce/releases/download/v0.4.6/Lapce-windows.msi' }
+        - { app: 'Rufus', url: 'https://github.com/pbatard/rufus/releases/download/v4.16/rufus-4.16_arm64.exe' }
+        - { app: 'Next-AI-Draw.io', url: 'https://github.com/DayuanJiang/next-ai-draw-io/releases/download/v0.5.3/Next.AI.Draw.io.Setup.0.5.3.exe' }
+        - { app: 'FreeCAD', url: 'https://github.com/FreeCAD/FreeCAD/releases/download/26.3/FreeCAD_26.3-Windows-arm64-experimental.7z' }
+        - { app: 'balenaEtcher', url: 'https://github.com/balena-io/etcher/releases/download/v2.1.12/Etcher-2.1.12.Setup.exe' }
+        - { app: 'Another-Redis-Desktop-Manager', url: 'https://github.com/qishibo/AnotherRedisDesktopManager/releases/download/v1.7.6/Another-Redis-Desktop-Manager-win-1.7.6-arm64.exe' }
+        - { app: 'Telegram-Desktop', url: 'https://github.com/telegramdesktop/tdesktop/releases/download/v7.6.0/td-portable-win-arm-7.6.0.zip' }
+        - { app: 'KeePassXC', url: 'https://github.com/keepassxreboot/keepassxc/releases/download/2.8.0/KeePassXC-2.8.0-ARM64.msi' }
+        - { app: 'GDevelop', url: 'https://github.com/4ian/GDevelop/releases/download/v5.7.290/GDevelop-5-Setup-5.7.290.exe' }
+        - { app: 'Gopeed', url: 'https://github.com/GopeedLab/gopeed/releases/download/v2.0.0/Gopeed-v2.0.0-windows-arm64.exe' }
+        - { app: 'Notepad++', url: 'https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.Installer.arm64.exe' }
+        - { app: 'WezTerm', url: 'https://github.com/wezterm/wezterm/releases/download/20240203-110809-5046fc22/WezTerm-20240203-110809-5046fc22-setup.exe' }
+        - { app: 'Koodo-Reader', url: 'https://github.com/koodo-reader/koodo-reader/releases/download/v2.5.1/Koodo-Reader-2.5.1-arm64.exe' }
+        - { app: 'Chat2DB', url: 'https://github.com/OtterMind/Chat2DB/releases/download/v5.3.8/Chat2DB-Community-5.3.8.msi' }
+        - { app: 'UniGetUI', url: 'https://github.com/Devolutions/UniGetUI/releases/download/v2027.1.0/UniGetUI.Installer.arm64.exe' }
+        - { app: 'ScreenToGif', url: 'https://github.com/NickeManarin/ScreenToGif/releases/download/2.43.4/ScreenToGif.2.43.4.Setup.Arm64.msi' }
+        - { app: 'Readest', url: 'https://github.com/readest/readest/releases/download/v0.12.26/Readest_0.12.26_arm64-setup.exe' }
+        - { app: 'SwitchHosts', url: 'https://github.com/oldj/SwitchHosts/releases/download/v5.0.4/SwitchHosts-5.0.4-windows-arm64-setup.exe' }
+        - { app: 'PicGo', url: 'https://github.com/Molunerfinn/PicGo/releases/download/v3.1.0/PicGo-3.1.0-arm64.exe' }
+        - { app: 'ILSpy', url: 'https://github.com/icsharpcode/ILSpy/releases/download/v11.3/ILSpy_Installer_11.3.0.10298-arm64.msi' }
+        - { app: 'calibre', url: 'https://github.com/kovidgoyal/calibre/releases/download/v9.21.0/calibre-arm64-9.21.0.msi' }
+        - { app: 'Super-Productivity', url: 'https://github.com/super-productivity/super-productivity/releases/download/v20.4.0/Super-Productivity-Setup-arm64.exe' }
+        - { app: 'DB-Browser-for-SQLite', url: 'https://github.com/sqlitebrowser/sqlitebrowser/releases/download/v3.13.1/DB.Browser.for.SQLite-v3.13.1-arm64.msi' }
+        - { app: 'Brave', url: 'https://github.com/brave/brave-browser/releases/download/v1.101.68/BraveOriginStandaloneSetupArm64.exe' }
+        - { app: 'Beekeeper-Studio', url: 'https://github.com/beekeeper-studio/beekeeper-studio/releases/download/v6.3.7/Beekeeper-Studio-Setup-6.3.7-arm64.exe' }
+        - { app: 'Bulk-Crap-Uninstaller', url: 'https://github.com/BCUninstaller/Bulk-Crap-Uninstaller/releases/download/v6.3/BCUninstaller_6.3.0_setup.exe' }
+        - { app: 'TranslucentTB', url: 'https://github.com/TranslucentTB/TranslucentTB/releases/download/2026.4/TranslucentTB-portable-arm64.zip' }
+        - { app: 'Moonlight', url: 'https://github.com/moonlight-stream/moonlight-qt/releases/download/v6.2.0/MoonlightPortable-arm64-6.2.0.zip' }
+        - { app: 'ActivityWatch', url: 'https://github.com/ActivityWatch/activitywatch/releases/download/v0.14.6/activitywatch-tauri-v0.14.6-windows-aarch64-setup.exe' }
+        - { app: 'AB-Download-Manager', url: 'https://github.com/amir1376/ab-download-manager/releases/download/v1.12.0/ABDownloadManager_1.12.0_windows_arm64.exe' }
+        - { app: 'Yaak', url: 'https://github.com/mountain-loop/yaak/releases/download/v2026.9.1/Yaak_2026.9.1_arm64-setup.exe' }
+        - { app: 'Audacity', url: 'https://github.com/audacity/audacity/releases/download/Audacity-4.0.2/audacity-win-4.0.2-arm64.msi' }
+        - { app: 'Seelen-UI', url: 'https://github.com/eythaann/Seelen-UI/releases/download/v2.9.0/Seelen.UI_2.9.0_arm64-setup.exe' }
+        - { app: 'Mailspring', url: 'https://github.com/Foundry376/Mailspring/releases/download/2.0.3/MailspringSetup.exe' }
+        - { app: 'OrcaSlicer', url: 'https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v2.5.5/OrcaSlicer_Windows_Installer_V2.5.5_arm64.exe' }
+        - { app: 'Magpie', url: 'https://github.com/Blinue/Magpie/releases/download/v0.13.1/Magpie-v0.13.1-ARM64.zip' }
+        - { app: 'System-Informer', url: 'https://github.com/winsiderss/systeminformer/releases/download/v4.0.26241.138/systeminformer-4.0.26241.138-bin.zip' }
+        - { app: 'OpenRCT2', url: 'https://github.com/OpenRCT2/OpenRCT2/releases/download/v0.5.8/OpenRCT2-v0.5.8-windows-installer-arm64.exe' }
+        - { app: 'Flow-Launcher', url: 'https://github.com/Flow-Launcher/Flow.Launcher/releases/download/v2.1.4/Flow-Launcher-Setup.exe' }
+        - { app: 'Shotcut', url: 'https://github.com/mltframework/shotcut/releases/download/v26.11.15/shotcut-win_ARM-26.11.15.exe' }
+        - { app: 'electerm', url: 'https://github.com/electerm/electerm/releases/download/v7.0.6/electerm-7.0.6-win-arm64-installer.exe' }
+        - { app: 'Xournal++', url: 'https://github.com/xournalpp/xournalpp/releases/download/v1.3.8/xournalpp-1.3.8-windows-setup-ARM64.exe' }
+        - { app: 'ImageGlass', url: 'https://github.com/d2phap/ImageGlass/releases/download/10.1.0.1221/ImageGlass_10.1.0.1221_win-arm64.zip' }
+        - { app: 'Duplicati', url: 'https://github.com/duplicati/duplicati/releases/download/v2.4.1.2_stable_2026-11-30/duplicati-2.4.1.2_stable_2026-11-30-win-arm64-gui.msi' }
+        - { app: 'EverythingToolbar', url: 'https://github.com/srwi/EverythingToolbar/releases/download/3.6.0/EverythingToolbar-3.6.0-arm64.exe' }
+        - { app: 'Kopia', url: 'https://github.com/kopia/kopia/releases/download/v0.23.1/KopiaUI-Setup-0.23.1.exe' }
+        - { app: 'Notepad-Next', url: 'https://github.com/dail8859/NotepadNext/releases/download/v0.15/NotepadNext-v0.15-Installer-arm64.exe' }
+        - { app: 'Playnite', url: 'https://github.com/JosefNemec/Playnite/releases/download/10.68/Playnite1068.exe' }
+    steps:
+    - name: Download
+      shell: pwsh
+      env:
+        URL: ${{ matrix.url }}
+      run: |
+        $null = New-Item -ItemType Directory dist
+        $file = Join-Path dist ([uri]::UnescapeDataString((Split-Path $env:URL -Leaf)))
+        curl.exe -sfL --retry 5 $env:URL -o $file
+        if ($LASTEXITCODE) { exit 1 }
+        "SHA-256: $((Get-FileHash $file).Hash.ToLower())"
+    - uses: kim-fung/portwright/smoke@v0.10.0
+      with:
+        path: dist/*
+        artifact: ${{ matrix.app }}
