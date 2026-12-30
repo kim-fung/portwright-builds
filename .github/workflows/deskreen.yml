@@ -1,0 +1,79 @@
+# Finds out why Deskreen's Arm64 download shows an error, and whether a build on an Arm64 machine starts.
+name: deskreen
+'on':
+  workflow_dispatch:
+  push:
+    paths:
+    - .github/workflows/deskreen.yml
+permissions:
+  contents: read
+jobs:
+  published:
+    name: published ${{ matrix.file }}
+    runs-on: windows-11-arm
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        file: [v3.2.16/deskreen-ce-3.2.16-arm64.msi, v3.2.15/deskreen-ce-3.2.15-arm64.msi, v3.2.16/deskreen-ce-3.2.16-x64.msi]
+    steps:
+    - shell: pwsh
+      env:
+        FILE: ${{ matrix.file }}
+      run: |
+        $null = New-Item -ItemType Directory dist
+        curl.exe -sfL --retry 5 "https://github.com/pavlobu/deskreen/releases/download/$env:FILE" -o "dist/$(Split-Path $env:FILE -Leaf)"
+        if ($LASTEXITCODE) { exit 1 }
+    - uses: kim-fung/portwright/smoke@fe3d0230ab6b01544fbce792879e10241b9f1e13
+      with:
+        path: dist/*.msi
+        expect: ${{ contains(matrix.file, 'x64') && 'x64' || 'arm64' }}
+        artifact: published-${{ strategy.job-index }}
+  build:
+    name: Arm64 app built on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        repository: pavlobu/deskreen
+        ref: b5dc3d4d1a74ec38091d36578fd84174db3792bc
+        persist-credentials: false
+    - uses: actions/setup-node@v6
+      with:
+        node-version: '23'
+    - run: npm ci
+      working-directory: src/client-viewer
+    - run: npm ci
+    - run: npm run build
+    - run: npx electron-builder --win dir --arm64 -c.win.azureSignOptions=null --publish never
+    - run: Get-ChildItem dist, out -Recurse -Include *.jsc, *.node | Select-Object Length, FullName | Format-List
+      shell: pwsh
+    - uses: actions/upload-artifact@v7
+      with:
+        name: built-${{ matrix.os }}
+        path: dist/win-arm64-unpacked
+        retention-days: 7
+  start:
+    name: start the app built on ${{ matrix.os }}
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    steps:
+    - uses: actions/download-artifact@v8
+      with:
+        name: built-${{ matrix.os }}
+        path: app
+    - uses: kim-fung/portwright/smoke@fe3d0230ab6b01544fbce792879e10241b9f1e13
+      with:
+        path: app
+        artifact: start-${{ matrix.os }}
