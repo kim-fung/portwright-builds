@@ -29,7 +29,7 @@ jobs:
         - { app: ripgrep, url: 'https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-aarch64-pc-windows-msvc.zip', window: 'false', arguments: '--version' }
         - { app: electerm, turn: 1, result: pass, url: 'https://github.com/electerm/electerm/releases/download/v7.0.6/electerm-7.0.6-win-arm64-installer.exe' }
         - { app: esearch, turn: 1, result: pass, window: 'false', url: 'https://github.com/xushengfeng/eSearch/releases/download/15.8.0/eSearch-15.8.0-win32-arm64.exe' }
-        - { app: deskreen, turn: 1, result: fail, says: 'did not finish', url: 'https://github.com/pavlobu/deskreen/releases/download/v3.2.16/deskreen-ce-3.2.16-arm64.exe' }
+        - { app: deskreen, turn: 1, result: fail, says: 'cachedDataRejected', url: 'https://github.com/pavlobu/deskreen/releases/download/v3.2.16/deskreen-ce-3.2.16-arm64.exe' }
         - { app: zyfun, turn: 1, result: pass, url: 'https://github.com/Hiram-Wong/zyfun/releases/download/v3.4.7/zyfun-win-3.4.7-arm64-setup.exe' }
         - { app: heroic, turn: 1, result: pass, url: 'https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher/releases/download/v2.22.4/Heroic-2.22.4-Setup-arm64.exe' }
         - { app: next-ai-draw-io, turn: 1, result: pass, url: 'https://github.com/DayuanJiang/next-ai-draw-io/releases/download/v0.5.3/Next.AI.Draw.io.Setup.0.5.3.exe' }
@@ -42,6 +42,16 @@ jobs:
         - { app: notepad++-x64, turn: 1, result: fail, says: 'emulation', url: 'https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.Installer.x64.exe' }
         - { app: tabby-without-dll, turn: 1, result: fail, says: 'shows no window', remove: ffmpeg.dll, url: 'https://github.com/Eugeny/tabby/releases/download/v1.0.238/tabby-1.0.238-portable-arm64.zip' }
         - { app: keepassxc-without-dll, turn: 1, result: fail, says: 'DLL that it needs is missing', remove: 'Qt*Core.dll', main: KeePassXC.exe, url: 'https://github.com/keepassxreboot/keepassxc/releases/download/2.8.0/KeePassXC-2.8.0-ARM64.zip' }
+        - { app: notesnook-portable, turn: 1, result: pass, url: 'https://github.com/streetwriters/notesnook/releases/download/v3.4.15/notesnook_win_arm64_portable.exe' }
+        - { app: ferdium-portable, turn: 1, result: pass, url: 'https://github.com/ferdium/ferdium-app/releases/download/v7.2.3/Ferdium-win-Portable-7.2.3-arm64.exe' }
+        - { app: cherry-studio-portable, turn: 1, result: pass, url: 'https://github.com/CherryHQ/cherry-studio/releases/download/v2.2.12/Cherry-Studio-2.2.12-win-arm64-portable.exe' }
+        - { app: beekeeper-portable, turn: 1, result: pass, url: 'https://github.com/beekeeper-studio/beekeeper-studio/releases/download/v6.3.7/Beekeeper-Studio-6.3.7-arm64-portable.exe' }
+        - { app: heroic-portable, turn: 1, result: pass, url: 'https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher/releases/download/v2.22.4/Heroic-2.22.4-Portable-arm64.exe' }
+        - { app: drawio-no-installer, turn: 1, result: pass, url: 'https://github.com/jgraph/drawio-desktop/releases/download/v33.0.9/draw.io-arm64-33.0.9-windows-arm64-no-installer.exe' }
+        - { app: next-ai-draw-io-portable, turn: 1, result: pass, url: 'https://github.com/DayuanJiang/next-ai-draw-io/releases/download/v0.5.3/Next.AI.Draw.io.0.5.3.exe' }
+        - { app: mass-code-x64-portable, turn: 1, result: fail, says: x64, url: 'https://github.com/massCodeIO/massCode/releases/download/v6.5.1/massCode-6.5.1-x64-portable.exe' }
+        - { app: drawio, turn: 1, result: pass, url: 'https://github.com/jgraph/drawio-desktop/releases/download/v33.0.9/draw.io-arm64-33.0.9-windows-arm64-installer.exe' }
+        - { app: siyuan, turn: 1, result: pass, url: 'https://github.com/siyuan-note/siyuan/releases/download/v3.9.1/siyuan-3.9.1-win-arm64.exe' }
     steps:
     - name: Download
       shell: pwsh
@@ -57,7 +67,7 @@ jobs:
         if ($env:REMOVE) { Expand-Archive $file dist/app; Remove-Item $file; Get-ChildItem dist/app -Recurse -Filter $env:REMOVE | Remove-Item; Compress-Archive dist/app/* dist/app.zip; Remove-Item dist/app -Recurse }
     - id: smoke
       continue-on-error: true
-      uses: kim-fung/portwright/smoke@8f0f49585ba1ff60dfbfebf7266955bbed1f6e74
+      uses: kim-fung/portwright/smoke@33dc24178d7b188ce0977ed53b7ef66f609159ee
       with:
         path: dist/*
         window: ${{ matrix.window || 'true' }}
