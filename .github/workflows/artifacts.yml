@@ -63,7 +63,7 @@ jobs:
         repository: ${{ matrix.repo }}
         run-id: ${{ matrix.run }}
         github-token: ${{ github.token }}
-    - uses: kim-fung/portwright/smoke@8e57232988d136ca0f4ac405bc646b8daf74faa3
+    - uses: kim-fung/portwright/smoke@aa8397f97d83c253862017d557b7234dff8e7272
       with:
         path: app
         window: ${{ matrix.window || 'true' }}
