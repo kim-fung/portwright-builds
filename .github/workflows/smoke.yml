@@ -36,6 +36,7 @@ jobs:
         - { app: picgo, turn: 1, result: pass, url: 'https://github.com/Molunerfinn/PicGo/releases/download/v3.1.0/PicGo-3.1.0-arm64.exe' }
         - { app: openscreen, turn: 1, result: pass, url: 'https://github.com/getopenscreen/openscreen/releases/download/v2.5.0/Openscreen.Setup.2.5.0-arm64.exe' }
         - { app: deepchat-beta, turn: 1, result: pass, url: 'https://github.com/ThinkInAIXYZ/deepchat/releases/download/v1.2.1-beta.12/DeepChat-1.2.1-beta.12-windows-arm64.exe' }
+        - { app: deepchat-fixed, turn: 1, result: pass, url: 'https://github.com/ThinkInAIXYZ/deepchat/releases/download/v1.2.1/DeepChat-1.2.1-windows-arm64.exe' }
         - { app: deepchat, turn: 1, result: fail, says: "isn't there", url: 'https://github.com/ThinkInAIXYZ/deepchat/releases/download/v1.2.0/DeepChat-1.2.0-windows-arm64.exe' }
         - { app: wnr, turn: 1, result: fail, says: "isn't there", url: 'https://github.com/RoderickQiu/wnr/releases/download/v1.35.0-patch/wnr-1.35.0-patch-Setup-arm64.exe' }
         - { app: marknote-pro, turn: 1, result: fail, says: "isn't there", url: 'https://github.com/scott20201225/marknote-pro/releases/download/v1.4.7/marknotepro-win-arm64-1.4.7-setup.exe' }
