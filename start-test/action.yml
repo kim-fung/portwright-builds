@@ -1,0 +1,60 @@
+name: Windows Arm64 start test
+description: Install the Windows app you built on a real Arm64 machine, start it, and save a picture. By Portwright.
+author: Kim Fung
+branding:
+  icon: monitor
+  color: green
+inputs:
+  path:
+    description: What you built. An installer (EXE or MSI), a ZIP, an app folder or one EXE. A wildcard works when it matches one file, for example dist/*arm64*.exe.
+    required: true
+  main:
+    description: The file name of the app's EXE, for example MyApp.exe. Needed only when it can't be found by itself.
+    default: ''
+  install-arguments:
+    description: Options that make your installer run without questions. Known already for MSI, NSIS and Inno Setup.
+    default: ''
+  arguments:
+    description: Options for starting the app.
+    default: ''
+  seconds:
+    description: How long the app has to keep running.
+    default: '30'
+  window:
+    description: Set to false for an app without a window. It passes when it exits with code 0, or keeps running.
+    default: 'true'
+  expect:
+    description: The architecture that the app should have. One of arm64, arm64ec, x64 or x86.
+    default: arm64
+  script:
+    description: Your own PowerShell commands, run while the app is open. The test fails when they do. They can use $env:APP_PATH, $env:APP_PROCESS_ID and $env:RESULTS.
+    default: ''
+  artifact:
+    description: The name for the saved pictures and report. Use a different one for each job. Leave it empty to save nothing.
+    default: portwright-smoke-test
+outputs:
+  passed:
+    description: True when the app was installed, has the right architecture and started.
+    value: ${{ steps.smoke.outputs.passed }}
+  app:
+    description: The full path of the app's EXE.
+    value: ${{ steps.smoke.outputs.app }}
+  results:
+    description: The folder with the pictures and the report.
+    value: ${{ steps.smoke.outputs.results }}
+runs:
+  using: composite
+  steps:
+    # Portwright v0.10.0
+    - id: smoke
+      uses: kim-fung/portwright/smoke@3d8b088197d56616060cae90ee734e93f686516e
+      with:
+        path: ${{ inputs.path }}
+        main: ${{ inputs.main }}
+        install-arguments: ${{ inputs.install-arguments }}
+        arguments: ${{ inputs.arguments }}
+        seconds: ${{ inputs.seconds }}
+        window: ${{ inputs.window }}
+        expect: ${{ inputs.expect }}
+        script: ${{ inputs.script }}
+        artifact: ${{ inputs.artifact }}

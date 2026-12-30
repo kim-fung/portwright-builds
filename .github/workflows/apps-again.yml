@@ -1,0 +1,49 @@
+# Installs and starts the apps on Portwright's status page, to check its answers.
+name: apps-again
+'on':
+  workflow_dispatch:
+  push:
+    paths:
+    - .github/workflows/apps-again.yml
+permissions:
+  contents: read
+jobs:
+  start:
+    name: ${{ matrix.app }}
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 18
+      matrix:
+        include:
+        - { app: 'Windows-Terminal', main: 'WindowsTerminal.exe', window: 'true', url: 'https://github.com/microsoft/terminal/releases/download/v1.25.3551.0/Microsoft.WindowsTerminal_1.25.3551.0_arm64.zip' }
+        - { app: 'Sunshine', main: '', window: 'false', url: 'https://github.com/SunshineStream/Sunshine/releases/download/v2026.914.233613/Sunshine-Windows-ARM64-installer.msi' }
+        - { app: 'AFFiNE', main: '', window: 'true', url: 'https://github.com/toeverything/AFFiNE/releases/download/v0.27.5/affine-0.27.5-stable-windows-arm64.nsis.exe' }
+        - { app: 'Trilium-Notes', main: '', window: 'true', url: 'https://github.com/TriliumNext/Trilium/releases/download/v0.109.0/TriliumNotes-v0.109.0-windows-arm64.zip' }
+        - { app: 'FreeCAD', main: 'FreeCAD.exe', window: 'true', url: 'https://github.com/FreeCAD/FreeCAD/releases/download/26.3/FreeCAD_26.3-Windows-arm64-experimental.7z' }
+        - { app: 'Brave', main: 'brave.exe', window: 'true', url: 'https://github.com/brave/brave-browser/releases/download/v1.101.68/brave-v1.101.68-win32-arm64.zip' }
+        - { app: 'OpenRCT2', main: 'openrct2.exe', window: 'true', url: 'https://github.com/OpenRCT2/OpenRCT2/releases/download/v0.5.8/OpenRCT2-v0.5.8-windows-portable-arm64.zip' }
+        - { app: 'Xournal++', main: 'xournalpp.exe', window: 'true', url: 'https://github.com/xournalpp/xournalpp/releases/download/v1.3.8/xournalpp-1.3.8-windows-portable-ARM64.zip' }
+        - { app: 'Notepad-Next', main: 'NotepadNext.exe', window: 'true', url: 'https://github.com/dail8859/NotepadNext/releases/download/v0.15/NotepadNext-v0.15-win64-arm64.zip' }
+        - { app: 'UniGetUI', main: 'UniGetUI.exe', window: 'true', url: 'https://github.com/Devolutions/UniGetUI/releases/download/v2027.1.0/UniGetUI.arm64.zip' }
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        persist-credentials: false
+    - name: Download
+      shell: pwsh
+      env:
+        URL: ${{ matrix.url }}
+      run: |
+        $null = New-Item -ItemType Directory dist
+        $file = Join-Path dist ([uri]::UnescapeDataString((Split-Path $env:URL -Leaf)))
+        curl.exe -sfL --retry 5 $env:URL -o $file
+        if ($LASTEXITCODE) { exit 1 }
+        "SHA-256: $((Get-FileHash $file).Hash.ToLower())"
+    - uses: ./start-test
+      with:
+        path: dist/*
+        main: ${{ matrix.main }}
+        window: ${{ matrix.window }}
+        artifact: ${{ matrix.app }}
