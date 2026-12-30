@@ -50,7 +50,12 @@ jobs:
       working-directory: src/client-viewer
     - run: npm ci
     - run: npm run build
-    - run: npx electron-builder --win dir --arm64 -c.win.azureSignOptions=null --publish never
+    # We cannot sign as the project does.
+    - run: |
+        $text = Get-Content electron-builder.yml -Raw
+        $text -replace '(?m)^  azureSignOptions:\r?\n(    .*\r?\n)+' | Set-Content electron-builder.yml
+        npx electron-builder --win dir --arm64 --publish never
+      shell: pwsh
     - run: Get-ChildItem dist, out -Recurse -Include *.jsc, *.node | Select-Object Length, FullName | Format-List
       shell: pwsh
     - uses: actions/upload-artifact@v7
