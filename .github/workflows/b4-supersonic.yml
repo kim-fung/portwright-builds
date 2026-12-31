@@ -1,0 +1,330 @@
+# Builds Supersonic for Arm64 from a pinned commit with the change in patches/, with the steps of its changed release workflow. Then installs it, starts it and plays sounds. Publishes nothing.
+name: b4-supersonic
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b4-supersonic.yml
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+    - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e
+      with:
+        msystem: CLANGARM64
+        path-type: inherit
+        update: true
+        install: make wget zip p7zip
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: supersonic-app/supersonic
+        ref: dfa3b6b7dfbbf84d0d25d82a55c6bb9be37ae32c
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      shell: bash
+      run: |
+        git apply --verbose tools/patches/supersonic.patch
+        git diff --stat
+    - name: Set up Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version: stable
+    - name: Install Dependencies
+      run: 'pacman -Syu && pacman --noconfirm -S mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-mpv
+
+        '
+    - name: Install Fyne tool
+      run: go install fyne.io/fyne/v2/cmd/fyne@latest
+    - name: Package
+      run: make package_windows_arm64
+    - name: Download mpv dll
+      run: 'wget https://downloads.sourceforge.net/project/mpv-player-windows/libmpv/mpv-dev-aarch64-20260607-git-71ebd08.7z && 7z x mpv-dev-aarch64-20260607-git-71ebd08.7z
+
+        '
+    - name: Download smtc dll
+      run: 'wget https://github.com/supersonic-app/smtc-dll/releases/download/v0.1.2/SMTC_arm64.dll && mv SMTC_arm64.dll SMTC.dll
+
+        '
+    - name: Generate zip bundle
+      run: 'zip Supersonic_windows_arm64.zip Supersonic.exe libmpv-2.dll SMTC.dll
+
+        '
+    - name: Generate installer
+      uses: Minionguyjpro/Inno-Setup-Action@36e43b836ce2c78d21787b1f7183caf85c60ba05
+      with:
+        path: win_inno_installscript.iss
+        options: /DArm64
+    - name: Rename installer
+      run: cp Output/supersonic-installer.exe Supersonic_windows_arm64_installer.exe
+    - name: Upload zip
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: Supersonic_windows_arm64.zip
+        path: Supersonic_windows_arm64.zip
+        retention-days: 5
+    - name: Upload installer
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: Supersonic_windows_arm64_installer.exe
+        path: Supersonic_windows_arm64_installer.exe
+        retention-days: 5
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |
+        $ErrorActionPreference='Stop'
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        python -m portwright inspect Supersonic_windows_arm64.zip
+        python -m portwright inspect Supersonic_windows_arm64_installer.exe
+        exit 0
+    - name: Go tests
+      if: ${{ !cancelled() }}
+      run: |
+        go test -tags migrated_fynedo ./backend/... ./sharedutil/...
+    - name: Build a small player with the mpv package of the app, and make test sounds
+      if: ${{ !cancelled() }}
+      run: |
+        mkdir -p playtest sound music
+        cp tools/scripts/supersonic-play.go.txt playtest/main.go
+        CC=clang CXX=clang++ go build -o sound/playtest.exe ./playtest
+        for f in flac mp3 opus m4a; do ffmpeg -v error -f lavfi -i sine=frequency=440:duration=3 -ac 2 sound/tone.$f; done
+        ffmpeg -v error -i sound/tone.flac -metadata title="Test tone" -metadata artist="Test artist" -metadata album="Test album" music/tone.flac
+    - name: Play sounds with the libmpv-2.dll from the ZIP
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |
+        $ErrorActionPreference='Stop'
+        Expand-Archive Supersonic_windows_arm64.zip zip
+        Get-ChildItem zip | Select-Object Name, Length
+        Copy-Item zip/libmpv-2.dll sound
+        Set-Location sound
+        ./playtest.exe tone.flac tone.mp3 tone.opus tone.m4a
+        if ($LASTEXITCODE) { throw "Exit code $LASTEXITCODE" }
+    - name: Get software OpenGL, for the test only
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |
+        $ErrorActionPreference='Stop'
+        Invoke-WebRequest https://github.com/mmozeiko/build-mesa/releases/download/26.3.3/mesa-llvmpipe-arm64-26.3.3.7z -OutFile mesa.7z
+        if ((Get-FileHash mesa.7z).Hash -ne '90145336fa754b454938318b8f2d9f58cc121ec7f27eed25eb4da387bad26ca8') { throw 'Wrong checksum' }
+        7z x mesa.7z -omesa | Out-Null
+        New-Item -ItemType Directory -Force 'C:\Program Files\Supersonic' | Out-Null
+        Get-ChildItem mesa -Recurse -File -Filter *.dll | ForEach-Object { $_.Name; Copy-Item $_ 'C:\Program Files\Supersonic' }
+    - name: Put software OpenGL next to the unpacked ZIP
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |
+        $ErrorActionPreference='Stop'
+        Copy-Item 'C:\Program Files\Supersonic\*.dll' zip
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: zip
+        main: Supersonic.exe
+        window: 'true'
+        seconds: '30'
+        expect: arm64
+        script: |
+          $m = (Get-Process -Id $env:APP_PROCESS_ID).Modules
+          $m | Where-Object ModuleName -Match '^(libmpv-2|smtc|opengl32|Supersonic)' | ForEach-Object { $_.FileName }
+          Get-ChildItem $env:LOCALAPPDATA, $env:APPDATA -Recurse -Filter supersonic.log -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName; Get-Content $_ }
+          foreach ($n in 'libmpv-2.dll', 'SMTC.dll') { if ($m.ModuleName -notcontains $n) { throw "$n is not loaded" } }
+        artifact: supersonic-arm64-zip
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: Supersonic_windows_arm64_installer.exe
+        main: Supersonic.exe
+        window: 'true'
+        seconds: '30'
+        expect: arm64
+        script: |
+          $m = (Get-Process -Id $env:APP_PROCESS_ID).Modules
+          $m | Where-Object ModuleName -Match '^(libmpv-2|smtc|opengl32|Supersonic)' | ForEach-Object { $_.FileName }
+          Get-ChildItem $env:LOCALAPPDATA, $env:APPDATA -Recurse -Filter supersonic.log -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName; Get-Content $_ }
+          foreach ($n in 'libmpv-2.dll', 'SMTC.dll') { if ($m.ModuleName -notcontains $n) { throw "$n is not loaded" } }
+        artifact: supersonic-arm64-installer
+    - name: Install over the released x64 app
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        $ErrorActionPreference='Stop'
+        $keys = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
+        $app = 'C:\Program Files\Supersonic'
+        function Show($what) {
+          "== $what"
+          $a = @(Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -like 'Supersonic*' })
+          $a | Format-List DisplayName, InstallLocation, PSParentPath | Out-String
+          $script:count = $a.Count
+          $script:machines = foreach ($f in 'Supersonic.exe', 'libmpv-2.dll', 'SMTC.dll') {
+            $b = [IO.File]::ReadAllBytes("$app\$f"); '{0:x4}' -f [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4)
+          }
+          "Machine types: $machines"
+        }
+        Get-Process Supersonic -ErrorAction SilentlyContinue | Stop-Process -Force
+        gh release download v0.22.1 -R supersonic-app/supersonic -p '*windows-x64-installer.exe' -O x64.exe
+        if (Test-Path "$app\unins000.exe") { Start-Process "$app\unins000.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait; Start-Sleep 5 }
+        $q = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/ALLUSERS'
+        Start-Process ./x64.exe $q -Wait; Show 'Released x64 app installed'
+        if ("$machines" -ne '8664 8664 8664') { throw 'Not x64' }
+        Start-Process ./Supersonic_windows_arm64_installer.exe $q -Wait; Show 'Arm64 app installed over it'
+        if ("$machines" -ne 'aa64 aa64 aa64' -or $count -ne 1) { throw 'Not replaced' }
+    - name: Start a music server on this machine and set up the app for it
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        $ErrorActionPreference='Stop'
+        Get-Process Supersonic -ErrorAction SilentlyContinue | Stop-Process -Force
+        gh release download v0.66.0 -R navidrome/navidrome -p navidrome_0.66.0_windows_amd64.zip
+        if ((Get-FileHash navidrome_0.66.0_windows_amd64.zip).Hash -ne '22da7e2d9592b0e3133110b481f9906ee0d6284c739cd896e9d70e3d8784d088') { throw 'Wrong checksum' }
+        Expand-Archive navidrome_0.66.0_windows_amd64.zip navidrome
+        $env:ND_MUSICFOLDER = "$PWD\music"; $env:ND_DATAFOLDER = "$PWD\navidrome\data"; $env:ND_ADDRESS = '127.0.0.1'
+        $env:ND_DEVAUTOCREATEADMINPASSWORD = 'test'; $env:ND_ENABLEINSIGHTSCOLLECTOR = 'false'
+        Start-Process navidrome/navidrome.exe -RedirectStandardOutput nd.log -RedirectStandardError nd-err.log
+        $url = 'http://127.0.0.1:4533/rest/search3?query=&songCount=5&u=admin&p=test&v=1.16.1&c=test&f=json'
+        $song = $null
+        foreach ($i in 1..60) {
+          Start-Sleep 2
+          try { $r = Invoke-RestMethod $url } catch { continue }
+          $song = $r.'subsonic-response'.searchResult3.song | Select-Object -First 1
+          if ($song) { break }
+        }
+        Get-Content nd.log, nd-err.log -Tail 15
+        if (!$song) { throw 'No song in the server' }
+        $song | Select-Object id, title, artist, suffix
+        Set-Content song.txt $song.id
+        $id = '6f1d1a52-3c55-4d0e-9d5a-0a7c1f0f2b11'
+        $dir = (Get-ChildItem $env:LOCALAPPDATA, $env:APPDATA -Recurse -Filter supersonic.log -ErrorAction SilentlyContinue | Select-Object -First 1).DirectoryName
+        "Config folder: $dir"
+        Get-ChildItem $dir | Select-Object Name
+        Set-Content "$dir\config.toml" @"
+        [[Servers]]
+        ServerType = 'Subsonic'
+        Hostname = 'http://127.0.0.1:4533'
+        Username = 'admin'
+        ID = '$id'
+        Nickname = 'Test'
+        Default = true
+        "@
+        cmdkey "/generic:supersonic:$id" "/user:$id" /pass:test
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: zip
+        main: Supersonic.exe
+        window: 'true'
+        seconds: '30'
+        expect: arm64
+        script: |
+          Start-Sleep 5
+          foreach ($a in '-play-track-by-id', '-current-track') {
+            $p = Start-Process $env:APP_PATH $a -PassThru -RedirectStandardInput song.txt -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+            if (!$p.WaitForExit(20000)) { $p.Kill(); "$a did not end" }
+            "$a -> exit code $($p.ExitCode)"; Get-Content out.txt, err.txt
+          }
+          Get-ChildItem $env:LOCALAPPDATA, $env:APPDATA -Recurse -Filter supersonic.log -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName; Get-Content $_ }
+          Get-Content nd.log -Tail 30
+        artifact: supersonic-arm64-server
+    permissions:
+      contents: read
+  x64-installer:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: supersonic-app/supersonic
+        ref: dfa3b6b7dfbbf84d0d25d82a55c6bb9be37ae32c
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      shell: bash
+      run: |
+        git apply --verbose tools/patches/supersonic.patch
+        git diff --stat
+    - name: Take the program files of the released x64 app
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        $ErrorActionPreference='Stop'
+        gh release download v0.22.1 -R supersonic-app/supersonic -p Supersonic-0.22.1-windows-x64.zip
+        Expand-Archive Supersonic-0.22.1-windows-x64.zip .
+        Get-ChildItem *.exe, *.dll | Select-Object Name, Length
+    - name: Generate installer
+      uses: Minionguyjpro/Inno-Setup-Action@36e43b836ce2c78d21787b1f7183caf85c60ba05
+      with:
+        path: win_inno_installscript.iss
+    - name: Get software OpenGL, for the test only
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |
+        $ErrorActionPreference='Stop'
+        Invoke-WebRequest https://github.com/mmozeiko/build-mesa/releases/download/26.3.3/mesa-llvmpipe-x64-26.3.3.7z -OutFile mesa.7z
+        if ((Get-FileHash mesa.7z).Hash -ne '4c4480b7378bc82658dcc7c78a8e0a2cff74490f7738e06771678b3f897fae47') { throw 'Wrong checksum' }
+        7z x mesa.7z -omesa | Out-Null
+        New-Item -ItemType Directory -Force 'C:\Program Files\Supersonic' | Out-Null
+        Get-ChildItem mesa -Recurse -File -Filter *.dll | ForEach-Object { $_.Name; Copy-Item $_ 'C:\Program Files\Supersonic' }
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: Output/supersonic-installer.exe
+        main: Supersonic.exe
+        window: 'true'
+        seconds: '30'
+        expect: x64
+        script: |
+          $m = (Get-Process -Id $env:APP_PROCESS_ID).Modules
+          $m | Where-Object ModuleName -Match '^(libmpv-2|smtc|opengl32|Supersonic)' | ForEach-Object { $_.FileName }
+          Get-ChildItem $env:LOCALAPPDATA, $env:APPDATA -Recurse -Filter supersonic.log -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName; Get-Content $_ }
+          foreach ($n in 'libmpv-2.dll', 'SMTC.dll') { if ($m.ModuleName -notcontains $n) { throw "$n is not loaded" } }
+        artifact: supersonic-x64-installer
+    permissions:
+      contents: read
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: supersonic-app/supersonic
+        ref: dfa3b6b7dfbbf84d0d25d82a55c6bb9be37ae32c
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      shell: bash
+      run: |
+        git apply --verbose tools/patches/supersonic.patch
+        git diff --stat
+    - name: Compare actionlint before and after
+      shell: bash
+      run: |
+        lint() { docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -no-color -oneline -shellcheck= -ignore 'label "windows-11-arm" is unknown' .github/workflows/release.yml .github/workflows/ci.yml | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort; }
+        lint > after.txt || true
+        git apply -R tools/patches/supersonic.patch
+        lint > before.txt || true
+        cat before.txt
+        diff before.txt after.txt
+    permissions:
+      contents: read

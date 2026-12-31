@@ -1,0 +1,65 @@
+package main
+
+import (
+	"fmt"
+	"log"
+	"os"
+	"time"
+
+	"github.com/supersonic-app/go-mpv"
+	player "github.com/supersonic-app/supersonic/backend/player/mpv"
+)
+
+func main() {
+	p := player.New()
+	if err := p.Init(30); err != nil {
+		log.Fatal(err)
+	}
+	devs, err := p.ListAudioDevices()
+	fmt.Println("audio devices:", devs, err)
+	p.Destroy()
+
+	for _, f := range os.Args[1:] {
+		wav := f + ".wav"
+		m := mpv.Create()
+		m.SetOptionString("video", "no")
+		m.SetOptionString("terminal", "no")
+		m.SetOptionString("ao", "pcm")
+		m.SetOptionString("ao-pcm-file", wav)
+		if err := m.Initialize(); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(m.GetPropertyString("mpv-version"), m.GetPropertyString("ffmpeg-version"))
+		if err := m.Command([]string{"loadfile", f}); err != nil {
+			log.Fatal(err)
+		}
+		codec := ""
+		for end := time.Now().Add(30 * time.Second); ; {
+			e := m.WaitEvent(1)
+			if e.Event_Id == mpv.EVENT_PLAYBACK_RESTART {
+				codec = m.GetPropertyString("audio-codec-name")
+			}
+			if e.Event_Id == mpv.EVENT_END_FILE {
+				break
+			}
+			if time.Now().After(end) {
+				log.Fatal("timeout: ", f)
+			}
+		}
+		m.TerminateDestroy()
+		b, err := os.ReadFile(wav)
+		if err != nil {
+			log.Fatal(err)
+		}
+		loud := 0
+		for _, c := range b[min(len(b), 100):] {
+			if c != 0 {
+				loud++
+			}
+		}
+		fmt.Printf("%s: codec %q, %d bytes of sound, %d not zero\n", f, codec, len(b), loud)
+		if len(b) < 200000 || loud < 100000 {
+			log.Fatal("no sound from ", f)
+		}
+	}
+}
