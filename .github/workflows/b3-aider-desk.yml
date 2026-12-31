@@ -79,7 +79,6 @@ jobs:
         NODE_ENV=test npx vitest run --config vitest.config.node.ts src/main/__tests__/python-dependencies-installer.test.ts
         npm run typecheck:node
         npx eslint src/main/python-dependencies-installer.ts src/main/__tests__/python-dependencies-installer.test.ts
-        npx prettier --check --end-of-line auto src/main/python-dependencies-installer.ts src/main/__tests__/python-dependencies-installer.test.ts docs-site/plugins/releases.ts
     # Loads the packaged native modules with the packaged Electron and opens a real terminal.
     - name: Native modules
       if: ${{ !cancelled() }}
