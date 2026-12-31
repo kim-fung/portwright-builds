@@ -1,0 +1,72 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 39e98f27..4fa176a2 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -193,6 +193,41 @@ jobs:
+           POSTHOG_PUBLIC_API_KEY: ${{ secrets.POSTHOG_PUBLIC_API_KEY }}
+         run: npm run build && npx electron-builder --win -p always
+ 
++  release-win-arm64:
++    name: Release Windows ARM64 packages
++    runs-on: windows-11-arm
++    # A failed ARM64 build must not hold back the release
++    continue-on-error: true
++
++    steps:
++      - uses: "actions/checkout@v1"
++
++      - uses: "actions/setup-node@v4"
++        with:
++          node-version: '24.24.0'
++
++      # The install scripts of node-pty and cloudflared stop on Windows ARM64. The postinstall step
++      # below builds node-pty for Electron, and cloudflared.exe is only released for x64.
++      - run: npm ci --ignore-scripts
++
++      - name: Download cloudflared
++        shell: bash
++        run: curl -fsSL --create-dirs -o node_modules/cloudflared/bin/cloudflared.exe https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe
++
++      - run: npm run postinstall
++
++      # Uses its own update file, latest-arm64.yml, so latest.yml stays x64 only
++      - name: Release Windows ARM64
++        shell: bash
++        env:
++          GH_TOKEN: ${{ secrets.GH_TOKEN }}
++          POSTHOG_PUBLIC_API_KEY: ${{ secrets.POSTHOG_PUBLIC_API_KEY }}
++        run: |
++          npm run build
++          npx electron-builder --win --arm64 -p always \
++            -c.nsis.artifactName='${name}-${version}-setup-arm64.${ext}' \
++            -c.publish.channel=latest-arm64
++
+   release-macos-x64:
+     name: Release macOS x64 packages
+     runs-on: macos-15
+diff --git a/docs-site/docs/getting-started/installation.md b/docs-site/docs/getting-started/installation.md
+index 3bddcb78..cd8b46a1 100644
+--- a/docs-site/docs/getting-started/installation.md
++++ b/docs-site/docs/getting-started/installation.md
+@@ -9,7 +9,7 @@ sidebar_label: "Installation"
+ 
+ Download the latest version for your operating system from our [Releases page](https://github.com/magiksoft/aider-desk/releases):
+ 
+-- **Windows**: Run the `.exe` installer
++- **Windows**: Run the `.exe` installer (`-setup-arm64.exe` on ARM64 PCs)
+ - **macOS**: Open the `.dmg` and drag AiderDesk to Applications
+ - **Linux**: Extract the `.AppImage` and make it executable (`chmod +x`)
+ 
+diff --git a/docs-site/plugins/releases.ts b/docs-site/plugins/releases.ts
+index 30974aee..4badec23 100644
+--- a/docs-site/plugins/releases.ts
++++ b/docs-site/plugins/releases.ts
+@@ -2,7 +2,7 @@ import type { Plugin } from '@docusaurus/types';
+ 
+ const platforms = {
+   macOS: { 'Apple silicon': '-macos-arm64.dmg', Intel: '-macos-x64.dmg' },
+-  Windows: { Installer: '-setup.exe' },
++  Windows: { Installer: '-setup.exe', 'Installer · ARM64': '-setup-arm64.exe' },
+   Linux: {
+     'AppImage · x64': '-x86_64.AppImage',
+     'AppImage · ARM64': '-arm64.AppImage',
