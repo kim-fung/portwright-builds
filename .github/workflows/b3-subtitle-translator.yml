@@ -1,0 +1,160 @@
+# Builds Subtitle Translator for Arm64 and x64 from pinned commits with the change in patches/, using the action of the project's release workflow and a throwaway signing key. Publishes nothing.
+name: b3-subtitle-translator
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b3-subtitle-translator.yml
+permissions:
+  contents: read
+env:
+  REPOSITORY: rockbenben/subtitle-translator
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: windows-11-arm
+          arch: arm64
+        - os: windows-latest
+          arch: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    # The release workflow is on main, the app on feat/tauri-desktop.
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: rockbenben/subtitle-translator
+        ref: 6f4f641c397eecdc24b45d45a053e0b848f22182
+        persist-credentials: false
+        path: release
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: rockbenben/subtitle-translator
+        ref: 6b7a491eec7f7904d78bdbcb1abcf75535141465
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: pwsh
+      run: |-
+        Push-Location release
+        git apply --verbose ../tools/patches/subtitle-translator.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+        Pop-Location
+        git -C app log -1 --format='%H %s'
+        python -m pip install -q pyyaml "git+https://github.com/kim-fung/portwright@v0.10.1"
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 24
+    - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      with:
+        toolchain: stable
+    - name: Install and make a throwaway signing key
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        yarn update-version
+        yarn install --frozen-lockfile
+        $key = Join-Path $env:RUNNER_TEMP 'test.key'
+        yarn -s tauri signer generate --ci -w $key | Out-Null
+        "TAURI_SIGNING_PRIVATE_KEY=$((Get-Content $key -Raw).Trim())" >> $env:GITHUB_ENV
+        'TAURI_SIGNING_PRIVATE_KEY_PASSWORD=' >> $env:GITHUB_ENV
+    - uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb
+      id: tauri
+      with:
+        projectPath: app
+        releaseAssetNamePattern: '[mainBinaryName]_[version]_[arch][_setup][ext]'
+        updaterJsonPreferNsis: true
+    - name: The project's portable step
+      shell: pwsh
+      working-directory: app
+      env:
+        APP: ${{ steps.tauri.outputs.appVersion }}
+        ARTIFACTS: ${{ steps.tauri.outputs.artifactPaths }}
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        [IO.File]::WriteAllText("$PWD/step-outputs.json", (@{ tauri = @{ appVersion = $env:APP } } | ConvertTo-Json))
+        python -X utf8 ../tools/scripts/release-steps.py ../release/.github/workflows/desktop-build.yml publish-tauri platform ${{ matrix.os }} 'Stage portable Windows exe'
+        New-Item -ItemType Directory ../out | Out-Null
+        $env:ARTIFACTS | ConvertFrom-Json | ForEach-Object { $_; Copy-Item $_ ../out }
+        Copy-Item "SubtitleTranslator_$($env:APP)_${{ matrix.arch }}_portable.exe" ../out
+        Get-ChildItem ../out | ForEach-Object { '{0}  {1:N1} MB' -f $_.Name, ($_.Length / 1MB) }
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        Get-ChildItem out -File | Where-Object Extension -In '.exe', '.msi' | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: subtitle-translator-build-${{ matrix.arch }}
+        path: out/*
+        retention-days: 5
+        if-no-files-found: error
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: out/*-setup.exe
+        main: SubtitleTranslator.exe
+        window: 'true'
+        expect: ${{ matrix.arch }}
+        seconds: '45'
+        artifact: subtitle-translator-start-${{ matrix.arch }}
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: out/*_portable.exe
+        main: ''
+        window: 'true'
+        expect: ${{ matrix.arch }}
+        seconds: '30'
+        artifact: subtitle-translator-portable-start-${{ matrix.arch }}
+  # The project's check of the update file, on the published v3.3.1 with and without Arm64 entries.
+  feed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: rockbenben/subtitle-translator
+        ref: 6f4f641c397eecdc24b45d45a053e0b848f22182
+        persist-credentials: false
+        path: release
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 24
+    - name: Check the update file
+      shell: bash
+      working-directory: release
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        set -euo pipefail
+        git apply --verbose ../tools/patches/subtitle-translator.patch
+        node --test .github/scripts/verify-updater-feed.test.mjs
+        gh api repos/$REPOSITORY/releases/tags/v3.3.1 | jq '.draft=true' > release.json
+        curl -fsSL https://github.com/$REPOSITORY/releases/download/v3.3.1/latest.json -o latest.json
+        jq '.assets += [{id:1,name:"SubtitleTranslator_3.3.1_arm64_setup.exe"},{id:2,name:"SubtitleTranslator_3.3.1_arm64_setup.exe.sig"},{id:3,name:"SubtitleTranslator_3.3.1_arm64.msi"},{id:4,name:"SubtitleTranslator_3.3.1_arm64.msi.sig"},{id:5,name:"SubtitleTranslator_3.3.1_arm64_portable.exe"}|. + {state:"uploaded",size:12}]' release.json > release-arm64.json
+        api=https://api.github.com/repos/$REPOSITORY/releases/assets
+        jq --arg api "$api" '.platforms += {"windows-aarch64":{signature:"s",url:($api+"/1")},"windows-aarch64-nsis":{signature:"s",url:($api+"/1")},"windows-aarch64-msi":{signature:"s",url:($api+"/3")}}' latest.json > latest-arm64.json
+        jq --arg api "$api" '.platforms["windows-aarch64"].url = .platforms["windows-x86_64"].url' latest-arm64.json > latest-wrong.json
+        check() { node .github/scripts/verify-updater-feed.mjs verify "$1" "$2" v3.3.1 "$REPOSITORY" SubtitleTranslator_3.3.1_x64_portable.exe; }
+        check release.json latest.json
+        check release-arm64.json latest-arm64.json
+        if check release-arm64.json latest-wrong.json; then echo 'An x64 file for Arm64 was accepted'; exit 1; fi

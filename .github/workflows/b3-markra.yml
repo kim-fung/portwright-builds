@@ -1,0 +1,171 @@
+# Builds Markra for Arm64 and x64 from a pinned commit with the change in patches/, using the project's own release steps and a throwaway signing key. Publishes nothing.
+name: b3-markra
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b3-markra.yml
+permissions:
+  contents: read
+env:
+  REPOSITORY: markrahq/markra
+  RELEASE_TAG: v2.15.0
+  STEPS: python -X utf8 ../tools/scripts/release-steps.py .github/workflows/release.yml build target
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: windows-11-arm
+          arch: arm64
+          target: aarch64-pc-windows-msvc
+        - os: windows-latest
+          arch: x64
+          target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: markrahq/markra
+        ref: d79326d243948e977b3a39271167b77059d7f847
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: pwsh
+      working-directory: app
+      run: |-
+        git apply --verbose ../tools/patches/markra.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+        New-Item -ItemType Directory .release-scripts | Out-Null
+        Copy-Item scripts .release-scripts/scripts -Recurse
+        python -m pip install -q pyyaml "git+https://github.com/kim-fung/portwright@v0.10.1"
+    - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+      with:
+        package_json_file: app/package.json
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 24
+    - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      with:
+        toolchain: stable
+        targets: ${{ matrix.target }}
+    - name: Install and make a throwaway signing key
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        pnpm install --frozen-lockfile
+        $key = Join-Path $env:RUNNER_TEMP 'test.key'
+        pnpm --filter "@markra/desktop" exec tauri signer generate --ci -w $key | Out-Null
+        "TAURI_SIGNING_PRIVATE_KEY=$((Get-Content $key -Raw).Trim())" >> $env:GITHUB_ENV
+        "TAURI_UPDATER_PUBLIC_KEY=$((Get-Content "$key.pub" -Raw).Trim())" >> $env:GITHUB_ENV
+        'TAURI_SIGNING_PRIVATE_KEY_PASSWORD=' >> $env:GITHUB_ENV
+    - name: Build
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        Invoke-Expression "$env:STEPS ${{ matrix.target }} 'Validate release version' 'Resolve updater endpoint' 'Prepare updater config' 'Resolve Tauri build args'"
+        pnpm --filter "@markra/desktop" tauri build --target ${{ matrix.target }} --config tauri.updater.conf.json
+        Get-ChildItem apps/desktop/src-tauri/target/${{ matrix.target }}/release/wix -Directory | Select-Object -Expand Name
+    - name: The project's release steps after the build
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        Invoke-Expression "$env:STEPS ${{ matrix.target }} 'Normalize release asset names' 'Sign Windows portable bundle' 'Collect bundle paths' 'Create updater metadata' 'Create Windows portable updater metadata'"
+        Get-ChildItem apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle -Recurse -File | ForEach-Object { '{0}  {1:N1} MB' -f $_.Name, ($_.Length / 1MB) }
+        Get-ChildItem release-metadata*.json | ForEach-Object { $_.Name; Get-Content $_ }
+        New-Item -ItemType Directory ../out | Out-Null
+        Get-ChildItem apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle -Recurse -File | Where-Object Name -Match '_windows_' | Copy-Item -Destination ../out
+        Copy-Item release-metadata*.json ../out
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        Get-ChildItem out -File | Where-Object Extension -In '.exe', '.msi', '.zip' | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: markra-build-${{ matrix.arch }}
+        path: out/*
+        retention-days: 5
+        if-no-files-found: error
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: out/*_setup.exe
+        main: markra.exe
+        window: 'true'
+        expect: ${{ matrix.arch }}
+        seconds: '45'
+        artifact: markra-start-${{ matrix.arch }}
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: out/*_portable.zip
+        main: Markra.exe
+        window: 'true'
+        expect: ${{ matrix.arch }}
+        seconds: '30'
+        artifact: markra-portable-start-${{ matrix.arch }}
+    - name: Compile the Rust tests, as the project's CI does on Windows
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check
+        cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --no-run
+  # The project's release tool tests, then latest.json with and without the Arm64 files.
+  manifest:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: markrahq/markra
+        ref: d79326d243948e977b3a39271167b77059d7f847
+        persist-credentials: false
+        path: app
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 24
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        pattern: markra-build-*
+        path: assets
+    - name: Release tool tests and latest.json
+      shell: bash
+      working-directory: app
+      run: |-
+        set -euo pipefail
+        git apply --verbose ../tools/patches/markra.patch
+        npm install --no-save --ignore-scripts bumpp@11 >/dev/null 2>&1 || true
+        node --test scripts/release/*.test.mjs
+        export GITHUB_REPOSITORY=$REPOSITORY RELEASE_VERSION=2.15.0 EXPECTED_UPDATER_PLATFORMS=windows-x86_64,windows-portable-x86_64
+        RELEASE_ASSETS_ROOT=../assets node scripts/release/generate-updater-manifest.mjs
+        jq '.platforms|map_values(.url)' ../assets/latest.json
+        mkdir ../x64only && cp -r ../assets/markra-build-x64 ../x64only/
+        RELEASE_ASSETS_ROOT=../x64only node scripts/release/generate-updater-manifest.mjs
+        jq '.platforms|map_values(.url)' ../x64only/latest.json
+        jq -e '.platforms as $p | ($p|keys) == ["windows-aarch64","windows-portable-aarch64","windows-portable-x86_64","windows-x86_64"] and ([$p|to_entries[]|select((.key|test("aarch64")) != (.value.url|test("_arm64_")))]|length) == 0' ../assets/latest.json
+        jq -e '(.platforms|keys) == ["windows-portable-x86_64","windows-x86_64"]' ../x64only/latest.json

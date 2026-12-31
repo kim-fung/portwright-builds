@@ -1,0 +1,88 @@
+diff --git a/.github/workflows/desktop-build.yml b/.github/workflows/desktop-build.yml
+index 555b277..9dd4c32 100644
+--- a/.github/workflows/desktop-build.yml
++++ b/.github/workflows/desktop-build.yml
+@@ -154,7 +154,13 @@ jobs:
+             args: ""
+           - platform: "windows-latest"
+             args: ""
++            arch: x64
++          - platform: "windows-11-arm"
++            args: ""
++            arch: arm64
+     runs-on: ${{ matrix.platform }}
++    # A failed Windows Arm64 build must not hold back the release.
++    continue-on-error: ${{ matrix.arch == 'arm64' }}
+     steps:
+       - uses: actions/checkout@v7
+         with:
+@@ -251,25 +257,25 @@ jobs:
+       # different source, so any drift between the two would land the asset on the wrong
+       # release instead of failing.
+       - name: Stage portable Windows exe
+-        if: matrix.platform == 'windows-latest'
++        if: startsWith(matrix.platform, 'windows')
+         shell: bash
+         env:
+           APP_VERSION: ${{ steps.tauri.outputs.appVersion }}
+         run: |
+           test -n "$APP_VERSION"
+-          cp "src-tauri/target/release/SubtitleTranslator.exe" "SubtitleTranslator_${APP_VERSION}_x64_portable.exe"
++          cp "src-tauri/target/release/SubtitleTranslator.exe" "SubtitleTranslator_${APP_VERSION}_${{ matrix.arch }}_portable.exe"
+           echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
+ 
+       - name: Upload portable exe as workflow artifact
+-        if: matrix.platform == 'windows-latest'
++        if: startsWith(matrix.platform, 'windows')
+         uses: actions/upload-artifact@v7
+         with:
+-          name: portable-windows
+-          path: SubtitleTranslator_${{ env.APP_VERSION }}_x64_portable.exe
++          name: portable-windows${{ matrix.arch == 'arm64' && '-arm64' || '' }}
++          path: SubtitleTranslator_${{ env.APP_VERSION }}_${{ matrix.arch }}_portable.exe
+           if-no-files-found: error
+ 
+       - name: Attach portable exe to the release
+-        if: matrix.platform == 'windows-latest' && github.event_name == 'push'
++        if: startsWith(matrix.platform, 'windows') && github.event_name == 'push'
+         shell: bash
+         env:
+           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+@@ -278,7 +284,7 @@ jobs:
+           set -euo pipefail
+           test "v$APP_VERSION" = "$GITHUB_REF_NAME"
+           gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" | jq -e --arg tag "$GITHUB_REF_NAME" '.draft == true and .prerelease == false and .tag_name == $tag' >/dev/null
+-          gh release upload "v${APP_VERSION}" "SubtitleTranslator_${APP_VERSION}_x64_portable.exe" --clobber
++          gh release upload "v${APP_VERSION}" "SubtitleTranslator_${APP_VERSION}_${{ matrix.arch }}_portable.exe" --clobber
+ 
+       # The release is published by the `publish` job at the end of this workflow, so
+       # there is nothing left to do by hand here. The link is still worth putting in the
+diff --git a/RELEASING.md b/RELEASING.md
+index de73b56..25b86df 100644
+--- a/RELEASING.md
++++ b/RELEASING.md
+@@ -6,7 +6,7 @@
+ 
+ ## 步骤
+ 
+-1. **确认桌面分支通过 CI**。发布工作流还会固定一个桌面提交 SHA 复验，四个平台不会重复读取分支头；已有草稿标题和说明不改动。更新 `feat/tauri-desktop` 后，等待 Desktop CI
++1. **确认桌面分支通过 CI**。发布工作流还会固定一个桌面提交 SHA 复验，五个平台不会重复读取分支头；已有草稿标题和说明不改动。更新 `feat/tauri-desktop` 后，等待 Desktop CI
+    的 lint、typecheck、三个跨仓契约检查、Rust 测试和 Clippy 全部通过。
+ 2. **在包含发布工作流的 `main` 提交上打 tag 并推送**。
+    例如 `git tag v3.3.0` 后执行 `git push origin v3.3.0`。
+@@ -14,11 +14,13 @@
+    `Build and Push Docker Image` 从 tag 对应的提交构建 Web 镜像，并将
+    `linux/amd64` 和 `linux/arm64` 发布到 Docker Hub 与 GHCR。
+    例如 `v3.3.0` 会生成 `3.3.0`、`3.3`、`3` 和 `latest` 四个镜像标签。
+-4. **等四个平台矩阵跑完**,会得到一条 release:
++4. **等五个平台矩阵跑完**,会得到一条 release:
+    - NSIS setup(`SubtitleTranslator_X.Y.Z_x64_setup.exe`)、MSI、
+      macOS 两套 `.app.tar.gz`、Linux AppImage,全部带 `.sig`;
+    - `latest.json`(updater 清单);
+-   - 便携版 `SubtitleTranslator_X.Y.Z_x64_portable.exe`(单独挂上去,**不自更新**)。
++   - 便携版 `SubtitleTranslator_X.Y.Z_x64_portable.exe`(单独挂上去,**不自更新**);
++   - Windows Arm64 的 setup、MSI 和便携版(文件名里是 `_arm64`)。这个平台构建失败不会阻止发布,
++     只是那条 release 没有 Arm64 文件。
+ 5. **`publish` job 接手**:矩阵跑完后它把那条 release 发布出去,并一次 PATCH 带上
+    `draft=false` 与 `make_latest=true`,然后**自己查 API 确认** `releases/latest`
+    指着这个 tag——指错就让这一趟红。
