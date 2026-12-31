@@ -46,7 +46,7 @@ jobs:
         node scripts/run-tauri.mjs build --config nokey.json
         ./scripts/package-windows-portable.ps1 -Version (Get-Content package.json -Raw | ConvertFrom-Json).version
         Get-ChildItem src-tauri/target/release/bundle -Recurse -File
-    - name: Name of the ZIP when PowerShell is emulated
+    - name: ZIP name when PowerShell is emulated
       shell: pwsh
       working-directory: app
       run: |-
