@@ -98,11 +98,23 @@ jobs:
           Get-ChildItem "$env:APPDATA\AlterSend" -Depth 2 | Select-Object FullName
           exit 0
         artifact: altersend-start-${{ matrix.arch }}
+    # Squirrel's own launcher and Update.exe are x86 for every app. The app itself is in the app-* folder.
+    - name: Install
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        $setup = (Get-ChildItem app/apps/desktop/out/make/squirrel.windows/${{ matrix.arch }}/*Setup.exe).FullName
+        $setup
+        $p = Start-Process $setup -ArgumentList '--silent' -Wait -PassThru
+        "exit code $($p.ExitCode)"
+        Start-Sleep 15
+        Get-Process AlterSend | Select-Object Id, Path
+        Get-Process AlterSend, bare -ErrorAction SilentlyContinue | Stop-Process -Force
+        exit $p.ExitCode
     - uses: ./tools/start-test
       if: ${{ !cancelled() }}
       with:
-        path: app/apps/desktop/out/make/squirrel.windows/${{ matrix.arch }}/*Setup.exe
-        install-arguments: --silent
+        path: C:/Users/runneradmin/AppData/Local/AlterSend/app-*
         main: AlterSend.exe
         window: 'true'
         seconds: '30'
