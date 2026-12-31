@@ -1,0 +1,85 @@
+# Takes pictures of the DISMTools build from run 52928359447 on Windows Arm64. Publishes nothing.
+name: b2-dismtools-pictures
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b2-dismtools-pictures.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  pictures:
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+    - name: Install
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        gh run download 52928359447 -R kim-fung/portwright-builds -n dismtools-build-arm64
+        $setup = Start-Process ./dt_setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru
+        if (!$setup.WaitForExit(300000)) { throw 'The installer is still running.' }
+        "Installer: $($setup.ExitCode)"
+        # The settings that come with the source, so that the setup wizard doesn't open.
+        $app = 'C:\Program Files (x86)\DISMTools\Preview'
+        Invoke-WebRequest https://raw.githubusercontent.com/CodingWonders/DISMTools/038693f05254bc503b5e971dc9ba307e493ad45d/settings.ini -OutFile settings.ini
+        Copy-Item settings.ini "$app\settings.ini"
+        Get-Item "$app\DISMTools.exe" | Format-List Name, Length
+    - name: Pictures
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+        Add-Type @"
+        using System; using System.Runtime.InteropServices;
+        public static class Screen2 {
+          [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct Mode {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name; public short Spec, Driver, Size, Extra; public int Fields, X, Y, Orientation, Fixed; public short Color, Duplex, YRes, TT, Collate;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Form; public short LogPixels; public int Bits, Width, Height, Flags, Frequency, A, B, C, D, E, F, G, H; }
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string device, int number, ref Mode mode);
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsW(ref Mode mode, int flags);
+          [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+          [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int kind);
+          [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr window, int x, int y, int w, int h, bool paint);
+          [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+          public static string Set(int width, int height) {
+            var mode = new Mode(); mode.Size = (short)Marshal.SizeOf(typeof(Mode)); string all = "";
+            for (int i = 0; EnumDisplaySettingsW(null, i, ref mode); i++) { all += mode.Width + "x" + mode.Height + " "; if (mode.Width == width && mode.Height == height) return "Changed: " + ChangeDisplaySettingsW(ref mode, 0); }
+            return "Not found in " + all; }
+        }
+        "@
+        $null = [Screen2]::SetProcessDPIAware(); [Screen2]::Set(1920, 1080); Start-Sleep 3
+        New-Item -ItemType Directory pictures | Out-Null
+        function Shot($name) {
+          $area = [Windows.Forms.SystemInformation]::VirtualScreen
+          $picture = [Drawing.Bitmap]::new($area.Width, $area.Height); $canvas = [Drawing.Graphics]::FromImage($picture)
+          $canvas.CopyFromScreen(0, 0, 0, 0, $picture.Size); $picture.Save("$PWD\pictures\$name.png"); "Saved $name $($area.Width)x$($area.Height)" }
+        function Words($id) {
+          $by = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $id)
+          foreach ($w in [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $by)) { "[window] $($w.Current.Name)"
+            $w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | Select-Object -First 60 | ForEach-Object { "  $($_.Current.ControlType.ProgrammaticName -replace 'ControlType\.') | $($_.Current.Name)" } } }
+        $exe = 'C:\Program Files (x86)\DISMTools\Preview\DISMTools.exe'
+        # Main window
+        $p = Start-Process $exe '/nomig /noupd' -PassThru; Start-Sleep 45; $p.Refresh(); $null = [Screen2]::SetForegroundWindow($p.MainWindowHandle); Start-Sleep 2; Shot '1-main'; Words $p.Id
+        # Task Manager with the Architecture column, next to the app
+        $t = Start-Process taskmgr -PassThru; Start-Sleep 10; $t = Get-Process Taskmgr | Select-Object -First 1
+        $null = [Screen2]::MoveWindow($t.MainWindowHandle, 760, 330, 1120, 660, $true); $null = [Screen2]::SetForegroundWindow($t.MainWindowHandle); Start-Sleep 2; Shot '2-taskmgr-first'
+        $root = [Windows.Automation.AutomationElement]::FromHandle($t.MainWindowHandle)
+        $all = $root.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)
+        $all | Where-Object { $_.Current.Name } | Select-Object -First 60 | ForEach-Object { "  taskmgr: $($_.Current.ControlType.ProgrammaticName) | $($_.Current.Name) | $($_.Current.AutomationId)" }
+        $details = $all | Where-Object { $_.Current.Name -eq 'Details' -and $_.Current.ControlType.ProgrammaticName -match 'ListItem|Button|TabItem' } | Select-Object -First 1
+        if ($details) { try { $details.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select() } catch { try { $details.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { "$_" } } } else { 'Details was not found.' }
+        Start-Sleep 3; [Windows.Forms.SendKeys]::SendWait('^f'); Start-Sleep 1; [Windows.Forms.SendKeys]::SendWait('DISMTools'); Start-Sleep 4; Shot '3-taskmgr'
+        Stop-Process -Name Taskmgr -Force; Stop-Process -Id $p.Id -Force; Start-Sleep 3
+        # The Windows installation of this machine
+        $p = Start-Process $exe '/nomig /noupd /online' -PassThru; Start-Sleep 60; $p.Refresh(); $null = [Screen2]::SetForegroundWindow($p.MainWindowHandle); Start-Sleep 2; Shot '4-online'; Words $p.Id
+        Start-Sleep 90; Shot '5-online-later'; $p.Refresh(); "Still running: $(!$p.HasExited)"; Stop-Process -Id $p.Id -Force
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: always()
+      with:
+        name: pictures
+        path: pictures
+        retention-days: 14
