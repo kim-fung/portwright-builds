@@ -66,8 +66,8 @@ jobs:
         import re, yaml
         steps = yaml.safe_load(open('.github/workflows/tauri-release.yml', encoding='utf-8'))['jobs']['build']['steps']
         run = next(s['run'] for s in steps if s.get('name') == 'Package Windows portable zip')
-        run = run.replace("${{ matrix.target }}", 'aarch64-pc-windows-msvc').replace("${{ matrix.arch == 'aarch64' && 'arm64' || 'x64' }}", 'arm64')
-        assert '${{' not in run
+        run = run.replace("$" "{{ matrix.target }}", 'aarch64-pc-windows-msvc').replace("$" "{{ matrix.arch == 'aarch64' && 'arm64' || 'x64' }}", 'arm64')
+        assert '$' '{{' not in run
         open('portable.ps1', 'w', encoding='utf-8').write(run)
         '@
         $env:GITHUB_REF_NAME = 'v' + (Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
