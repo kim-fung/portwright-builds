@@ -1,0 +1,295 @@
+# Lets Portwright write its own change for real projects, then builds, installs and starts the result on Arm64. Publishes nothing.
+name: suggest-gaps
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/suggest-gaps.yml
+permissions:
+  contents: read
+jobs:
+  via-desktop:
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: cebby2420/via-desktop
+        ref: 4cb043bbaf7386487918e0f709899cb8e5c14014
+        persist-credentials: false
+        path: app
+    - name: Portwright's own change
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@e034f8511b53c715e9a156d02da0cb402541f823"
+        $env:PYTHONUTF8=1
+        python -m portwright suggest app
+        python -m portwright suggest app --format patch | Out-File change.patch -Encoding utf8NoBOM
+        git -C app apply --ignore-whitespace --verbose ../change.patch
+        git -C app diff --stat
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: '22'
+    - name: Build
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        npm ci
+        npx electron-forge make --platform=win32 --arch=arm64
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        Get-ChildItem app/out/make/squirrel.windows/arm64/*.exe | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: via-desktop-build
+        path: app/out/make/squirrel.windows/arm64/*.exe
+        retention-days: 3
+        if-no-files-found: error
+    - uses: ./tools/start-test
+      with:
+        path: app/out/make/squirrel.windows/arm64/*.exe
+        main: ''
+        window: 'true'
+        seconds: '30'
+        artifact: via-desktop-start
+  soundshed:
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: soundshed/soundshed-app
+        ref: 04df4519e079ed1b4436d2c3beeabeeaf149443f
+        persist-credentials: false
+        path: app
+    - name: Portwright's own change
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@e034f8511b53c715e9a156d02da0cb402541f823"
+        $env:PYTHONUTF8=1
+        python -m portwright suggest app
+        python -m portwright suggest app --format patch | Out-File change.patch -Encoding utf8NoBOM
+        git -C app apply --ignore-whitespace --verbose ../change.patch
+        git -C app diff --stat
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: '24'
+    - name: Build
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        npm ci
+        npm run build-web
+        npm run build-electron
+        npx electron-forge make --platform=win32 --arch=arm64
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        Get-ChildItem app/out/make/squirrel.windows/arm64/*.exe | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: soundshed-build
+        path: app/out/make/squirrel.windows/arm64/*.exe
+        retention-days: 3
+        if-no-files-found: error
+    - uses: ./tools/start-test
+      with:
+        path: app/out/make/squirrel.windows/arm64/*.exe
+        main: ''
+        window: 'true'
+        seconds: '30'
+        artifact: soundshed-start
+  image-optimizer:
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: antonreshetov/image-optimizer
+        ref: 8cb0f4e6dedd24ba187d85c263e3c59735f30801
+        persist-credentials: false
+        path: app
+    - name: Portwright's own change
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@e034f8511b53c715e9a156d02da0cb402541f823"
+        $env:PYTHONUTF8=1
+        python -m portwright suggest app
+        python -m portwright suggest app --format patch | Out-File change.patch -Encoding utf8NoBOM
+        git -C app apply --ignore-whitespace --verbose ../change.patch
+        git -C app diff --stat
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      with:
+        package_json_file: app/package.json
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: '24'
+    - name: Build
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        pnpm install --frozen-lockfile
+        pnpm build
+        pnpm exec electron-builder --win --publish never
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        Get-ChildItem app/dist/*.exe | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: image-optimizer-build
+        path: app/dist/*.exe
+        retention-days: 3
+        if-no-files-found: error
+    - uses: ./tools/start-test
+      with:
+        path: app/dist/*.exe
+        main: ''
+        window: 'true'
+        seconds: '30'
+        artifact: image-optimizer-start
+  ai-gist:
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: yarin-zhang/AI-Gist
+        ref: 670e64e894f3a7f7f8728b7641647d1407dc1679
+        persist-credentials: false
+        path: app
+    - name: Portwright's own change
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@e034f8511b53c715e9a156d02da0cb402541f823"
+        $env:PYTHONUTF8=1
+        python -m portwright suggest app
+        python -m portwright suggest app --format patch | Out-File change.patch -Encoding utf8NoBOM
+        git -C app apply --ignore-whitespace --verbose ../change.patch
+        git -C app diff --stat
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: '22'
+    - name: Build
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        corepack enable
+        yarn install --immutable
+        node scripts/build.js
+        yarn electron-builder --config config/electron-builder.json --win --publish never
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        Get-ChildItem app/dist/*.exe | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ai-gist-build
+        path: app/dist/*.exe
+        retention-days: 3
+        if-no-files-found: error
+    - uses: ./tools/start-test
+      with:
+        path: app/dist/*.exe
+        main: ''
+        window: 'true'
+        seconds: '30'
+        artifact: ai-gist-start
+  vidbee:
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: nexmoe/VidBee
+        ref: 11d7515ecf28e5eabdf9959a8ddfe17a4df93191
+        persist-credentials: false
+        path: app
+    - name: Portwright's own change
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@e034f8511b53c715e9a156d02da0cb402541f823"
+        $env:PYTHONUTF8=1
+        python -m portwright suggest app
+        python -m portwright suggest app --format patch | Out-File change.patch -Encoding utf8NoBOM
+        git -C app apply --ignore-whitespace --verbose ../change.patch
+        git -C app diff --stat
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      with:
+        version: 11.1.2
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: '22'
+    - name: Build
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        $env:ELECTRON_BUILDER_7Z_FILTER="BCJ"
+        pnpm install --frozen-lockfile
+        Set-Location apps/desktop
+        pnpm run setup
+        pnpm run build
+        pnpm exec electron-builder --win nsis --publish never
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        Get-ChildItem app/apps/desktop/dist/*-setup.exe | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: vidbee-build
+        path: app/apps/desktop/dist/*-setup.exe
+        retention-days: 3
+        if-no-files-found: error
+    - uses: ./tools/start-test
+      with:
+        path: app/apps/desktop/dist/*-setup.exe
+        main: ''
+        window: 'true'
+        seconds: '30'
+        artifact: vidbee-start
