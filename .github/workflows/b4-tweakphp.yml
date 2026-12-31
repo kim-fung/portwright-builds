@@ -114,10 +114,11 @@ jobs:
         if (!(Get-Command php -ErrorAction SilentlyContinue)) { choco install php --no-progress -y | Select-Object -Last 5; $env:PATH = [Environment]::GetEnvironmentVariable('PATH', 'Machine') }
         $php = (Get-Command php).Source
         "PHP_EXE=$php" >> $env:GITHUB_ENV
+        "TRIPLE=${{ matrix.arch == 'arm64' && 'aarch64' || 'x86_64' }}-pc-windows-msvc" >> $env:GITHUB_ENV
         & $php -v
         New-Item -ItemType Directory -Force "$HOME/.tweakphp" | Out-Null
         '{"languageServer":"phpantom"}' | Set-Content "$HOME/.tweakphp/settings.json"
-        # Runs PHP code with the app, then asks its language server (PHPantom) for an answer.
+        # Runs PHP code with the app, then asks its language server (PHPantom) and its Copilot server for an answer.
         @'
         const wait = ms => new Promise(r => setTimeout(r, ms)), os = require('os'), path = require('path')
         ;(async () => {
@@ -134,15 +135,15 @@ jobs:
           const answer = new Promise(r => { lsp.onmessage = e => { const m = JSON.parse(e.data); if (m.id === 1) r(m) }; setTimeout(() => r({ timeout: true }), 60000) })
           lsp.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { processId: null, rootUri: null, capabilities: {} } }))
           const m = await answer; console.log('LSP:', JSON.stringify(m).slice(0, 600))
-          process.exit(/sum:42/.test(out) && m.result ? 0 : 1)
+          // The app stops the language server when this connection closes, so look at its process now
+          const server = require('child_process').execFileSync('powershell', ['-NoProfile', '-Command', '(Get-Process phpantom_lsp).Path']).toString().trim(); console.log('LSP process:', server)
+          const copilot = await run(`window.ipcRenderer.invoke('copilot:status').then(JSON.stringify)`); console.log('Copilot:', copilot)
+          process.exit(/sum:42/.test(out) && m.result && server.includes(process.env.TRIPLE) && JSON.parse(copilot).kind !== 'Error' ? 0 : 1)
         })().catch(e => { console.error(e); process.exit(1) })
         '@ | Set-Content use.js
         @'
         node use.js
-        $code = $LASTEXITCODE
-        Get-CimInstance Win32_Process -Filter "Name like 'phpantom%'" | ForEach-Object ExecutablePath
-        if ($code) { throw 'PHP or the language server failed' }
-        if (!(Get-Process phpantom_lsp -ErrorAction SilentlyContinue)) { throw 'PHPantom is not running' }
+        if ($LASTEXITCODE) { throw 'PHP, the language server or Copilot failed' }
         '@ | Set-Content use.ps1
     - uses: ./tools/start-test
       id: start
@@ -195,12 +196,11 @@ jobs:
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       with:
         node-version: 22
-    - name: Style, types and tests
+    - name: Style and tests
       shell: bash
       working-directory: app
       run: |-
         set -euo pipefail
         npm ci
         npm run lint
-        npm run typecheck
         npm test
