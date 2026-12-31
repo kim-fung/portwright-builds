@@ -21,7 +21,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: zhukunpenglinyutong/desktop-cc-gui
-        ref: d70d8e3e0f9d9510e613a8976e319884d9de23a5
+        ref: 360f5ebca650e504fda4979d1be069f77506d4e2
         persist-credentials: false
         path: app
     - name: Apply the patch
@@ -100,7 +100,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: zhukunpenglinyutong/desktop-cc-gui
-        ref: d70d8e3e0f9d9510e613a8976e319884d9de23a5
+        ref: 360f5ebca650e504fda4979d1be069f77506d4e2
         persist-credentials: false
         path: app
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce

@@ -1,0 +1,38 @@
+# Builds the next5 branch of CamillaDSP for Arm64 with the project's own steps, runs its tests and starts it. Publishes nothing.
+name: camilladsp-next5
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/camilladsp-next5.yml']
+permissions:
+  contents: read
+jobs:
+  windows-arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: HEnquist/camilladsp
+          ref: eabf685df9c94052f9f06599f15fd4f7154d1f20
+          persist-credentials: false
+      - name: Install stable toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc -vV
+      - name: Build
+        run: cargo build --locked --release
+      - name: Check the processor
+        uses: kim-fung/portwright@25b80d48aa161cf9927598d4afe0d87666c3c9ed
+        with:
+          path: target/release/camilladsp.exe
+      - name: Start it
+        run: |
+          target/release/camilladsp.exe --version
+          if ($LASTEXITCODE) { exit 1 }
+          target/release/camilladsp.exe --help
+        shell: pwsh
+      - name: Tests of the project
+        run: cargo test --locked --release
