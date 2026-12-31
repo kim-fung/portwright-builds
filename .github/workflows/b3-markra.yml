@@ -160,7 +160,7 @@ jobs:
         set -euo pipefail
         git apply --verbose ../tools/patches/markra.patch
         npm install --no-save --ignore-scripts bumpp@11 >/dev/null 2>&1 || true
-        node --test scripts/release/*.test.mjs
+        env -u RELEASE_TAG node --test scripts/release/*.test.mjs
         export GITHUB_REPOSITORY=$REPOSITORY RELEASE_VERSION=2.15.0 EXPECTED_UPDATER_PLATFORMS=windows-x86_64,windows-portable-x86_64
         RELEASE_ASSETS_ROOT=../assets node scripts/release/generate-updater-manifest.mjs
         jq '.platforms|map_values(.url)' ../assets/latest.json
