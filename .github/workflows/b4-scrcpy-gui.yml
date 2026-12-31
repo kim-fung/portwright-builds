@@ -54,6 +54,7 @@ jobs:
         python -m pip install -q pyyaml "git+https://github.com/kim-fung/portwright@v0.11.0"
         @'
         import subprocess, sys, yaml, os
+        O = '$' + '{{ '
         job = yaml.safe_load(open('.github/workflows/release.yml', encoding='utf-8'))['jobs']['package']
         row = next(r for r in job['strategy']['matrix']['include'] if r['artifact'] == sys.argv[1])
         assert row['os'] == sys.argv[2], row
@@ -64,9 +65,9 @@ jobs:
             assert cond in (None, "matrix.artifact == 'Windows'"), cond
             env = dict(os.environ)
             for k, v in s.get('env', {}).items():
-                assert v == "${{ matrix.artifact == 'Windows-arm64' && 'BCJ' || '' }}", v
+                assert v == O + "matrix.artifact == 'Windows-arm64' && 'BCJ' || '' }}", v
                 env[k] = 'BCJ' if row['artifact'] == 'Windows-arm64' else ''
-            run = s['run'].replace('${{ matrix.command }}', row['command']); assert '${{' not in run
+            run = s['run'].replace(O + 'matrix.command }}', row['command']); assert O not in run
             print('::group::' + run.splitlines()[0], flush=True)
             subprocess.run(['pwsh', '-NoProfile', '-Command', "$ErrorActionPreference='Stop'\n" + run + "\nexit $LASTEXITCODE"], env=env, check=True)
             print('::endgroup::', flush=True)
