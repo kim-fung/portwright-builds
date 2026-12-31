@@ -1,0 +1,121 @@
+# Builds Dopamine for Arm64 from a pinned commit with the changes in patches/, then starts it. Publishes nothing.
+name: b3-dopamine
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b3-dopamine.yml
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: digimezzo/dopamine
+        ref: b989be712173f632cd9ae142fa2f5a35c0ce6826
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: bash
+      working-directory: app
+      run: |-
+        git apply --verbose ../tools/patches/dopamine.patch
+        git diff --stat
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 22
+    - name: Install dependencies
+      working-directory: app
+      run: npm install
+    - name: Unit tests
+      id: tests
+      continue-on-error: true
+      working-directory: app
+      run: npm run test
+    - name: Build
+      working-directory: app
+      run: npm run electron:windows
+    # The step of the changed workflow, as it is
+    - name: Name Windows ARM release asset
+      shell: bash
+      working-directory: app
+      run: |-
+        python -m pip install -q pyyaml
+        python -c "import yaml; print(next(s['run'] for s in yaml.safe_load(open('.github/workflows/nightly.yml', encoding='utf-8'))['jobs']['nightly_build_on_win_arm']['steps'] if s['name'] == 'Name Windows ARM release asset'))" > ../step.sh
+        bash -e ../step.sh
+        ls -l release
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect (Get-ChildItem app/release/*-arm.exe).FullName
+        python -m portwright inspect app/release/win-arm64-unpacked
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: dopamine-nightly-windows-arm
+        path: app/release/Dopamine-*-arm.exe
+        retention-days: 5
+        if-no-files-found: error
+    - uses: ./tools/start-test
+      with:
+        path: app/release/Dopamine-*-arm.exe
+        main: Dopamine.exe
+        window: 'true'
+        expect: arm64
+        seconds: '45'
+        artifact: dopamine-start
+        script: |-
+          Get-Process Dopamine | ForEach-Object { $_.Modules } | Where-Object ModuleName -Like '*.node' | ForEach-Object { $_.FileName } | Sort-Object -Unique
+          Get-ChildItem $env:APPDATA/Dopamine* -Recurse -File -Include *.log, *.db | ForEach-Object { $_.FullName; if ($_.Extension -eq '.log') { Get-Content $_.FullName -Tail 40 } }
+    - name: Result of the unit tests
+      run: echo "${{ steps.tests.outcome }}"
+  checksums:
+    needs: arm64
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: digimezzo/dopamine
+        ref: b989be712173f632cd9ae142fa2f5a35c0ce6826
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: bash
+      working-directory: app
+      run: |-
+        git apply --verbose ../tools/patches/dopamine.patch
+        git diff --stat
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 22
+    - name: Tests of the checksum script, and all unit tests
+      working-directory: app
+      run: |-
+        npm install
+        npx jest --verbose main/generate-release-checksums.spec.js
+        npm run test:main || echo "unit tests fail on x64 Linux too"
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: dopamine-nightly-windows-arm
+        path: files/dopamine-nightly-windows-arm
+    - name: Checksums with the real installer
+      shell: bash
+      run: |-
+        cd files
+        for f in rpm:.rpm deb:.deb appimage:.AppImage snap:.snap pacman:.pacman macos-arm:-arm.dmg macos-intel:-intel.dmg windows-installer:.exe; do
+          mkdir "dopamine-nightly-${f%%:*}"; echo x > "dopamine-nightly-${f%%:*}/Dopamine-3.1.0${f#*:}"
+        done
+        bash ../app/scripts/generate-release-checksums.sh . nightly

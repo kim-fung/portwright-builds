@@ -1,0 +1,141 @@
+diff --git a/.github/workflows/merge.yml b/.github/workflows/merge.yml
+index 1136e7d..bf9d2f5 100644
+--- a/.github/workflows/merge.yml
++++ b/.github/workflows/merge.yml
+@@ -206,6 +206,38 @@ jobs:
+                   name: dopamine-nightly-win
+                   path: dopamine-nightly-win.7z
+ 
++    merge_build_on_win_arm:
++        runs-on: windows-11-arm
++        if: github.event.pull_request.merged == true
++        # If this build fails, the checksums of the others are still made
++        continue-on-error: true
++        steps:
++            - uses: actions/checkout@v4
++            - uses: actions/setup-node@v4
++              with:
++                  node-version: '22'
++            - name: Install dependencies
++              run: npm install
++            - name: Run unit tests
++              run: npm run test
++            - name: Build
++              run: npm run electron:windows
++            - name: Name Windows ARM release asset
++              shell: bash
++              run: |
++                  shopt -s nullglob
++                  files=(release/Dopamine-*.exe)
++                  if [ "${#files[@]}" -ne 1 ]; then
++                    echo "Expected exactly one Windows ARM installer, found ${#files[@]}" >&2
++                    exit 1
++                  fi
++                  mv -- "${files[0]}" "${files[0]%.exe}-arm.exe"
++            - name: Upload Build Artifact
++              uses: actions/upload-artifact@v4
++              with:
++                  name: dopamine-merge-windows-arm
++                  path: release/Dopamine-*-arm.exe
++
+     merge_checksums:
+         runs-on: ubuntu-22.04
+         permissions:
+@@ -217,6 +249,7 @@ jobs:
+             - merge_build_on_mac_arm
+             - merge_build_on_mac_intel
+             - merge_build_on_win
++            - merge_build_on_win_arm
+         steps:
+             - uses: actions/checkout@v4
+             - name: Download build artifacts
+diff --git a/.github/workflows/nightly.yml b/.github/workflows/nightly.yml
+index 2a4c2b1..08e7f3c 100644
+--- a/.github/workflows/nightly.yml
++++ b/.github/workflows/nightly.yml
+@@ -203,6 +203,37 @@ jobs:
+                   name: dopamine-nightly-win
+                   path: dopamine-nightly-win.7z
+ 
++    nightly_build_on_win_arm:
++        runs-on: windows-11-arm
++        # If this build fails, the checksums of the others are still made
++        continue-on-error: true
++        steps:
++            - uses: actions/checkout@v4
++            - uses: actions/setup-node@v4
++              with:
++                  node-version: '22'
++            - name: Install dependencies
++              run: npm install
++            - name: Run unit tests
++              run: npm run test
++            - name: Build
++              run: npm run electron:windows
++            - name: Name Windows ARM release asset
++              shell: bash
++              run: |
++                  shopt -s nullglob
++                  files=(release/Dopamine-*.exe)
++                  if [ "${#files[@]}" -ne 1 ]; then
++                    echo "Expected exactly one Windows ARM installer, found ${#files[@]}" >&2
++                    exit 1
++                  fi
++                  mv -- "${files[0]}" "${files[0]%.exe}-arm.exe"
++            - name: Upload Build Artifact
++              uses: actions/upload-artifact@v4
++              with:
++                  name: dopamine-nightly-windows-arm
++                  path: release/Dopamine-*-arm.exe
++
+     nightly_checksums:
+         runs-on: ubuntu-22.04
+         permissions:
+@@ -214,6 +245,7 @@ jobs:
+             - nightly_build_on_mac_arm
+             - nightly_build_on_mac_intel
+             - nightly_build_on_win
++            - nightly_build_on_win_arm
+         steps:
+             - uses: actions/checkout@v4
+             - name: Download build artifacts
+diff --git a/main/generate-release-checksums.spec.js b/main/generate-release-checksums.spec.js
+index efeb417..03229cb 100644
+--- a/main/generate-release-checksums.spec.js
++++ b/main/generate-release-checksums.spec.js
+@@ -17,6 +17,7 @@ describeOnLinux('release checksums', () => {
+         ['macos-arm', 'Dopamine-1.0-arm.dmg'],
+         ['macos-intel', 'Dopamine-1.0-intel.dmg'],
+         ['windows-installer', 'Dopamine-1.0.exe'],
++        ['windows-arm', 'Dopamine-1.0-arm.exe'],
+     ];
+     let directory;
+ 
+@@ -56,6 +57,15 @@ describeOnLinux('release checksums', () => {
+         expect(verification.status).toBe(0);
+     });
+ 
++    test('leaves out Windows ARM if its build failed', () => {
++        createAssets('nightly');
++        fs.rmSync(path.join(directory, 'dopamine-nightly-windows-arm'), { recursive: true });
++        const result = spawnSync('bash', [script, directory, 'nightly'], { encoding: 'utf8' });
++        expect(result.status).toBe(0);
++        expect(result.stdout).toContain('Dopamine-1.0.exe');
++        expect(result.stdout).not.toContain('-arm.exe');
++    });
++
+     test('fails if an expected asset is missing', () => {
+         createAssets('nightly');
+         fs.unlinkSync(path.join(directory, 'dopamine-nightly-pacman', 'Dopamine-1.0.pacman'));
+diff --git a/scripts/generate-release-checksums.sh b/scripts/generate-release-checksums.sh
+index 3509594..b5180bb 100644
+--- a/scripts/generate-release-checksums.sh
++++ b/scripts/generate-release-checksums.sh
+@@ -28,3 +28,7 @@ checksum_artifact pacman 'Dopamine-*.pacman'
+ checksum_artifact macos-arm 'Dopamine-*-arm.dmg'
+ checksum_artifact macos-intel 'Dopamine-*-intel.dmg'
+ checksum_artifact windows-installer 'Dopamine-*.exe'
++# The Windows ARM build is allowed to fail
++if [[ -d "$artifact_directory/$prefix-windows-arm" ]]; then
++    checksum_artifact windows-arm 'Dopamine-*-arm.exe'
++fi

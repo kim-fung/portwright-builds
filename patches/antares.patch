@@ -1,0 +1,66 @@
+diff --git a/.signpath/artifact-configuration.xml b/.signpath/artifact-configuration.xml
+index fc8f48f..6211f05 100644
+--- a/.signpath/artifact-configuration.xml
++++ b/.signpath/artifact-configuration.xml
+@@ -11,6 +11,7 @@
+    <zip-file>
+       <pe-file-set product-name="Antares" product-version="${version}">
+          <include path="Antares-${version}-win_x64.exe" />
++         <include path="Antares-${version}-win_arm64.exe" />
+          <include path="Antares-${version}-portable.exe" />
+          <for-each>
+             <authenticode-sign />
+diff --git a/README.md b/README.md
+index 9361b7e..cffb5f7 100644
+--- a/README.md
++++ b/README.md
+@@ -89,7 +89,7 @@ Download and run the `.AppImage`, install the `.deb` package, or install Antares
+ 
+ ### Windows
+ 
+-Install Antares from the Microsoft Store, or download the `.exe` from our [website](https://antares-sql.app/downloads) or from the [GitHub releases](https://github.com/antares-sql/antares/releases/latest). The `.exe` files downloaded outside the Microsoft Store are not signed yet: signing is coming with an upcoming release (see the [code signing policy](#code-signing-policy)). If SmartScreen shows its warning, click "More info" and then "Run anyway".
++Install Antares from the Microsoft Store, or download the `.exe` for your PC (`arm64` for Windows on Arm, `x64` for all the others) from our [website](https://antares-sql.app/downloads) or from the [GitHub releases](https://github.com/antares-sql/antares/releases/latest). The `.exe` files downloaded outside the Microsoft Store are not signed yet: signing is coming with an upcoming release (see the [code signing policy](#code-signing-policy)). If SmartScreen shows its warning, click "More info" and then "Run anyway".
+ 
+ ### macOS
+ 
+diff --git a/package.json b/package.json
+index 5490de1..bd6d286 100644
+--- a/package.json
++++ b/package.json
+@@ -82,7 +82,13 @@
+     ],
+     "win": {
+       "target": [
+-        "nsis",
++        {
++          "target": "nsis",
++          "arch": [
++            "x64",
++            "arm64"
++          ]
++        },
+         "portable"
+       ]
+     },
+@@ -142,7 +148,8 @@
+       "installerHeader": "assets/icon.ico",
+       "oneClick": false,
+       "perMachine": false,
+-      "allowToChangeInstallationDirectory": true
++      "allowToChangeInstallationDirectory": true,
++      "buildUniversalInstaller": false
+     },
+     "portable": {
+       "artifactName": "${productName}-${version}-portable.exe"
+diff --git a/scripts/duckdbBindings.js b/scripts/duckdbBindings.js
+index 2627bcf..59bcab6 100644
+--- a/scripts/duckdbBindings.js
++++ b/scripts/duckdbBindings.js
+@@ -1,6 +1,6 @@
+ /**
+  * electron-builder `beforePack` hook: npm installs the DuckDB library (@duckdb/node-bindings-<platform>-<arch>) only
+- * for the machine that runs it, while some packages are built for another architecture (Linux and macOS arm64 + x64).
++ * for the machine that runs it, while some packages are built for another architecture (arm64 + x64).
+  * Downloads the missing one, at the version and with the hash of package-lock.json, into node_modules.
+  * The libraries of the other targets are left out by `build.files` in package.json.
+  */

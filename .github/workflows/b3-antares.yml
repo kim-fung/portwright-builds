@@ -1,0 +1,164 @@
+# Builds Antares for Arm64 and x64 from a pinned commit with the changes in patches/, then starts it. Publishes nothing.
+name: b3-antares
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b3-antares.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: antares-sql/antares
+        ref: 4f8f900222c68bb4b8a7b8478ab12c975f8ffe8f
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: bash
+      working-directory: app
+      run: |-
+        git apply --verbose ../tools/patches/antares.patch
+        git diff --stat
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 22
+    - name: Build
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        npm i
+        npm run build
+        Get-ChildItem build -File | ForEach-Object { '{0}  {1:N1} MB' -f $_.Name, ($_.Length / 1MB) }
+        Get-Content build/latest.yml
+    - name: Update file
+      shell: bash
+      working-directory: app
+      run: |-
+        cp build/latest.yml ../before.yml
+        node scripts/updateSignedArtifacts.js
+        mkdir ../old && (cd ../old && npm init -y > /dev/null && npm i --silent electron-updater@4.6.5)
+        cat > ../pick.js <<'EOF'
+        const fs = require('fs'), path = require('path'), assert = require('assert')
+        const yaml = require(path.resolve('node_modules/js-yaml'))
+        const read = f => yaml.load(fs.readFileSync(f, 'utf8'))
+        const before = read('../before.yml'), info = read('build/latest.yml')
+        assert.deepEqual(info.files.map(f => [f.url, f.sha512, f.size]), before.files.map(f => [f.url, f.sha512, f.size]))
+        const v = info.version, x64 = `Antares-${v}-win_x64.exe`, arm64 = `Antares-${v}-win_arm64.exe`
+        assert.deepEqual(info.files.map(f => f.url), [x64, arm64])
+        assert.equal(info.path, x64)
+        const base = new URL('https://example.com/')
+        for (const [dir, arch, want] of [['node_modules', 'x64', x64], ['node_modules', 'arm64', arm64], ['../old/node_modules', 'x64', x64]]) {
+          Object.defineProperty(process, 'arch', { value: arch })
+          const p = require(path.resolve(dir, 'electron-updater/out/providers/Provider.js'))
+          const got = p.findFile(p.resolveFiles(info, base), 'exe').url.pathname.slice(1)
+          console.log(require(path.resolve(dir, 'electron-updater/package.json')).version, arch, got)
+          assert.equal(got, want)
+        }
+        EOF
+        cp ../pick.js pick.js && node pick.js
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        Get-ChildItem app/build/*.exe | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        python -m portwright inspect app/build/win-arm64-unpacked
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: antares-build
+        path: |
+          app/build/*.exe
+          app/build/latest.yml
+        retention-days: 5
+        if-no-files-found: error
+  start:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: windows-11-arm
+          arch: arm64
+        - os: windows-latest
+          arch: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: antares-sql/antares
+        ref: 4f8f900222c68bb4b8a7b8478ab12c975f8ffe8f
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: bash
+      working-directory: app
+      run: |-
+        git apply --verbose ../tools/patches/antares.patch
+        git diff --stat
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 22
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: antares-build
+        path: build
+    - uses: ./tools/start-test
+      id: start
+      with:
+        path: build/*-win_${{ matrix.arch }}.exe
+        main: Antares.exe
+        window: 'true'
+        expect: ${{ matrix.arch }}
+        seconds: '30'
+        artifact: antares-start-${{ matrix.arch }}
+    # ssh2 has its own native file, which is x64 in both apps. Without it, ssh2 has to use its JavaScript code.
+    - name: SSH in the installed app
+      shell: pwsh
+      env:
+        ELECTRON_RUN_AS_NODE: '1'
+        APP: ${{ steps.start.outputs.app }}
+      run: |-
+        @'
+        const path = require('path'), crypto = require('crypto')
+        const res = path.join(path.dirname(process.env.APP), 'resources')
+        const { Server, Client } = require(path.join(res, 'app.asar/node_modules/ssh2'))
+        for (const f of ['ssh2/lib/protocol/crypto/build/Release/sshcrypto.node', 'cpu-features/build/Release/cpufeatures.node']) {
+          try { require(path.join(res, 'app.asar.unpacked/node_modules', f)); console.log(f, 'loads') } catch (e) { console.log(f, e.message.split('\n')[0]) }
+        }
+        const key = crypto.generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'pkcs1', format: 'pem' } }).privateKey
+        const text = 'x'.repeat(300000)
+        const server = new Server({ hostKeys: [key] }, c => c.on('authentication', a => a.accept()).on('error', () => {}).on('ready', () => c.on('session', s => s().on('exec', e => { const ch = e(); ch.end(text); ch.exit(0) }))))
+        server.listen(0, '127.0.0.1', () => {
+          const c = new Client()
+          c.on('ready', () => c.exec('x', (err, ch) => { let got = ''; ch.on('data', d => got += d).on('close', () => { console.log(process.arch, 'SSH', got === text ? 'works' : 'broken'); process.exit(got === text ? 0 : 1) }) }))
+          c.connect({ host: '127.0.0.1', port: server.address().port, username: 'a', password: 'b' })
+        })
+        '@ | Set-Content ssh.js
+        & $env:APP (Resolve-Path ssh.js).Path | Tee-Object ssh.txt
+        if ((Get-Content ssh.txt -Raw) -notmatch 'SSH works') { throw 'SSH failed' }
+    # The project's tests for the packaged app (SQLite, DuckDB, import and export), on the installed one
+    - name: Tests of the packaged app
+      shell: pwsh
+      working-directory: app
+      env:
+        ANTARES_PACKAGED_APP: ${{ steps.start.outputs.app }}
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        Get-Process Antares -ErrorAction SilentlyContinue | Stop-Process -Force
+        npm ci
+        npx playwright test tests/packaged
