@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-11-arm, windows-latest]
-        configuration: [Release, Debug]
+        configuration: [Release]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
@@ -27,7 +27,7 @@ jobs:
     - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
       with:
         dotnet-version: 10.0.x
-    - name: Add a test with six windows
+    - name: Add a test with 24 windows
       shell: bash
       run: |-
         python - <<'EOF'
@@ -37,22 +37,26 @@ jobs:
         mark = '    [MethodImpl(MethodImplOptions.NoInlining)]\n    private WeakReference FilterAndClose'
         assert s.count(mark) == 1
         s = s.replace(mark, """    [Test]
-            public void SixWindows ()
+            public void ManyWindows ()
             {
                 List<WeakReference> logs = [];
-                for (var n = 0; n < 6; n++)
+                for (var n = 0; n < 24; n++)
                 {
                     logs.Add(FilterAndClose(n % 2 == 0));
                 }
 
-                for (var i = 0; i < 40; i++)
+                foreach (var seconds in new[] { 2, 28, 30, 60 })
                 {
-                    PumpFor(TimeSpan.FromMilliseconds(50));
-                    GC.Collect();
-                    GC.WaitForPendingFinalizers();
-                }
+                    var watch = Stopwatch.StartNew();
+                    while (watch.Elapsed < TimeSpan.FromSeconds(seconds))
+                    {
+                        PumpFor(TimeSpan.FromMilliseconds(100));
+                        GC.Collect();
+                        GC.WaitForPendingFinalizers();
+                    }
 
-                TestContext.Progress.WriteLine("ALIVE " + string.Join(" ", logs.Select(log => log.IsAlive ? "yes" : "no")));
+                    TestContext.Progress.WriteLine($"ALIVE after {seconds} more seconds: {logs.Count(log => log.IsAlive)} of 24: " + string.Join(" ", logs.Select(log => log.IsAlive ? "yes" : "no")));
+                }
             }
 
         """ + mark)
@@ -61,10 +65,10 @@ jobs:
     - name: Build
       shell: pwsh
       run: dotnet build src/LogExpert.sln -c ${{ matrix.configuration }} -v quiet --nologo -p:RunAnalyzers=false
-    - name: Six windows, three times
+    - name: Many windows, three times
       shell: pwsh
       run: |-
-        1..3 | ForEach-Object { dotnet test src/LogExpert.UI.Tests/LogExpert.UI.Tests.csproj -c ${{ matrix.configuration }} --no-build --nologo --filter "Name~SixWindows" --logger "console;verbosity=detailed" | Select-String 'ALIVE|Passed|Failed|error' }
+        1..3 | ForEach-Object { dotnet test src/LogExpert.UI.Tests/LogExpert.UI.Tests.csproj -c ${{ matrix.configuration }} --no-build --nologo --filter "Name~ManyWindows" --logger "console;verbosity=detailed" | Select-String 'ALIVE|Passed|Failed|error' }
         exit 0
     - name: The project's own test, three times
       shell: pwsh
