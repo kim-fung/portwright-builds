@@ -1,0 +1,50 @@
+# Runs one test of Tinta many times, with and without the change in patches/. Publishes nothing.
+name: tinta-repeat
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/tinta-repeat.yml
+permissions:
+  contents: read
+jobs:
+  repeat:
+    strategy:
+      fail-fast: false
+      matrix:
+        machine:
+        - 1
+        - 2
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: oipoistar/tinta
+        ref: 237307f464456ebde3827ec4510863195b332d7e
+        persist-credentials: false
+        path: old
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: oipoistar/tinta
+        ref: 237307f464456ebde3827ec4510863195b332d7e
+        persist-credentials: false
+        path: new
+    - shell: pwsh
+      env:
+        CFLAGS: /MP
+        CXXFLAGS: /MP
+      run: |
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        git -C new apply ../tools/patches/tinta.patch
+        foreach ($p in 'old', 'new') { cmake -S $p -B $p/build -A x64; cmake --build $p/build --config Release --parallel }
+    - shell: pwsh
+      run: |
+        $PSNativeCommandUseErrorActionPreference=$false
+        $rows = foreach ($n in 1..20) { foreach ($p in 'old', 'new') { $out = ctest --test-dir $p/build -C Release -R print_and_word_export --output-on-failure; $bad = $LASTEXITCODE; $out | Select-String 'FAIL:' | ForEach-Object { Write-Host "$n $p $($_.Line)" }; [pscustomobject]@{ Build = $p; Bad = [int][bool]$bad } } }
+        $rows | Group-Object Build | ForEach-Object { "RESULT $($_.Name): $(($_.Group.Bad | Measure-Object -Sum).Sum) of $($_.Count) failed" }
+        exit 0

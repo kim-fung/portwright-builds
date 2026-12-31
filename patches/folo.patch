@@ -1,5 +1,5 @@
 diff --git a/.agents/skills/desktop-release/SKILL.md b/.agents/skills/desktop-release/SKILL.md
-index 1523571..c1e3828 100644
+index 1523571..c9e8aff 100644
 --- a/.agents/skills/desktop-release/SKILL.md
 +++ b/.agents/skills/desktop-release/SKILL.md
 @@ -214,7 +214,7 @@ Use a merge commit: the repository's default merge message puts the PR title in
@@ -11,7 +11,15 @@ index 1523571..c1e3828 100644
  
  1. Sign in to `https://app.signpath.io` in Chrome early, so you are ready when the request arrives (Okta sign-in at `login.signpath.io`; 1Password per `references/browser-and-credentials.md`).
  2. Wait in the background for the signing step to start:
-@@ -243,7 +243,7 @@ gh release view "desktop/v$VERSION" --json isDraft,isPrerelease,assets \
+@@ -231,6 +231,7 @@ The release run's Windows job submits the installer to SignPath (organization `8
+    gh run view <release-run> --job "$JOB" --log | grep -iE 'signing request status is|timed out|not completed' | tail -3
+    ```
+    The last line must say `Completed`. C4 checks the signature on the published file.
++5. Do steps 2 to 4 for the job `release (windows-11-arm)` too.
+ 
+ If it timed out anyway, the unsigned installer is already out: `publish-release` attaches it to the prerelease and the OTA worker, which only skips drafts, starts offering it to direct installs within about five minutes. Tell the user right away. The fix is `gh run rerun --job "$JOB"` (the job's `databaseId`), which reruns the Windows job and the dependent `publish-release` (the release becomes a prerelease again and its assets are replaced), followed by a timely approval and the C4 checks. Whether to turn the release into a draft meanwhile, which stops the distribution, is the user's call.
+ 
+@@ -243,7 +244,7 @@ gh release view "desktop/v$VERSION" --json isDraft,isPrerelease,assets \
    --jq '{isDraft, isPrerelease, assets: [.assets[].name]}'
  ```
  
