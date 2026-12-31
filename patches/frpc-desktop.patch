@@ -1,5 +1,5 @@
 diff --git a/.github/workflows/webpack.yml b/.github/workflows/webpack.yml
-index b22c582..456b0ae 100644
+index b22c582..45e57fc 100644
 --- a/.github/workflows/webpack.yml
 +++ b/.github/workflows/webpack.yml
 @@ -65,6 +65,7 @@ jobs:
@@ -46,7 +46,15 @@ index b22c582..456b0ae 100644
            - os: macos-latest
              args: "--target universal-apple-darwin"
      steps:
-@@ -284,13 +288,13 @@ jobs:
+@@ -278,19 +282,18 @@ jobs:
+           # 先保持草稿：所有平台的包与 portable ZIP 上传成功后，才由 publish 任务公开
+           releaseDraft: true
+           prerelease: false
+-          uploadUpdaterJson: true
+-          uploadUpdaterSignatures: true
+-          updaterJsonPreferNsis: true
++          # The publish job writes latest.json. Signatures are uploaded with the installers.
++          includeUpdaterJson: false
            args: ${{ matrix.args }}
  
        - name: Package Windows portable
@@ -62,6 +70,43 @@ index b22c582..456b0ae 100644
          shell: pwsh
          env:
            GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+@@ -408,4 +411,36 @@ jobs:
+             echo "::notice::Tag ${TAG_NAME} moved since this run started; leaving the release to the newer run."
+             exit 0
+           fi
++
++          # latest.json is written once, from all signatures. When each build job
++          # added its own entries, jobs that finished together could drop some.
++          gh release download "${TAG_NAME}" -p '*.sig' -D sigs --clobber
++          jq -n --arg version "${TAG_NAME#v}" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
++            '{version: $version, notes: "", pub_date: $date, platforms: {}}' > latest.json
++          add() {
++            sig=$(find sigs -name "*$1.sig" -printf '%f')
++            if [ -z "$sig" ]; then
++              # A failed Arm64 build doesn't hold back the release.
++              if [[ "$1" == _arm64* ]]; then
++                echo "::warning::This release has no Windows Arm64 package *$1"
++                return
++              fi
++              echo "::error::No signature found for *$1"
++              exit 1
++            fi
++            jq --rawfile sig "sigs/$sig" --arg url "https://github.com/${GH_REPO}/releases/download/${TAG_NAME}/${sig%.sig}" \
++              '.platforms += ($ARGS.positional | map({(.): {signature: $sig, url: $url}}) | add)' \
++              latest.json --args "${@:2}" > next.json
++            mv next.json latest.json
++          }
++          add _x64-setup.exe windows-x86_64 windows-x86_64-nsis
++          add _x64_en-US.msi windows-x86_64-msi
++          add _arm64-setup.exe windows-aarch64 windows-aarch64-nsis
++          add _arm64_en-US.msi windows-aarch64-msi
++          add .AppImage linux-x86_64 linux-x86_64-appimage
++          add .deb linux-x86_64-deb
++          add .rpm linux-x86_64-rpm
++          add _universal.app.tar.gz darwin-aarch64 darwin-x86_64 darwin-aarch64-app darwin-x86_64-app
++          gh release upload "${TAG_NAME}" latest.json --clobber
++
+           gh release edit "${TAG_NAME}" --draft=false
 diff --git a/README.md b/README.md
 index 9d23fde..91ab804 100644
 --- a/README.md
@@ -89,15 +134,16 @@ index f68829d..6281b0a 100644
  | Linux | `.AppImage`、`.deb`、`.rpm` |
  
 diff --git a/scripts/package-windows-portable.ps1 b/scripts/package-windows-portable.ps1
-index f14cd94..3d5a8ae 100644
+index f14cd94..b6067f8 100644
 --- a/scripts/package-windows-portable.ps1
 +++ b/scripts/package-windows-portable.ps1
-@@ -9,7 +9,8 @@ $Version = $Version -replace '^v', ''
+@@ -9,7 +9,9 @@ $Version = $Version -replace '^v', ''
  $releaseDir = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../src-tauri/target/release'))
  $sourceExe = Join-Path $releaseDir 'frpc-desktop.exe'
  $sourceWebView2Loader = Join-Path $releaseDir 'WebView2Loader.dll'
 -$zipPath = Join-Path $releaseDir "Frpc-Desktop_${Version}_windows_x64_portable.zip"
-+$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
++# The processor of the PC, also when PowerShell itself is emulated
++$arch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64' } else { 'x64' }
 +$zipPath = Join-Path $releaseDir "Frpc-Desktop_${Version}_windows_${arch}_portable.zip"
  
  if (-not (Test-Path -LiteralPath $sourceExe -PathType Leaf)) {

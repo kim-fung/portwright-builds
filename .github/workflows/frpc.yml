@@ -46,6 +46,16 @@ jobs:
         node scripts/run-tauri.mjs build --config nokey.json
         ./scripts/package-windows-portable.ps1 -Version (Get-Content package.json -Raw | ConvertFrom-Json).version
         Get-ChildItem src-tauri/target/release/bundle -Recurse -File
+    - name: Name of the ZIP when PowerShell is emulated
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        Get-Item src-tauri/target/release/*_portable.zip | ForEach-Object Name
+        Remove-Item src-tauri/target/release/*_portable.zip
+        # Windows PowerShell for x86 runs with emulation here.
+        & "$env:SystemRoot/SysWOW64/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -ExecutionPolicy Bypass -Command "'PowerShell runs as ' + `$env:PROCESSOR_ARCHITECTURE; ./scripts/package-windows-portable.ps1 -Version 2.2.0"
+        if (-not (Test-Path src-tauri/target/release/*_windows_arm64_portable.zip)) { throw 'Wrong name' }
     - name: Download tests
       shell: pwsh
       working-directory: app/src-tauri
@@ -75,3 +85,47 @@ jobs:
         window: 'true'
         seconds: '30'
         artifact: frpc-desktop-start
+  latest-json:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: luckjiawei/frpc-desktop
+        ref: 90bcbcfd9b3d5d652d455a519950fe930ec61e7e
+        persist-credentials: false
+        path: app
+    - name: Write latest.json for v2.2.0 and compare it with the published one
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: luckjiawei/frpc-desktop
+        TAG_NAME: v2.2.0
+      run: |-
+        git -C app apply ../tools/patches/frpc-desktop.patch
+        python3 -c "
+        import yaml
+        steps = yaml.safe_load(open('app/.github/workflows/webpack.yml', encoding='utf-8'))['jobs']['publish']['steps']
+        run = next(s['run'] for s in steps if s['name'] == 'Publish release')
+        # Only the part after the checks of the tag, which need the project's own repository.
+        open('step.sh', 'w', encoding='utf-8').write(run[run.index('# latest.json is written once'):])"
+        gh release download v2.2.0 -p latest.json -O published.json
+        gh release download v2.2.0 -p '*.sig' -D real
+        # Downloads come from the folder signatures. Nothing is uploaded or published.
+        mkdir bin; printf '%s\n' '#!/bin/bash' 'echo "gh $*"' 'if [ "$2" = download ]; then mkdir -p sigs; cp "$SIGNATURES"/*.sig sigs/; fi' > bin/gh; chmod +x bin/gh
+        try() { mkdir "$1"; (cd "$1"; SIGNATURES="$2" PATH="$PWD/../bin:$PATH" bash -e ../step.sh); }
+        root=$PWD
+        echo '== without Arm64, as v2.2.0'; try old "$root/real"
+        diff <(jq -S 'del(.pub_date)' published.json) <(jq -S 'del(.pub_date)' old/latest.json) && echo 'SAME as the published file, apart from the date'
+        echo '== with Arm64'; cp -r real arm; printf arm-exe > arm/Frpc-Desktop_2.2.0_arm64-setup.exe.sig; printf arm-msi > arm/Frpc-Desktop_2.2.0_arm64_en-US.msi.sig
+        try new "$root/arm"
+        diff <(jq -S .platforms published.json) <(jq -S '.platforms | with_entries(select(.key | startswith("windows-aarch64") | not))' new/latest.json) && echo 'SAME entries for the other platforms'
+        jq '.platforms | with_entries(select(.key | startswith("windows-aarch64")))' new/latest.json
+        echo '== without a signature that every release needs'; cp -r real bad; rm bad/*.deb.sig
+        if try broken "$root/bad"; then echo 'It should have stopped'; exit 1; else echo 'STOPPED before publishing'; fi
