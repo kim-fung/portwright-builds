@@ -1,0 +1,315 @@
+# Builds five apps for Arm64 from pinned commits with the changes in patches/, then installs and starts them. Publishes nothing.
+name: ports
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/ports.yml
+permissions:
+  contents: read
+jobs:
+  optimizer:
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: hellzerg/optimizer
+        ref: c0db838479376fce2a0dba2474953cd5fafc6852
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: pwsh
+      working-directory: app
+      run: |-
+        git apply --verbose ../tools/patches/optimizer.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+    - uses: microsoft/setup-msbuild@v3
+    - uses: NuGet/setup-nuget@v4
+    - name: Build
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        nuget restore .\Optimizer.sln -NonInteractive
+        msbuild .\Optimizer.sln /t:Rebuild /m /p:Configuration=Release '/p:Platform=Any CPU' /verbosity:minimal
+        Get-ChildItem bin\Release
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        Get-ChildItem app/bin/Release/Optimizer.exe | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: optimizer-build
+        path: app/bin/Release/Optimizer.exe
+        retention-days: 5
+        if-no-files-found: error
+    - uses: ./tools/start-test
+      with:
+        path: app/bin/Release/Optimizer.exe
+        main: ''
+        window: 'true'
+        seconds: '30'
+        artifact: optimizer-start
+  hula:
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: HuLaSpark/HuLa
+        ref: 5649c49f8d1b9d91f207260756516075a6031fa5
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: pwsh
+      working-directory: app
+      run: |-
+        git apply --verbose ../tools/patches/hula.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: '22'
+    - name: Frontend
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        npm install -g pnpm@10
+        pnpm install
+        pnpm vite build --emptyOutDir
+      env:
+        NODE_OPTIONS: --max-old-space-size=6144
+    - name: Build
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        Test-Path C:/Strawberry/perl/bin/perl.exe
+        rustup toolchain install stable
+        Set-Content release-tauri-config.json '{"build":{"beforeBuildCommand":""},"bundle":{"createUpdaterArtifacts":false}}'
+        pnpm tauri build --config release-tauri-config.json
+        Get-ChildItem src-tauri/target/release/bundle -Recurse -File
+      env:
+        NODE_OPTIONS: --max-old-space-size=4096
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        Get-ChildItem app/src-tauri/target/release/bundle/nsis/*-setup.exe, app/src-tauri/target/release/bundle/msi/*.msi | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: hula-build
+        path: app/src-tauri/target/release/bundle/nsis/*-setup.exe
+        retention-days: 5
+        if-no-files-found: error
+    - uses: ./tools/start-test
+      with:
+        path: app/src-tauri/target/release/bundle/nsis/*-setup.exe
+        main: ''
+        window: 'true'
+        seconds: '30'
+        artifact: hula-start
+  note-gen:
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: codexu/note-gen
+        ref: f91758b8c3ab3469edf410695030aa0de6695bca
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: pwsh
+      working-directory: app
+      run: |-
+        git apply --verbose ../tools/patches/note-gen.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: '24'
+    - name: Build
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        npm install -g pnpm@10.28.2
+        pnpm install
+        rustc --version
+        Set-Content nokey.json '{"bundle":{"createUpdaterArtifacts":false}}'
+        pnpm tauri build --bundles nsis,msi --config nokey.json
+        Get-ChildItem src-tauri/target/release/bundle -Recurse -File
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        Get-ChildItem app/src-tauri/target/release/bundle/nsis/*-setup.exe, app/src-tauri/target/release/bundle/msi/*.msi | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: note-gen-build
+        path: app/src-tauri/target/release/bundle/nsis/*-setup.exe
+        retention-days: 5
+        if-no-files-found: error
+    - uses: ./tools/start-test
+      with:
+        path: app/src-tauri/target/release/bundle/nsis/*-setup.exe
+        main: ''
+        window: 'true'
+        seconds: '30'
+        artifact: note-gen-start
+  frpc-desktop:
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: luckjiawei/frpc-desktop
+        ref: 90bcbcfd9b3d5d652d455a519950fe930ec61e7e
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: pwsh
+      working-directory: app
+      run: |-
+        git apply --verbose ../tools/patches/frpc-desktop.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 22.12.0
+    - name: Build
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+        rustup toolchain install stable
+        npm ci
+        Set-Content nokey.json '{"bundle":{"createUpdaterArtifacts":false}}'
+        npm run tauri:build -- --config nokey.json
+        ./scripts/package-windows-portable.ps1 -Version (Get-Content package.json -Raw | ConvertFrom-Json).version
+        Get-ChildItem src-tauri/target/release/bundle -Recurse -File
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        Get-ChildItem app/src-tauri/target/release/bundle/nsis/*-setup.exe, app/src-tauri/target/release/bundle/msi/*.msi, app/src-tauri/target/release/*_portable.zip | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: frpc-desktop-build
+        path: app/src-tauri/target/release/bundle/nsis/*-setup.exe
+        retention-days: 5
+        if-no-files-found: error
+    - uses: ./tools/start-test
+      with:
+        path: app/src-tauri/target/release/bundle/nsis/*-setup.exe
+        main: ''
+        window: 'true'
+        seconds: '30'
+        artifact: frpc-desktop-start
+  tai:
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: woijfwefw/Tai
+        ref: 84d03c52a5fdbd1c31f060cd82cc0183029998ea
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: pwsh
+      working-directory: app
+      run: |-
+        git apply --verbose ../tools/patches/tai.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: lts/*
+    - name: Tools
+      shell: pwsh
+      working-directory: app/rust
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        rustup toolchain install
+    - name: Dependencies
+      shell: pwsh
+      working-directory: app/rust/app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        npm ci
+      env:
+        npm_config_registry: https://registry.npmjs.org/
+        npm_config_replace_registry_host: always
+    - name: Build
+      shell: pwsh
+      working-directory: app/rust/app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        npm run tauri -- build
+        Get-ChildItem ../target/release/bundle -Recurse -File
+    - name: Updater tests
+      shell: pwsh
+      working-directory: app/rust
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        cargo test -p tai-core --lib update
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        Get-ChildItem app/rust/target/release/bundle/nsis/*-setup.exe | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: tai-build
+        path: app/rust/target/release/bundle/nsis/*-setup.exe
+        retention-days: 5
+        if-no-files-found: error
+    - uses: ./tools/start-test
+      with:
+        path: app/rust/target/release/bundle/nsis/*-setup.exe
+        main: ''
+        window: 'true'
+        seconds: '30'
+        artifact: tai-start

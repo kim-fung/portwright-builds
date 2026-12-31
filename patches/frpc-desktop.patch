@@ -1,0 +1,96 @@
+diff --git a/.github/workflows/webpack.yml b/.github/workflows/webpack.yml
+index b22c582..a79ec84 100644
+--- a/.github/workflows/webpack.yml
++++ b/.github/workflows/webpack.yml
+@@ -65,6 +65,7 @@ jobs:
+         include:
+           - os: ubuntu-latest
+           - os: windows-2022
++          - os: windows-11-arm
+           - os: macos-latest
+             args: "--target universal-apple-darwin"
+     steps:
+@@ -151,16 +152,16 @@ jobs:
+           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+ 
+       - name: Package Windows portable
+-        if: matrix.os == 'windows-2022'
++        if: runner.os == 'Windows'
+         id: portable
+         shell: pwsh
+         run: ./scripts/package-windows-portable.ps1 -Version (Get-Content package.json -Raw | ConvertFrom-Json).version
+ 
+       - name: Upload Windows portable artifact
+-        if: matrix.os == 'windows-2022'
++        if: runner.os == 'Windows'
+         uses: actions/upload-artifact@v4
+         with:
+-          name: Frpc-Desktop-windows-x64-portable
++          name: Frpc-Desktop-windows-${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}-portable
+           path: ${{ steps.portable.outputs.zip_path }}
+           if-no-files-found: error
+ 
+@@ -174,6 +175,7 @@ jobs:
+         include:
+           - os: ubuntu-latest
+           - os: windows-2022
++          - os: windows-11-arm
+           - os: macos-latest
+             args: "--target universal-apple-darwin"
+     steps:
+@@ -284,13 +286,13 @@ jobs:
+           args: ${{ matrix.args }}
+ 
+       - name: Package Windows portable
+-        if: matrix.os == 'windows-2022'
++        if: runner.os == 'Windows'
+         id: portable
+         shell: pwsh
+         run: ./scripts/package-windows-portable.ps1 -Version $env:GITHUB_REF_NAME
+ 
+       - name: Upload Windows portable to release
+-        if: matrix.os == 'windows-2022'
++        if: runner.os == 'Windows'
+         shell: pwsh
+         env:
+           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+diff --git a/README.md b/README.md
+index 9d23fde..91ab804 100644
+--- a/README.md
++++ b/README.md
+@@ -40,7 +40,7 @@ Get the latest packages from [Releases](https://github.com/luckjiawei/frpc-deskt
+ 
+ | Platform | Packages |
+ | --- | --- |
+-| Windows | `.msi` and `.exe` installers; portable `.zip` (standalone EXE, x64) |
++| Windows | `.msi` and `.exe` installers; portable `.zip` (standalone EXE); x64 and Arm64 |
+ | macOS | `.dmg` (Apple Silicon and Intel) |
+ | Linux | `.AppImage`, `.deb`, `.rpm` |
+ 
+diff --git a/README.zh_CN.md b/README.zh_CN.md
+index f68829d..6281b0a 100644
+--- a/README.zh_CN.md
++++ b/README.zh_CN.md
+@@ -40,7 +40,7 @@
+ 
+ | 平台 | 软件包 |
+ | --- | --- |
+-| Windows | `.msi` 与 `.exe` 安装包；便携版 `.zip`（独立 EXE，x64） |
++| Windows | `.msi` 与 `.exe` 安装包；便携版 `.zip`（独立 EXE）；支持 x64 与 Arm64 |
+ | macOS | `.dmg`（支持 Apple Silicon 与 Intel） |
+ | Linux | `.AppImage`、`.deb`、`.rpm` |
+ 
+diff --git a/scripts/package-windows-portable.ps1 b/scripts/package-windows-portable.ps1
+index f14cd94..3d5a8ae 100644
+--- a/scripts/package-windows-portable.ps1
++++ b/scripts/package-windows-portable.ps1
+@@ -9,7 +9,8 @@ $Version = $Version -replace '^v', ''
+ $releaseDir = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../src-tauri/target/release'))
+ $sourceExe = Join-Path $releaseDir 'frpc-desktop.exe'
+ $sourceWebView2Loader = Join-Path $releaseDir 'WebView2Loader.dll'
+-$zipPath = Join-Path $releaseDir "Frpc-Desktop_${Version}_windows_x64_portable.zip"
++$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
++$zipPath = Join-Path $releaseDir "Frpc-Desktop_${Version}_windows_${arch}_portable.zip"
+ 
+ if (-not (Test-Path -LiteralPath $sourceExe -PathType Leaf)) {
+   throw "Windows executable not found: $sourceExe"

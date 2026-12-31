@@ -1,0 +1,13 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 19801b8..418f5b7 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -74,6 +74,8 @@ jobs:
+             args: ''
+           - platform: 'windows-latest'
+             args: ''
++          - platform: 'windows-11-arm'
++            args: ''
+ 
+     runs-on: ${{ matrix.platform }}
+     steps:

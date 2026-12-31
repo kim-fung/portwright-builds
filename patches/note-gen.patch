@@ -1,0 +1,17 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index d0ed87a..9e8a3a6 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -299,6 +299,12 @@ jobs:
+             bundlePath: |
+               src-tauri/target/release/bundle/nsis/NoteGen_*
+               src-tauri/target/release/bundle/msi/NoteGen_*
++          - platform: 'windows-11-arm'
++            args: '--bundles nsis,msi'
++            name: 'windows-arm64'
++            bundlePath: |
++              src-tauri/target/release/bundle/nsis/NoteGen_*
++              src-tauri/target/release/bundle/msi/NoteGen_*
+ 
+     runs-on: ${{ matrix.platform }}
+     steps:

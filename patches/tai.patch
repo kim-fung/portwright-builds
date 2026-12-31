@@ -1,0 +1,184 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index d5f3b87..c7536e1 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -17,7 +17,17 @@ concurrency:
+ 
+ jobs:
+   build:
+-    runs-on: windows-latest
++    strategy:
++      fail-fast: false
++      # One after the other: the x64 build creates the draft, the Arm64 build adds its files to it.
++      max-parallel: 1
++      matrix:
++        include:
++          - os: windows-latest
++            arch: x64
++          - os: windows-11-arm
++            arch: arm64
++    runs-on: ${{ matrix.os }}
+     steps:
+       - uses: actions/checkout@v7
+ 
+@@ -81,6 +91,8 @@ jobs:
+           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+         with:
+           projectPath: rust/app
++          # Arm64 names have to sort after Tai_<version>_x64-setup.exe, see "Zip browser extensions".
++          releaseAssetNamePattern: ${{ matrix.arch == 'arm64' && 'Tai_arm64_[version][setup][ext]' || '' }}
+           tagName: ${{ github.ref_name }}
+           releaseName: 'Tai v__VERSION__'
+           releaseDraft: true
+@@ -89,6 +101,7 @@ jobs:
+           releaseBody: |
+             - Installer: `Tai___VERSION___x64-setup.exe`. Already have Tai? Just run it, no need to uninstall first. Your records and settings are kept
+             - Portable: `Tai___VERSION___x64_portable.zip`, unzip and run
++            - Windows on Arm: `Tai_arm64___VERSION__-setup.exe` or `Tai_arm64___VERSION___portable.zip`
+             - Coming from 2.7.0 or an older 2.x: download it by hand this once. After that, one click inside Tai downloads and installs an update
+             - Coming from 1.x: Tai offers to import your old data on the first start
+             - Needs the WebView2 Runtime, the installer downloads it if it is missing
+@@ -98,6 +111,7 @@ jobs:
+ 
+             - 安装版：下载 `Tai___VERSION___x64-setup.exe` 运行。已经装过 Tai 的直接运行就行，不用先卸载，记录和设置都会保留
+             - 免安装版：下载 `Tai___VERSION___x64_portable.zip`，解压即用
++            - Windows on Arm 设备：下载 `Tai_arm64___VERSION__-setup.exe` 或 `Tai_arm64___VERSION___portable.zip`
+             - 从 2.7.0 或更早的 2.x 升级：这一次需要手动下载，以后在 Tai 里点一下就能下载并安装更新
+             - 从 1.x 升级：启动后会自动提示导入旧数据
+             - 需要 WebView2 运行时，安装包会自动下载
+@@ -116,8 +130,10 @@ jobs:
+         shell: pwsh
+         env:
+           VERSION: ${{ steps.version.outputs.version }}
++          ARCH: ${{ matrix.arch }}
+         run: |
+           $v = $env:VERSION
++          $name = if ($env:ARCH -eq 'arm64') { "Tai_arm64_${v}" } else { "Tai_${v}_x64" }
+           $exe = 'rust/target/release/tai-app.exe'
+           if (-not (Test-Path $exe)) { Write-Error "$exe not found"; exit 1 }
+           $setup = @(Get-ChildItem 'rust/target/release/bundle/nsis/*-setup.exe' -ErrorAction SilentlyContinue)
+@@ -127,15 +143,16 @@ jobs:
+           Copy-Item $exe $stage
+           $out = Join-Path $env:RUNNER_TEMP 'out'
+           New-Item -ItemType Directory -Force $out | Out-Null
+-          $zip = Join-Path $out "Tai_${v}_x64_portable.zip"
++          $zip = Join-Path $out "${name}_portable.zip"
+           Compress-Archive -Path $stage -DestinationPath $zip -Force
+-          Copy-Item $setup.FullName $out
++          Copy-Item $setup[0].FullName (Join-Path $out "${name}-setup.exe")
+           "out=$out" >> $env:GITHUB_OUTPUT
+ 
+       # manifest.json sits at the root of each zip, as "load unpacked" and web-ext expect.
+       # Keep these names sorting after Tai_<version>_x64-setup.exe: GitHub lists assets by name, and the 1.x updater
+       # downloads the first one and unpacks it over the 1.x folder.
+       - name: Zip browser extensions
++        if: matrix.arch == 'x64'
+         shell: pwsh
+         env:
+           VERSION: ${{ steps.version.outputs.version }}
+@@ -175,6 +192,6 @@ jobs:
+         if: github.ref_type != 'tag'
+         uses: actions/upload-artifact@v7
+         with:
+-          name: Tai_${{ steps.version.outputs.version }}_x64
++          name: Tai_${{ steps.version.outputs.version }}_${{ matrix.arch }}
+           path: ${{ steps.portable.outputs.out }}
+           if-no-files-found: error
+diff --git a/README.md b/README.md
+index fece873..2936e0f 100644
+--- a/README.md
++++ b/README.md
+@@ -128,6 +128,7 @@ If you do not want that many charts on one screen, use “1.x style” (called 
+ 2. Pick one file under `Assets` of the latest version:
+    - `Tai_x.y.z_x64-setup.exe`: installer. It installs for your user only and needs no administrator rights. To update by hand, install over the old version, your data is kept
+    - `Tai_x.y.z_x64_portable.zip`: portable. Unzip it anywhere and run `tai-app.exe`. The data is saved next to the exe
++   - Windows on Arm: `Tai_arm64_x.y.z-setup.exe` or `Tai_arm64_x.y.z_portable.zip`
+ 3. Tai starts and shows an icon in the system tray
+ 
+ Later versions come from Tai itself: Settings → About → Check for updates shows what is new, and “Download and update” gets it, installs it and opens Tai again. This works from the version after 2.7.0; from 2.7.0 or older, install the new version over the old one once. If you use Scoop, see below.
+@@ -192,7 +193,7 @@ Settings → Data → Categories exports the categories, their rules and what is
+ 
+ ### What you need
+ 
+-- Windows 10 / 11 (x64)
++- Windows 10 / 11 (x64), Windows 11 (Arm64)
+ - [Rust](https://www.rust-lang.org/tools/install): the version is set in `rust/rust-toolchain.toml`, rustup installs it by itself
+ - [Node.js](https://nodejs.org/) 20.19+ or 22.12+
+ - Microsoft C++ Build Tools and WebView2, see the [Tauri prerequisites](https://tauri.app/start/prerequisites/)
+diff --git a/README.zh-CN.md b/README.zh-CN.md
+index 07eeb3d..1c65b6c 100644
+--- a/README.zh-CN.md
++++ b/README.zh-CN.md
+@@ -128,6 +128,7 @@
+ 2. 在最新版本的 `Assets` 里任选一个下载：
+    - `Tai_x.y.z_x64-setup.exe`：安装版，装到当前用户目录，不需要管理员权限；手动升级时直接覆盖安装，数据会保留
+    - `Tai_x.y.z_x64_portable.zip`：免安装版，解压到任意文件夹后运行 `tai-app.exe`，数据保存在 exe 同目录
++   - Windows on Arm 设备：`Tai_arm64_x.y.z-setup.exe` 或 `Tai_arm64_x.y.z_portable.zip`
+ 3. 启动后系统托盘里会出现 Tai 图标
+ 
+ 以后的新版本可以直接在 Tai 里更新：设置 → 关于 → 检查更新，看完更新内容点「下载并更新」，装好后 Tai 会自动重新打开。2.7.0 之后的版本才有这个功能，2.7.0 和更早的版本需要先手动覆盖安装一次。用 Scoop 安装的见下面。
+@@ -192,7 +193,7 @@ winget 还在准备中，暂时不能用它安装。
+ 
+ ### 环境要求
+ 
+-- Windows 10 / 11（x64）
++- Windows 10 / 11（x64）、Windows 11（Arm64）
+ - [Rust](https://www.rust-lang.org/tools/install)：版本由 `rust/rust-toolchain.toml` 固定，rustup 会自动安装
+ - [Node.js](https://nodejs.org/) 20.19+ 或 22.12+
+ - Microsoft C++ 生成工具和 WebView2，参考 [Tauri 环境准备](https://tauri.app/start/prerequisites/)
+diff --git a/rust/crates/tai-core/src/update.rs b/rust/crates/tai-core/src/update.rs
+index 565e741..bbf9083 100644
+--- a/rust/crates/tai-core/src/update.rs
++++ b/rust/crates/tai-core/src/update.rs
+@@ -182,6 +182,16 @@ pub fn fetch_latest(source: &Source) -> Result<Release> {
+     parse_release(&answer?, source)
+ }
+ 
++/// The setup and the portable zip of `version` for this processor. The Arm64 names sort after the x64 setup, because
++/// Tai 1.x downloads the first file of a release.
++fn file_names(version: &str) -> (String, String) {
++    if cfg!(target_arch = "aarch64") {
++        (format!("Tai_arm64_{version}-setup.exe"), format!("Tai_arm64_{version}_portable.zip"))
++    } else {
++        (format!("Tai_{version}_x64-setup.exe"), format!("Tai_{version}_x64_portable.zip"))
++    }
++}
++
+ fn parse_release(json: &str, source: &Source) -> Result<Release> {
+     #[derive(Deserialize)]
+     struct Latest {
+@@ -220,7 +230,8 @@ fn parse_release(json: &str, source: &Source) -> Result<Release> {
+             && sha256.bytes().all(|b| b.is_ascii_hexdigit());
+         good.then(|| Asset { url: f.browser_download_url.clone(), size: f.size, sha256, name })
+     };
+-    let (setup, zip) = (file(format!("Tai_{version}_x64-setup.exe")), file(format!("Tai_{version}_x64_portable.zip")));
++    let (setup, zip) = file_names(&version);
++    let (setup, zip) = (file(setup), file(zip));
+     let size = |f: &Option<Asset>| f.as_ref().map_or(0, |f| f.size);
+     Ok(Release { url, notes, setup_size: size(&setup), zip_size: size(&zip), setup, zip, version })
+ }
+@@ -287,11 +298,11 @@ mod tests {
+             })
+         };
+         let read = |assets: Vec<serde_json::Value>| parse_release(&serde_json::json!({ "tag_name": "v2.8.0", "assets": assets }).to_string()).unwrap();
+-        let (setup, zip) = ("Tai_2.8.0_x64-setup.exe", "Tai_2.8.0_x64_portable.zip");
+-        let r = read(vec![file("Tai_2.8.0_x64-setup.exe.sha256"), file(setup), file(zip), file("Tai_extension_chrome_2.8.0.zip")]);
++        let (setup, zip) = &file_names("2.8.0");
++        let r = read(vec![file(&format!("{setup}.sha256")), file(setup), file(zip), file("Tai_extension_chrome_2.8.0.zip")]);
+         let s = r.setup.clone().unwrap();
+-        assert_eq!((s.name.as_str(), s.size, s.sha256), (setup, 5_480_987, hash.to_lowercase()));
+-        assert_eq!((r.zip.as_ref().unwrap().name.as_str(), r.setup_size, r.zip_size), (zip, 5_480_987, 5_480_987));
++        assert_eq!((&s.name, s.size, s.sha256), (setup, 5_480_987, hash.to_lowercase()));
++        assert_eq!((&r.zip.as_ref().unwrap().name, r.setup_size, r.zip_size), (zip, 5_480_987, 5_480_987));
+ 
+         for (what, key, value) in [
+             ("other host", "browser_download_url", serde_json::json!(format!("https://example.com/woijfwefw/Tai/releases/download/v2.8.0/{setup}"))),
+@@ -303,7 +314,7 @@ mod tests {
+             ("still uploading", "state", serde_json::json!("starter")),
+             ("empty", "size", serde_json::json!(0)),
+             ("too large", "size", serde_json::json!(FILE_MAX + 1)),
+-            ("other name", "name", serde_json::json!("Tai_2.7.0_x64-setup.exe")),
++            ("other name", "name", serde_json::json!(file_names("2.7.0").0)),
+         ] {
+             let mut bad = file(setup);
+             bad[key] = value;
