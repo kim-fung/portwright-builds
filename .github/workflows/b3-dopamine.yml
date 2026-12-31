@@ -48,7 +48,7 @@ jobs:
       working-directory: app
       run: |-
         python -m pip install -q pyyaml
-        python -c "import yaml; print(next(s['run'] for s in yaml.safe_load(open('.github/workflows/nightly.yml', encoding='utf-8'))['jobs']['nightly_build_on_win_arm']['steps'] if s['name'] == 'Name Windows ARM release asset'))" > ../step.sh
+        python -c "import yaml; open('../step.sh', 'w', newline='\n').write(next(s['run'] for s in yaml.safe_load(open('.github/workflows/nightly.yml', encoding='utf-8'))['jobs']['nightly_build_on_win_arm']['steps'] if s.get('name') == 'Name Windows ARM release asset'))"
         bash -e ../step.sh
         ls -l release
     - name: Inspect
