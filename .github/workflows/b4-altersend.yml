@@ -98,3 +98,62 @@ jobs:
           Get-ChildItem "$env:APPDATA\AlterSend" -Depth 2 | Select-Object FullName
           exit 0
         artifact: altersend-start-${{ matrix.arch }}
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: app/apps/desktop/out/make/squirrel.windows/${{ matrix.arch }}/*Setup.exe
+        install-arguments: --silent
+        main: AlterSend.exe
+        window: 'true'
+        seconds: '30'
+        expect: ${{ matrix.arch }}
+        artifact: altersend-installer-${{ matrix.arch }}
+    # The installed app with an older version number, so that it finds the project's published update if there is one for this architecture.
+    - name: Look for an update
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        Get-Process AlterSend, bare -ErrorAction SilentlyContinue | Stop-Process -Force
+        Start-Sleep 5
+        $dir = (Get-ChildItem "$env:LOCALAPPDATA\AlterSend" -Directory -Filter 'app-*')[0].FullName
+        $json = "$dir\resources\app\package.json"
+        (Get-Content $json -Raw) -replace '"version": "2.2.0"', '"version": "1.9.0"' | Set-Content $json
+        Select-String $json -Pattern '"version"'
+        $env:ELECTRON_ENABLE_LOGGING = '1'
+        $p = Start-Process "$dir\AlterSend.exe" -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP\o.txt" -RedirectStandardError "$env:RUNNER_TEMP\e.txt"
+        Start-Sleep 150
+        Get-Content "$env:RUNNER_TEMP\o.txt", "$env:RUNNER_TEMP\e.txt" -Tail 60
+        "still running: $(!$p.HasExited)"
+        Get-ChildItem "$env:APPDATA\AlterSend\pear-runtime" -Recurse -Depth 4 | Select-Object FullName
+        Get-AppxPackage *Altersend* | Select-Object Name, Version, Architecture
+        if ($p.HasExited) { exit 1 }
+        Stop-Process -Id $p.Id -Force
+        exit 0
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: denislupookov/altersend
+        ref: 5b8acd38246445f2be03c8af815754d0f6de0eea
+        persist-credentials: false
+        path: app
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 20
+    - name: The checks that the project runs on a PR
+      shell: bash
+      working-directory: app
+      run: |-
+        set -euo pipefail
+        git apply --verbose ../tools/patches/altersend.patch
+        npm ci
+        npm run lint
+        npm run format:check
+        npm run check:tokens
+        npm run knip
