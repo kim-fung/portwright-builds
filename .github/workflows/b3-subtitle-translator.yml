@@ -149,12 +149,15 @@ jobs:
         git apply --verbose ../tools/patches/subtitle-translator.patch
         node --test .github/scripts/verify-updater-feed.test.mjs
         gh api repos/$REPOSITORY/releases/tags/v3.3.1 | jq '.draft=true' > release.json
-        curl -fsSL https://github.com/$REPOSITORY/releases/download/v3.3.1/latest.json -o latest.json
+        curl -fsSL https://github.com/$REPOSITORY/releases/download/v3.3.1/latest.json -o published.json
+        # The check on main doesn't know the deb and rpm entries that tauri-action writes, with or without this patch.
+        jq 'del(.platforms["linux-x86_64-deb","linux-x86_64-rpm"])' published.json > latest.json
         jq '.assets += [{id:1,name:"SubtitleTranslator_3.3.1_arm64_setup.exe"},{id:2,name:"SubtitleTranslator_3.3.1_arm64_setup.exe.sig"},{id:3,name:"SubtitleTranslator_3.3.1_arm64.msi"},{id:4,name:"SubtitleTranslator_3.3.1_arm64.msi.sig"},{id:5,name:"SubtitleTranslator_3.3.1_arm64_portable.exe"}|. + {state:"uploaded",size:12}]' release.json > release-arm64.json
         api=https://api.github.com/repos/$REPOSITORY/releases/assets
         jq --arg api "$api" '.platforms += {"windows-aarch64":{signature:"s",url:($api+"/1")},"windows-aarch64-nsis":{signature:"s",url:($api+"/1")},"windows-aarch64-msi":{signature:"s",url:($api+"/3")}}' latest.json > latest-arm64.json
         jq --arg api "$api" '.platforms["windows-aarch64"].url = .platforms["windows-x86_64"].url' latest-arm64.json > latest-wrong.json
         check() { node .github/scripts/verify-updater-feed.mjs verify "$1" "$2" v3.3.1 "$REPOSITORY" SubtitleTranslator_3.3.1_x64_portable.exe; }
+        if check release.json published.json; then echo 'published.json passes'; else echo 'published.json is rejected'; fi
         check release.json latest.json
         check release-arm64.json latest-arm64.json
         if check release-arm64.json latest-wrong.json; then echo 'An x64 file for Arm64 was accepted'; exit 1; fi
