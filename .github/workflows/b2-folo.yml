@@ -58,6 +58,11 @@ jobs:
       run: |-
         $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
         pnpm install --frozen-lockfile
+        # The patch skips bufferutil's install script. x64 must still find the native file that comes with the package.
+        $native = node -e "try { console.log(require('node-gyp-build').path('node_modules/bufferutil')) } catch { console.log('JavaScript fallback') }"
+        "bufferutil: $native"
+        if ('${{ matrix.arch }}' -eq 'x64' -and $native -notmatch 'win32-x64') { throw 'x64 lost the native bufferutil file' }
+        node -e "const b = Buffer.from([1, 2, 3, 4]); require('bufferutil').unmask(b, Buffer.from([1, 1, 1, 1])); if (b.toString('hex') !== '00030205') process.exit(1)"
         pnpm run build:packages
     - name: Build
       shell: pwsh

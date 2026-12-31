@@ -1,4 +1,4 @@
-# Builds WindowTabs on Arm64 and x64 from a pinned commit with the change in patches/, then starts it and runs its tests. Publishes nothing.
+# Builds WindowTabs on Arm64 and x64 from a pinned commit with the change in patches/, then starts it, compares it with the unchanged build and runs its tests. Publishes nothing.
 name: b2-windowtabs
 'on':
   workflow_dispatch: null
@@ -44,6 +44,7 @@ jobs:
       with:
         dotnet-version: 10.0.x
     - name: Build
+      id: build
       shell: pwsh
       working-directory: app
       run: |-
@@ -67,7 +68,7 @@ jobs:
       shell: powershell
       working-directory: app
       run: ./tests/Run-ReleaseSmoke.ps1
-    # The app lives in the system tray, so it has no window of its own. The script puts two programs in one tab group.
+    # The app lives in the system tray, so it has no window of its own.
     - uses: ./tools/start-test
       with:
         path: app/WtProgram/bin/Release/WindowTabs.exe
@@ -76,19 +77,144 @@ jobs:
         seconds: '30'
         artifact: windowtabs-start-${{ matrix.arch }}
         expect: ${{ matrix.arch }}
-        script: |-
-          & $env:APP_PATH --group "$env:WINDIR\System32\charmap.exe" "$env:WINDIR\regedit.exe" | Out-Host
-          $code = $LASTEXITCODE
-          Start-Sleep 10
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    # The unchanged build runs through emulation on Arm64. The one without F# tail calls shows whether those are the cause.
+    - name: Build the copies to compare
+      id: copies
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        $release = 'WtProgram/bin/Release'
+        function Save-Copy($name) {
+          $folder = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/copies/$name"
+          Copy-Item "$release/WindowTabs.exe", "$release/WindowTabs.exe.config" $folder
+        }
+        Save-Copy patched
+        if ('${{ matrix.arch }}' -eq 'arm64') {
+          dotnet build WindowTabs.sln -c Release --no-incremental '-p:UseZopfli=true' '-p:Tailcalls=false'
+          Save-Copy patched-no-tailcalls
+        }
+        git apply -R ../tools/patches/windowtabs.patch
+        dotnet build WindowTabs.sln -c Release --no-incremental '-p:UseZopfli=true'
+        Save-Copy unpatched
+        git apply ../tools/patches/windowtabs.patch
+        Copy-Item "$env:RUNNER_TEMP/copies/patched/*" $release
+        Get-ChildItem "$env:RUNNER_TEMP/copies" -Recurse -File | Get-FileHash | Format-Table Hash, Path -Wrap
+    - name: Compare the builds
+      if: ${{ !cancelled() && steps.copies.outcome == 'success' }}
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'
+        $arch = '${{ matrix.arch }}'
+        $results = (New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/compare").FullName
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        Add-Type @'
+        using System;
+        using System.Runtime.InteropServices;
+        public static class Native
+        {
+            [DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);
+            [DllImport("kernel32.dll")] static extern bool GetProcessInformation(IntPtr process, int kind, ushort[] data, uint size);
+            public static int Machine(IntPtr process) { var data = new ushort[4]; return GetProcessInformation(process, 9, data, 8) ? data[0] : 0; }
+        }
+        '@
+        # Started programs inherit this. With 0, Windows records their crashes in the event log.
+        $null = [Native]::SetErrorMode(0)
+        $reporting = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting'
+        $null = New-Item -Force "$reporting\LocalDumps\WindowTabs.exe"
+        Set-ItemProperty $reporting DontShowUI 1 -Type DWord
+        Set-ItemProperty "$reporting\LocalDumps\WindowTabs.exe" DumpFolder $results -Type ExpandString
+        Set-ItemProperty "$reporting\LocalDumps\WindowTabs.exe" DumpType 1 -Type DWord
+
+        # Two ordinary programs that ask for no administrator rights.
+        Set-Content "$results/Plain.cs" 'class P { [System.STAThread] static void Main() { System.Windows.Forms.Application.Run(new System.Windows.Forms.Form { Text = System.AppDomain.CurrentDomain.FriendlyName, Width = 600, Height = 400 }); } }'
+        $plain = 'PlainOne', 'PlainTwo' | ForEach-Object {
+          & "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe" /nologo /target:winexe /r:System.Windows.Forms.dll "/out:$results\$_.exe" "$results\Plain.cs" | Out-Host
+          if ($LASTEXITCODE) { exit 1 }
+          "$results\$_.exe"
+        }
+        $scenes = [ordered]@{
+          'plain windows' = $plain
+          '--group plain' = $plain
+          '--group charmap regedit' = "$env:WINDIR\System32\charmap.exe", "$env:WINDIR\regedit.exe"
+        }
+        $opened = 'WindowTabs', 'PlainOne', 'PlainTwo', 'charmap', 'regedit'
+        $machines = @{ 0xAA64 = 'arm64'; 0x8664 = 'x64'; 0x014C = 'x86' }
+        $builds = if ($arch -eq 'arm64') { 'unpatched', 'patched', 'patched-no-tailcalls' } else { 'unpatched', 'patched' }
+        Write-Host "Integrity level of this job: $((whoami /groups | Select-String 'S-1-16-') -replace '\s+', ' ')"
+
+        function Test-Build($build, $scene, $try) {
+          $name = "$build, $scene, run $try"
+          Write-Host "`n=== $name"
+          Stop-Process -Name $opened -Force -ErrorAction Ignore
+          Start-Sleep 2
+          # Each run starts with fresh settings.
+          Remove-Item "$env:APPDATA\WindowTabs", "$env:RUNNER_TEMP\copies\$build\WindowTabsCrash.log" -Recurse -Force -ErrorAction Ignore
+          try { (New-Object -ComObject Shell.Application).MinimizeAll() } catch { }
+          $exe = "$env:RUNNER_TEMP\copies\$build\WindowTabs.exe"
+          $began = Get-Date
+          $app = Start-Process $exe -PassThru
+          $null = $app.Handle
+          $machine = $machines[[Native]::Machine($app.Handle)]
+          $early = $app.WaitForExit(15000)
+          $code = ''
+          $acted = Get-Date
+          if (!$early) {
+            if ($scene -like '--group*') {
+              $sender = Start-Process $exe -ArgumentList (@('--group') + ($scenes[$scene] | ForEach-Object { "`"$_`"" })) -PassThru
+              $null = $sender.Handle
+              $code = if ($sender.WaitForExit(30000)) { '0x{0:X8}' -f $sender.ExitCode } else { 'still running' }
+            } else { $scenes[$scene] | ForEach-Object { Start-Process $_ } }
+            $null = $app.WaitForExit(20000)
+          }
+          $closed = $app.HasExited
           $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds
           $picture = [Drawing.Bitmap]::new($area.Width, $area.Height)
-          [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
-          $picture.Save((Join-Path $env:RESULTS 'group.png'))
-          if (!(Get-Process -Id $env:APP_PROCESS_ID -ErrorAction Ignore)) { throw 'WindowTabs closed.' }
-          Stop-Process -Name charmap, regedit -Force -ErrorAction Ignore
-          if ($code) { throw "--group ended with exit code $code." }
+          try { [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size); $picture.Save("$results\$($name -replace '[ ,-]+', '-').png") } catch { Write-Host "No picture: $($_.Exception.Message)" }
+          if ($closed) { Write-Host ('The app closed {0:n1} seconds after the action, with exit code 0x{1:X8}.' -f ($app.ExitTime - $acted).TotalSeconds, $app.ExitCode) }
+          Get-CimInstance Win32_Process -Filter "Name = 'WindowTabs.exe' or Name = 'PlainOne.exe' or Name = 'PlainTwo.exe' or Name = 'charmap.exe' or Name = 'regedit.exe'" | ForEach-Object { Write-Host "Running: $($_.Name) $($_.ProcessId), started $($_.CreationDate.ToString('HH:mm:ss'))" }
+          Start-Sleep 3
+          $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $began } -ErrorAction Ignore | Where-Object { $_.ProviderName -in 'Application Error', 'Application Hang', '.NET Runtime', 'Windows Error Reporting' -and $_.Message -match 'WindowTabs' })
+          $events | ForEach-Object { Write-Host "--- Event $($_.Id), $($_.ProviderName), $($_.TimeCreated.ToString('HH:mm:ss'))`n$($_.Message)" }
+          $logs = @(Get-Item "$env:RUNNER_TEMP\copies\$build\WindowTabsCrash.log", "$env:APPDATA\WindowTabs\WindowTabsCrash.log" -ErrorAction Ignore)
+          $logs | ForEach-Object { Write-Host "--- $($_.FullName)"; Get-Content $_ | Out-Host }
+          [pscustomobject]@{
+            Build = $build; Scene = $scene; Run = $try; Process = $machine; Closed = $closed
+            ExitCode = if ($closed) { '0x{0:X8}' -f $app.ExitCode } else { '' }
+            GroupCode = $code; CrashEvents = $events.Count; AppLog = $logs.Count
+          }
+        }
+
+        $table = foreach ($try in 1..2) { foreach ($scene in $scenes.Keys) { foreach ($build in $builds) { Test-Build $build $scene $try } } }
+        Stop-Process -Name $opened -Force -ErrorAction Ignore
+        $text = $table | Sort-Object Build, Scene, Run | Format-Table -AutoSize | Out-String -Width 200
+        Write-Host $text
+        $table | ConvertTo-Json | Set-Content "$results/results.json"
+        function Get-Failed($build) { @($table | Where-Object { $_.Build -eq $build -and ($_.Closed -or $_.CrashEvents -or $_.GroupCode -notin '', '0x00000000') }).Count }
+        $wrong = @($table | Where-Object { $_.Process -ne $(if ($_.Build -eq 'unpatched') { 'x64' } else { $arch }) })
+        $new = Get-Failed patched; $old = Get-Failed unpatched
+        $answer = if ($wrong) { 'No answer: a build ran as the wrong kind of process. See the table.' }
+        elseif (!$new -and !$old) { 'No build failed.' }
+        elseif (!$new) { "Only the unchanged build failed, in $old of 6 runs." }
+        elseif ($old) { "The changed build failed in $new of 6 runs and the unchanged build in $old of 6. The change is not the only cause." }
+        else { "Only the changed build failed, in $new of 6 runs. Don't send the pull request." }
+        if ($new -and $arch -eq 'arm64') { $answer += " Without F# tail calls it failed in $(Get-Failed patched-no-tailcalls) of 6 runs." }
+        Write-Host $answer
+        "## WindowTabs on ${arch}", $answer, '```', $text.Trim(), '```' | Add-Content $env:GITHUB_STEP_SUMMARY
+        if ($wrong -or $new) { Write-Host "::error::$answer"; exit 1 }
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: success() || failure()
+      with:
+        name: windowtabs-compare-${{ matrix.arch }}
+        path: |-
+          ${{ runner.temp }}/compare/*.png
+          ${{ runner.temp }}/compare/*.dmp
+          ${{ runner.temp }}/compare/results.json
+        retention-days: 5
+        if-no-files-found: ignore
     - name: Regression suites of the project
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       shell: powershell
       working-directory: app
       run: ./tests/Run-Tests.ps1

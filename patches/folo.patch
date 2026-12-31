@@ -228,3 +228,17 @@ index 5c04c07..46aabf6 100644
  
  const yml = yaml.load(fs.readFileSync(ymlPath, "utf8")) as {
    version?: string
+diff --git a/pnpm-workspace.yaml b/pnpm-workspace.yaml
+index 83c8dbc..3c80e4c 100644
+--- a/pnpm-workspace.yaml
++++ b/pnpm-workspace.yaml
+@@ -29,7 +29,8 @@ allowBuilds:
+   "@firebase/util": true
+   "@tsslint/core": true
+   "@tsslint/compat-eslint": true
+-  bufferutil: true
++  # Comes with native files for x64 and macOS; ws works without it, so don't compile it elsewhere
++  bufferutil: false
+   core-js: true
+   dtrace-provider: true
+   electron: true
