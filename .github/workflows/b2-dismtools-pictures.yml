@@ -45,36 +45,46 @@ jobs:
           [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int kind);
           [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr window, int x, int y, int w, int h, bool paint);
           [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+          [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int w, int h, uint flags);
+          [StructLayout(LayoutKind.Sequential)] public struct Area { public int Left, Top, Right, Bottom; }
+          [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr window, int kind, out Area area, int size);
+          public static int[] Bounds(IntPtr window) { Area a; DwmGetWindowAttribute(window, 9, out a, 16); return new int[] { a.Left, a.Top, a.Right, a.Bottom }; }
           public static string Set(int width, int height) {
             var mode = new Mode(); mode.Size = (short)Marshal.SizeOf(typeof(Mode)); string all = "";
             for (int i = 0; EnumDisplaySettingsW(null, i, ref mode); i++) { all += mode.Width + "x" + mode.Height + " "; if (mode.Width == width && mode.Height == height) return "Changed: " + ChangeDisplaySettingsW(ref mode, 0); }
             return "Not found in " + all; }
         }
         "@
+        tzutil /s UTC
         $null = [Screen2]::SetProcessDPIAware(); [Screen2]::Set(1920, 1080); Start-Sleep 3
         New-Item -ItemType Directory pictures | Out-Null
         # A Windows setup page covers the screen of a new machine.
-        function Shot($name) {
-          Get-Process StartMenuExperienceHost, WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost* -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore; Start-Sleep 2
-          $area = [Windows.Forms.SystemInformation]::VirtualScreen
-          $picture = [Drawing.Bitmap]::new($area.Width, $area.Height); $canvas = [Drawing.Graphics]::FromImage($picture)
-          $canvas.CopyFromScreen(0, 0, 0, 0, $picture.Size); $picture.Save("$PWD\pictures\$name.png"); "Saved $name $($area.Width)x$($area.Height)" }
+        function Shot($name, [IntPtr[]]$windows) {
+          Get-Process StartMenuExperienceHost, WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost*, wsl, WindowsTerminal -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore; Start-Sleep 4
+          (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
+          # In front of everything, the last one on top. Then only the part with these windows is saved.
+          $b = $null
+          foreach ($w in $windows) { $null = [Screen2]::ShowWindow($w, 9); $null = [Screen2]::SetWindowPos($w, [IntPtr]::new(-1), 0, 0, 0, 0, 0x43); $null = [Screen2]::SetForegroundWindow($w); Start-Sleep 1
+            $r = [Screen2]::Bounds($w); $b = if ($b) { [Math]::Min($b[0], $r[0]), [Math]::Min($b[1], $r[1]), [Math]::Max($b[2], $r[2]), [Math]::Max($b[3], $r[3]) } else { $r } }
+          Start-Sleep 3
+          $picture = [Drawing.Bitmap]::new($b[2] - $b[0], $b[3] - $b[1]); $canvas = [Drawing.Graphics]::FromImage($picture)
+          $canvas.CopyFromScreen($b[0], $b[1], 0, 0, $picture.Size); $picture.Save("$PWD\pictures\$name.png"); "Saved $name $($b -join ' ')" }
         function Words($id) {
           $by = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $id)
           foreach ($w in [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $by)) { "[window] $($w.Current.Name)"
             $w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | Select-Object -First 60 | ForEach-Object { "  $($_.Current.ControlType.ProgrammaticName -replace 'ControlType\.') | $($_.Current.Name)" } } }
         $exe = 'C:\Program Files (x86)\DISMTools\Preview\DISMTools.exe'
         # Main window
-        $p = Start-Process $exe '/nomig /noupd' -PassThru; Start-Sleep 45; $p.Refresh(); $null = [Screen2]::SetForegroundWindow($p.MainWindowHandle); Start-Sleep 2; Shot '1-main'; Words $p.Id
+        $p = Start-Process $exe '/nomig /noupd' -PassThru; Start-Sleep 45; $p.Refresh(); $null = [Screen2]::SetForegroundWindow($p.MainWindowHandle); Start-Sleep 2; Shot '1-main' $p.MainWindowHandle; Words $p.Id
         # Task Manager with the Architecture column, next to the app
         $t = Start-Process taskmgr -PassThru; Start-Sleep 10; $t = Get-Process Taskmgr | Select-Object -First 1
-        $null = [Screen2]::MoveWindow($t.MainWindowHandle, 760, 330, 1120, 660, $true); $null = [Screen2]::SetForegroundWindow($t.MainWindowHandle); Start-Sleep 2; Shot '2-taskmgr-first'
+        $null = [Screen2]::MoveWindow($t.MainWindowHandle, 820, 480, 1000, 420, $true); $null = [Screen2]::SetForegroundWindow($t.MainWindowHandle); Start-Sleep 2; $null = Get-Date
         $root = [Windows.Automation.AutomationElement]::FromHandle($t.MainWindowHandle)
         $all = $root.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)
         $all | Where-Object { $_.Current.Name } | Select-Object -First 60 | ForEach-Object { "  taskmgr: $($_.Current.ControlType.ProgrammaticName) | $($_.Current.Name) | $($_.Current.AutomationId)" }
         $details = $all | Where-Object { $_.Current.Name -eq 'Details' -and $_.Current.ControlType.ProgrammaticName -match 'ListItem|Button|TabItem' } | Select-Object -First 1
         if ($details) { try { $details.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select() } catch { try { $details.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { "$_" } } } else { 'Details was not found.' }
-        Start-Sleep 3; [Windows.Forms.SendKeys]::SendWait('^f'); Start-Sleep 1; [Windows.Forms.SendKeys]::SendWait('DISMTools'); Start-Sleep 4; Shot '3-taskmgr'
+        Start-Sleep 3; [Windows.Forms.SendKeys]::SendWait('^f'); Start-Sleep 1; [Windows.Forms.SendKeys]::SendWait('DISMTools'); Start-Sleep 4; Shot '2-taskmgr' $p.MainWindowHandle, $t.MainWindowHandle
         Stop-Process -Name Taskmgr -Force; Stop-Process -Id $p.Id -Force; Start-Sleep 3
         # The Windows installation of this machine
         $p = Start-Process $exe '/nomig /noupd /online' -PassThru; Start-Sleep 45
@@ -82,8 +92,8 @@ jobs:
         $ok = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', $by).FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -eq 'Continue' -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' } | Select-Object -First 1
         # Invoke waits until the dialog's work is done, so a click is sent instead.
         if ($ok) { $ok.SetFocus(); [Windows.Forms.SendKeys]::SendWait('{ENTER}'); 'Continued' } else { 'No question was asked.' }
-        Start-Sleep 30; $p.Refresh(); $null = [Screen2]::SetForegroundWindow($p.MainWindowHandle); Start-Sleep 2; Shot '4-online'; Words $p.Id
-        Start-Sleep 90; Shot '5-online-later'; $p.Refresh(); "Still running: $(!$p.HasExited)"; Stop-Process -Id $p.Id -Force
+        Start-Sleep 30; $p.Refresh(); $null = [Screen2]::SetForegroundWindow($p.MainWindowHandle); Start-Sleep 2; Shot '3-online' $p.MainWindowHandle; Words $p.Id
+        Start-Sleep 90; $p.Refresh(); Shot '4-online-later' $p.MainWindowHandle; "Still running: $(!$p.HasExited)"; Stop-Process -Id $p.Id -Force
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       if: always()
       with:
