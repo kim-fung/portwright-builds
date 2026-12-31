@@ -51,7 +51,11 @@ jobs:
       working-directory: app/src-tauri
       run: |-
         $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
-        cargo test download -- --nocapture --test-threads=1
+        cargo test --lib --no-run
+        $exe = @(Get-ChildItem target/debug -Recurse -Filter 'frpc_desktop_lib-*.exe')[0].FullName
+        # Tauri's test programs lack the common controls manifest and can't start without it, on x64 as well.
+        Set-Content "$exe.manifest" '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency></assembly>'
+        & $exe download --nocapture --test-threads=1
     - name: Inspect
       shell: pwsh
       run: |-
