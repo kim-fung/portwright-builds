@@ -1,8 +1,8 @@
 diff --git a/.github/workflows/merge.yml b/.github/workflows/merge.yml
-index 1136e7d..bf9d2f5 100644
+index 1136e7d..88ae8ae 100644
 --- a/.github/workflows/merge.yml
 +++ b/.github/workflows/merge.yml
-@@ -206,6 +206,38 @@ jobs:
+@@ -206,6 +206,39 @@ jobs:
                    name: dopamine-nightly-win
                    path: dopamine-nightly-win.7z
  
@@ -21,7 +21,8 @@ index 1136e7d..bf9d2f5 100644
 +            - name: Run unit tests
 +              run: npm run test
 +            - name: Build
-+              run: npm run electron:windows
++              # Until it is renamed below, the installer has the name of the x64 one
++              run: npm run electron:windows -- --publish never
 +            - name: Name Windows ARM release asset
 +              shell: bash
 +              run: |
@@ -41,7 +42,7 @@ index 1136e7d..bf9d2f5 100644
      merge_checksums:
          runs-on: ubuntu-22.04
          permissions:
-@@ -217,6 +249,7 @@ jobs:
+@@ -217,6 +250,7 @@ jobs:
              - merge_build_on_mac_arm
              - merge_build_on_mac_intel
              - merge_build_on_win
@@ -50,10 +51,10 @@ index 1136e7d..bf9d2f5 100644
              - uses: actions/checkout@v4
              - name: Download build artifacts
 diff --git a/.github/workflows/nightly.yml b/.github/workflows/nightly.yml
-index 2a4c2b1..08e7f3c 100644
+index 2a4c2b1..a4c8a57 100644
 --- a/.github/workflows/nightly.yml
 +++ b/.github/workflows/nightly.yml
-@@ -203,6 +203,37 @@ jobs:
+@@ -203,6 +203,38 @@ jobs:
                    name: dopamine-nightly-win
                    path: dopamine-nightly-win.7z
  
@@ -71,7 +72,8 @@ index 2a4c2b1..08e7f3c 100644
 +            - name: Run unit tests
 +              run: npm run test
 +            - name: Build
-+              run: npm run electron:windows
++              # Until it is renamed below, the installer has the name of the x64 one
++              run: npm run electron:windows -- --publish never
 +            - name: Name Windows ARM release asset
 +              shell: bash
 +              run: |
@@ -91,7 +93,7 @@ index 2a4c2b1..08e7f3c 100644
      nightly_checksums:
          runs-on: ubuntu-22.04
          permissions:
-@@ -214,6 +245,7 @@ jobs:
+@@ -214,6 +246,7 @@ jobs:
              - nightly_build_on_mac_arm
              - nightly_build_on_mac_intel
              - nightly_build_on_win

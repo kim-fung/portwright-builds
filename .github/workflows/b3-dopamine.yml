@@ -41,7 +41,7 @@ jobs:
       run: npm run test
     - name: Build
       working-directory: app
-      run: npm run electron:windows
+      run: npm run electron:windows -- --publish never
     # The step of the changed workflow, as it is
     - name: Name Windows ARM release asset
       shell: bash
