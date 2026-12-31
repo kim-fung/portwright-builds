@@ -18,12 +18,15 @@ jobs:
       with:
         persist-credentials: false
         path: tools
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        repository: graphif/project-graph
-        ref: f42560719c192e3aad6a50033da7743826350e62
-        persist-credentials: false
-        path: app
+    # actions/checkout stops on a submodule of this repository that has no address.
+    - name: Get the source
+      shell: pwsh
+      run: |-
+        git init -q app
+        git -C app fetch -q --depth 1 https://github.com/graphif/project-graph f42560719c192e3aad6a50033da7743826350e62
+        if ($LASTEXITCODE) { exit 1 }
+        git -C app checkout -q FETCH_HEAD
+        if ($LASTEXITCODE) { exit 1 }
     - name: Apply the patch
       shell: pwsh
       working-directory: app
