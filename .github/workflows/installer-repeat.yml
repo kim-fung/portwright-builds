@@ -1,0 +1,68 @@
+name: installer-repeat
+# Runs the installer that crashed once many times, next to an x64-only build of the same app. Publishes nothing.
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/installer-repeat.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build-x64-only:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {repository: yarin-zhang/AI-Gist, ref: 670e64e894f3a7f7f8728b7641647d1407dc1679, persist-credentials: false}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: {node-version: '22'}
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+          corepack enable
+          yarn install --immutable
+          node scripts/build.js
+          yarn electron-builder --config config/electron-builder.json --win --x64 --publish never
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: {name: x64-only, path: 'dist/*.exe', retention-days: 2, if-no-files-found: error}
+  repeat:
+    needs: build-x64-only
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3]
+    runs-on: windows-11-arm
+    timeout-minutes: 80
+    steps:
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+          gh run download 52930268184 -R $env:GITHUB_REPOSITORY -n ai-gist-build -D crashed
+          gh run download 52932486189 -R $env:GITHUB_REPOSITORY -n ai-gist-changed-bcj-build -D bcj
+          gh run download $env:GITHUB_RUN_ID -R $env:GITHUB_REPOSITORY -n x64-only -D x64
+          Get-FileHash crashed/*.exe, bcj/*.exe, x64/*.exe | Format-List Hash, Path
+      - shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference=$false
+          $rows = foreach ($round in 1..12) {
+            foreach ($kind in 'crashed', 'x64', 'bcj') {
+              $folder = "$env:LOCALAPPDATA\Programs\AI Gist"
+              $setup = (Get-ChildItem "$kind/*.exe").FullName
+              $watch = [Diagnostics.Stopwatch]::StartNew()
+              $p = Start-Process $setup -ArgumentList '/S' -PassThru; $null = $p.Handle
+              $done = $p.WaitForExit(240000); if (-not $done) { $p.Kill($true) }
+              $exe = Test-Path "$folder\AI Gist.exe"
+              [pscustomobject]@{ Round = $round; Installer = $kind; Exit = if ($done) { '0x{0:X8}' -f $p.ExitCode } else { 'timeout' }; Seconds = [int]$watch.Elapsed.TotalSeconds; Installed = $exe } | Tee-Object -Variable row | Out-Null
+              Write-Host "$round $kind $($row.Exit) $($row.Seconds) s installed=$exe"
+              $row
+              $un = "$folder\Uninstall AI Gist.exe"
+              if (Test-Path $un) { Start-Process $un -ArgumentList '/S', "_?=$folder" -Wait }
+              Remove-Item $folder -Recurse -Force -ErrorAction SilentlyContinue
+              Start-Sleep 2
+            }
+          }
+          $rows | Group-Object Installer | ForEach-Object { "RESULT $($_.Name): $(@($_.Group | Where-Object { $_.Exit -ne '0x00000000' -or -not $_.Installed }).Count) of $($_.Count) failed, codes $(($_.Group.Exit | Sort-Object -Unique) -join ' ')" }
+          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error'} -ErrorAction SilentlyContinue | Select-Object -First 5 | ForEach-Object { "EVENT $($_.Message -replace '\s+', ' ')" }
+          exit 0
