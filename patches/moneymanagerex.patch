@@ -1,0 +1,94 @@
+diff --git a/.github/workflows/windows-ci.yml b/.github/workflows/windows-ci.yml
+index 232b1a1..1f3edaa 100644
+--- a/.github/workflows/windows-ci.yml
++++ b/.github/workflows/windows-ci.yml
+@@ -21,7 +21,7 @@ env:
+ jobs:
+   preflight:
+     # job-level `if` cannot access the matrix context, so pick the matrix
+-    # here instead: PRs only build x64, master/tags/schedules build both
++    # here instead: PRs only build x64, master/tags/schedules build all
+     runs-on: ubuntu-latest
+     outputs:
+       platforms: ${{ steps.set.outputs.platforms }}
+@@ -33,7 +33,7 @@ jobs:
+           if [ "$EVENT" = "pull_request" ]; then
+             echo 'platforms=["x64"]' >> "$GITHUB_OUTPUT"
+           else
+-            echo 'platforms=["x64","Win32"]' >> "$GITHUB_OUTPUT"
++            echo 'platforms=["x64","Win32","ARM64"]' >> "$GITHUB_OUTPUT"
+           fi
+ 
+   build:
+@@ -42,6 +42,8 @@ jobs:
+       fail-fast: false
+       matrix:
+         platform: ${{ fromJSON(needs.preflight.outputs.platforms) }}
++    # a failed ARM64 build must not hold back the other packages
++    continue-on-error: ${{ matrix.platform == 'ARM64' }}
+     runs-on: windows-2022
+     env:
+       # stop Git Bash from rewriting MSBuild switches (/m, /verbosity:...) into paths
+@@ -81,6 +83,10 @@ jobs:
+         run: |
+           if [ "${{ matrix.platform }}" = "x64" ]; then
+             echo "cmake_arch=x64" >> $GITHUB_OUTPUT
++          elif [ "${{ matrix.platform }}" = "ARM64" ]; then
++            echo "cmake_arch=ARM64" >> $GITHUB_OUTPUT
++            # CMake only looks for x64 and Win32 builds of wxWidgets
++            echo "wx_lib_dir=-DwxWidgets_LIB_DIR=D:/mmexdeps/wxWidgets/lib/vc_arm64_lib" >> $GITHUB_OUTPUT
+           else
+             echo "cmake_arch=Win32" >> $GITHUB_OUTPUT
+           fi
+@@ -184,7 +190,7 @@ jobs:
+           mkdir -p build && cd build
+           cmake .. -G "Visual Studio 17 2022" -A ${{ steps.init.outputs.cmake_arch }} \
+             -DCMAKE_PREFIX_PATH=D:/mmexdeps/curl \
+-            -DwxWidgets_USE_REL_AND_DBG=0
++            -DwxWidgets_USE_REL_AND_DBG=0 ${{ steps.init.outputs.wx_lib_dir }}
+ 
+       - name: Build MoneyManagerEx
+         id: mmex-build
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 077b1f2..ea834e5 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -872,6 +872,10 @@ elseif(APPLE)
+ elseif(WIN32)
+     # With using http://nsis.sourceforge.net/Main_Page
+     set(CPACK_GENERATOR NSIS ZIP)
++    if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64")
++        # the default is win64, the same as for x64
++        set(CPACK_SYSTEM_NAME winarm64)
++    endif()
+     set(CPACK_PACKAGE_INSTALL_DIRECTORY "Money Manager EX")
+     set(CPACK_PACKAGE_ICON "${PROJECT_SOURCE_DIR}/resources\\\\mmex.ico")
+     set(CPACK_NSIS_MUI_ICON "${CPACK_PACKAGE_ICON}")
+diff --git a/RELEASE.md b/RELEASE.md
+index 0a4c9f4..4b5714c 100644
+--- a/RELEASE.md
++++ b/RELEASE.md
+@@ -30,6 +30,8 @@ Once the latest automation builds have been completed on the master branch, i.e.
+ * mmex-RELEASENUM-win32.exe
+ * mmex-RELEASENUM-win64-portable.zip
+ * mmex-RELEASENUM-win64.exe
++* mmex-RELEASENUM-winarm64-portable.zip
++* mmex-RELEASENUM-winarm64.exe
+ * mmex_RELEASENUM-Ubuntu.22.04.jammy_amd64.deb
+ * mmex_RELEASENUM-Ubuntu.24.04.noble_amd64.deb
+ 
+diff --git a/src/wizard/wizard_update.cpp b/src/wizard/wizard_update.cpp
+index 4da58c4..92912c9 100644
+--- a/src/wizard/wizard_update.cpp
++++ b/src/wizard/wizard_update.cpp
+@@ -167,7 +167,9 @@ void mmUpdateWizard::CreateControls(const Document& json_releases, wxArrayInt ne
+ 
+ #if defined(__WXMSW__)
+         const auto win_ver =
+-#if defined(_WIN64) || defined(__x86_64__)
++#if defined(_M_ARM64)
++            "-winarm64";
++#elif defined(_WIN64) || defined(__x86_64__)
+             "-win64";
+ #else
+             "-win32";

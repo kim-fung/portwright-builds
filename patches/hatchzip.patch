@@ -1,0 +1,124 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 2f75f26..702e9da 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -392,6 +392,48 @@ jobs:
+             dist/HatchZip-x64.msi*
+           if-no-files-found: error
+ 
++  # The portable zip for ARM64, built and smoke tested on ARM64 hardware. It
++  # is not code-signed, and there is no setup or MSI for ARM64 yet. If this
++  # job fails, the release goes out without the zip; running the workflow by
++  # hand on the tag adds it later.
++  windows-arm64:
++    name: windows aarch64
++    runs-on: windows-11-arm
++    timeout-minutes: 60
++    continue-on-error: true
++    defaults:
++      run:
++        shell: bash
++    steps:
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++        with:
++          persist-credentials: false
++      - name: build
++        run: |
++          cargo build --release --locked -p hatchzip -p hatchzip-gui --features rar
++          cargo build --release --locked --manifest-path updater/Cargo.toml
++          cp updater/target/release/hatchzip-updater.exe target/release/
++      - name: smoke test
++        run: python .github/scripts/smoke.py target/release/hatchzip.exe
++      - name: no networking
++        run: python .github/scripts/no-network.py target/release/hatchzip.exe target/release/hatchzip-gui.exe
++      # The same files as in HatchZip-x64-portable.zip.
++      - name: portable zip
++        run: |
++          mkdir -p dist/payload
++          cp target/release/hatchzip.exe target/release/hatchzip-gui.exe target/release/hatchzip-updater.exe README.md dist/payload/
++          for license in MIT APACHE UNRAR; do
++            cp "LICENSE-$license" "dist/payload/LICENSE-$license.txt"
++          done
++          target/release/hatchzip.exe completions powershell > dist/payload/hatchzip-completion.ps1
++          (cd dist/payload && 7z a -tzip ../HatchZip-arm64-portable.zip . > /dev/null)
++          (cd dist && sha256sum HatchZip-arm64-portable.zip > HatchZip-arm64-portable.zip.sha256)
++      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
++        with:
++          name: windows-aarch64
++          path: dist/*.zip*
++          if-no-files-found: error
++
+   # Both Mac architectures from one Apple Silicon runner. Only the native one
+   # can be smoke tested; the Intel build is checked to be the right kind of file.
+   #
+@@ -951,7 +993,7 @@ jobs:
+   # HATCHZIP_UPDATE_KEY exists; the environment admits only version tags.
+   # Nothing is built here: it runs the program the job above built.
+   update-signing:
+-    needs: [linux, linux-arm, windows, macos, linux-packages, sbom, update-signer]
++    needs: [linux, linux-arm, windows, windows-arm64, macos, linux-packages, sbom, update-signer]
+     if: startsWith(github.ref, 'refs/tags/') && vars.UPDATE_SIGNING == 'true'
+     runs-on: ubuntu-24.04
+     timeout-minutes: 10
+@@ -1005,7 +1047,7 @@ jobs:
+   # Runs when update-signing was skipped (no release key yet), not when any
+   # job before it failed.
+   publish:
+-    needs: [linux, linux-arm, windows, macos, linux-packages, sbom, update-signer, update-signing]
++    needs: [linux, linux-arm, windows, windows-arm64, macos, linux-packages, sbom, update-signer, update-signing]
+     if: ${{ !cancelled() && !failure() && startsWith(github.ref, 'refs/tags/') }}
+     runs-on: ubuntu-24.04
+     timeout-minutes: 10
+diff --git a/README.md b/README.md
+index 57350ab..1ad6e6e 100644
+--- a/README.md
++++ b/README.md
+@@ -141,6 +141,7 @@ Download from the [latest release](https://github.com/xevrion/hatchzip/releases/
+ | Windows 10 and 11 (x64) | [`HatchZip-x64-setup.exe`](https://github.com/xevrion/hatchzip/releases/latest/download/HatchZip-x64-setup.exe): installs per user, no admin rights, adds the right-click menu |
+ | Windows 10 and 11 (x64), MSI | [`HatchZip-x64.msi`](https://github.com/xevrion/hatchzip/releases/latest/download/HatchZip-x64.msi): the same app and install as the setup, as a Windows Installer package for deployment tools and `msiexec /i HatchZip-x64.msi /qn`. Install one or the other |
+ | Windows 10 and 11 (x64), portable | [`HatchZip-x64-portable.zip`](https://github.com/xevrion/hatchzip/releases/latest/download/HatchZip-x64-portable.zip): the same app and command line tool with nothing to install. Unzip it anywhere and run `hatchzip-gui.exe`; Settings > Integration, "Show in the Explorer context menu" adds the right-click entries for that location |
++| Windows 11 (ARM64), portable | [`HatchZip-arm64-portable.zip`](https://github.com/xevrion/hatchzip/releases/latest/download/HatchZip-arm64-portable.zip): the same as the x64 portable zip, built for ARM64. The setup and the MSI are x64 and run on ARM64 through emulation |
+ | macOS, Apple Silicon | [`HatchZip-aarch64.dmg`](https://github.com/xevrion/hatchzip/releases/latest/download/HatchZip-aarch64.dmg) |
+ | macOS, Intel | [`HatchZip-x86_64.dmg`](https://github.com/xevrion/hatchzip/releases/latest/download/HatchZip-x86_64.dmg) |
+ | Debian, Ubuntu (x64) | [`hatchzip_amd64.deb`](https://github.com/xevrion/hatchzip/releases/latest/download/hatchzip_amd64.deb): install with `sudo apt install ./hatchzip_amd64.deb` |
+diff --git a/crates/gui/src/platform/windows.rs b/crates/gui/src/platform/windows.rs
+index 2462d45..38773d7 100644
+--- a/crates/gui/src/platform/windows.rs
++++ b/crates/gui/src/platform/windows.rs
+@@ -289,6 +289,10 @@ fn same_path(a: &Path, b: &Path) -> bool {
+ /// it, and its policy forbids updates from anywhere else. The app itself
+ /// never connects to the network.
+ pub fn update_url() -> String {
++    // The portable zip is the only ARM64 download.
++    if cfg!(target_arch = "aarch64") {
++        return super::download_url("HatchZip-arm64-portable.zip");
++    }
+     let exe = std::env::current_exe().ok();
+     let dir = exe.as_deref().and_then(Path::parent);
+     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+@@ -905,6 +909,12 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn an_arm64_app_opens_the_arm64_download() {
++        let asset = update_url().rsplit('/').next().unwrap().to_owned();
++        assert_eq!(asset.contains("arm64"), cfg!(target_arch = "aarch64"));
++    }
++
+     #[test]
+     fn the_default_folder_matches_in_any_case() {
+         let tmp = tempfile::tempdir().unwrap();
+diff --git a/packaging/README.md b/packaging/README.md
+index 1b281d4..794690a 100644
+--- a/packaging/README.md
++++ b/packaging/README.md
+@@ -9,7 +9,7 @@ runs, so any step can be repeated by hand.
+ | `hatchzip-<arch>-<os>.tar.gz`, `hatchzip-x86_64-windows.zip` | The CLI, man page, completions | `cargo build`, `tar`, `7z` | Each OS |
+ | `HatchZip-x64-setup.exe` | App, CLI (`hatchzip.exe` and `hz.exe`) | [Inno Setup 6](https://jrsoftware.org/isinfo.php) | Windows |
+ | `HatchZip-x64.msi` | The same as the setup | [WiX Toolset 5](https://wixtoolset.org) | Windows |
+-| `HatchZip-x64-portable.zip` | The setup's files, nothing to install; the app adds the right-click menu from Settings | `7z` | Windows |
++| `HatchZip-x64-portable.zip`, `HatchZip-arm64-portable.zip` | The setup's files, nothing to install; the app adds the right-click menu from Settings | `7z` | Windows (x64 and ARM64) |
+ | `HatchZip-aarch64.dmg`, `HatchZip-x86_64.dmg` | `HatchZip.app`, with the CLI and man page inside | `hdiutil`, `codesign`, [dmgbuild](https://dmgbuild.readthedocs.io) | macOS |
+ | `hatchzip_amd64.deb`, `hatchzip_arm64.deb`, `hatchzip-x86_64.rpm` | App, CLI, `hz` link, man pages, completions, menu entry, icons | [nfpm](https://nfpm.goreleaser.com) | Ubuntu 22.04 (x86_64 and arm64) |
+ | `HatchZip-x86_64.AppImage` | App | [linuxdeploy](https://github.com/linuxdeploy/linuxdeploy), [appimagetool](https://github.com/AppImage/appimagetool) | Ubuntu 22.04 |

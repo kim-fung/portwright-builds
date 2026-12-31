@@ -1,0 +1,86 @@
+# Builds lan-mouse for Windows Arm64 from a pinned commit with the change in patches/ and starts it. Publishes nothing.
+name: b4-lan-mouse
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b4-lan-mouse.yml
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: feschber/lan-mouse
+        ref: df48bcecf95763f40e20892b29caecaf9db1a20c
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: pwsh
+      working-directory: app
+      run: |-
+        git apply --verbose ../pw-tools/patches/lan-mouse.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+    - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e
+      with:
+        msystem: CLANGARM64
+        update: true
+        install: zip
+        pacboy: rust:p clang:p pkgconf:p gtk4:p libadwaita:p ntldd:p
+    - name: Release Build
+      shell: msys2 {0}
+      working-directory: app
+      run: cargo build --release
+    - name: Create Archive
+      shell: msys2 {0}
+      working-directory: app
+      run: |
+        mkdir lan-mouse-windows
+        cp target/release/lan-mouse.exe lan-mouse-windows
+        ntldd -R target/release/lan-mouse.exe | grep -io '[^ ]*clangarm64[^ ]*\.dll' | sort -u \
+          | cygpath -u -f - | xargs cp -t lan-mouse-windows
+        cd lan-mouse-windows
+        zip -r ../lan-mouse-windows-arm64.zip .
+    - name: Contents
+      shell: pwsh
+      working-directory: app
+      run: |-
+        Get-ChildItem lan-mouse-windows | Format-Table Name, Length -AutoSize | Out-String -Width 200
+        Get-Item lan-mouse-windows-arm64.zip
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        python -m portwright inspect app/lan-mouse-windows-arm64.zip
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: lan-mouse-arm64-build
+        path: app/lan-mouse-windows-arm64.zip
+        retention-days: 5
+        if-no-files-found: error
+    - uses: ./pw-tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: app/lan-mouse-windows-arm64.zip
+        main: lan-mouse.exe
+        window: 'true'
+        seconds: '30'
+        artifact: lan-mouse-arm64-start
+    - name: Tests
+      if: ${{ !cancelled() }}
+      shell: msys2 {0}
+      working-directory: app
+      run: cargo test --workspace --all-features

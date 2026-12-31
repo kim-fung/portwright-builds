@@ -1,0 +1,155 @@
+# Builds hatchzip for Windows Arm64 from a pinned commit with the change in patches/ and starts it. Publishes nothing.
+name: b4-hatchzip
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b4-hatchzip.yml
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: xevrion/hatchzip
+        ref: b65cdd0eb7158d1df283706685deeb9839f897e0
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: pwsh
+      working-directory: app
+      run: |-
+        git apply --verbose ../pw-tools/patches/hatchzip.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+    - name: build
+      run: |
+        cargo build --release --locked -p hatchzip -p hatchzip-gui --features rar
+        cargo build --release --locked --manifest-path updater/Cargo.toml
+        cp updater/target/release/hatchzip-updater.exe target/release/
+    - name: smoke test
+      run: python .github/scripts/smoke.py target/release/hatchzip.exe
+    - name: no networking
+      run: python .github/scripts/no-network.py target/release/hatchzip.exe target/release/hatchzip-gui.exe
+    - name: portable zip
+      run: |
+        mkdir -p dist/payload
+        cp target/release/hatchzip.exe target/release/hatchzip-gui.exe target/release/hatchzip-updater.exe README.md dist/payload/
+        for license in MIT APACHE UNRAR; do
+          cp "LICENSE-$license" "dist/payload/LICENSE-$license.txt"
+        done
+        target/release/hatchzip.exe completions powershell > dist/payload/hatchzip-completion.ps1
+        (cd dist/payload && 7z a -tzip ../HatchZip-arm64-portable.zip . > /dev/null)
+        (cd dist && sha256sum HatchZip-arm64-portable.zip > HatchZip-arm64-portable.zip.sha256)
+        ls -l dist dist/payload
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        python -m portwright inspect dist/HatchZip-arm64-portable.zip
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: hatchzip-arm64-build
+        path: app/dist/*.zip*
+        retention-days: 5
+        if-no-files-found: error
+    - uses: ./pw-tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: app/dist/HatchZip-arm64-portable.zip
+        main: hatchzip-gui.exe
+        window: 'true'
+        seconds: '30'
+        artifact: hatchzip-arm64-start
+    - name: Drive
+      if: ${{ !cancelled() }}
+      run: |
+        export CARGO_TARGET_DIR="$RUNNER_TEMP/hz-target"
+        ctl=.claude/skills/verify/bin/hatchzip-ctl
+        python $ctl launch
+        python $ctl doctor || true
+        for f in zip-extract 7z-solid-extract tar-extract resume-after-crash; do python $ctl drive $f || true; done
+  arm64-tests:
+    runs-on: windows-11-arm
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: xevrion/hatchzip
+        ref: b65cdd0eb7158d1df283706685deeb9839f897e0
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: pwsh
+      working-directory: app
+      run: |-
+        git apply --verbose ../pw-tools/patches/hatchzip.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+    - name: Format, lint and app tests
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        cargo fmt --all --check
+        cargo clippy --all-targets --locked -- -D warnings
+        cargo test --locked -p hatchzip-gui --features rar platform
+        cargo test --locked --manifest-path updater/Cargo.toml
+    - name: All tests
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      working-directory: app
+      env:
+        HATCHZIP_EXPECT_PUNCH: '1'
+      run: cargo test --workspace --locked --no-fail-fast --features rar
+  x64:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: xevrion/hatchzip
+        ref: b65cdd0eb7158d1df283706685deeb9839f897e0
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: pwsh
+      working-directory: app
+      run: |-
+        git apply --verbose ../pw-tools/patches/hatchzip.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+    - name: App tests
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        cargo test --locked -p hatchzip-gui --features rar platform

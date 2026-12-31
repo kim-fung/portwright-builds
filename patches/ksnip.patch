@@ -1,0 +1,197 @@
+diff --git a/.github/scripts/windows/package_exe.sh b/.github/scripts/windows/package_exe.sh
+index 05807f2..0794a26 100644
+--- a/.github/scripts/windows/package_exe.sh
++++ b/.github/scripts/windows/package_exe.sh
+@@ -8,10 +8,13 @@ windeployqt.exe --no-opengl-sw --no-system-d3d-compiler --no-compiler-runtime --
+ cp build/translations/ksnip_*.qm ./packageDir/translations/
+ cp kImageAnnotator/build/translations/kImageAnnotator_*.qm ./packageDir/translations/
+ 
+-cp "${OPENSSL_DIR}"/*.dll ./packageDir/
++# Qt 6 uses the TLS support of Windows instead of OpenSSL
++if [[ "${USE_QT6}" != "yes" ]]; then
++    cp "${OPENSSL_DIR}"/*.dll ./packageDir/
++fi
+ 
+ cp "${COMPILE_RUNTIME_DIR}"/*.dll ./packageDir/
+ 
+ mkdir packageDir/plugins
+ 
+-7z a ksnip-${VERSION}-windows.zip ./packageDir/*
++7z a ksnip-${VERSION}-windows${PACKAGE_SUFFIX}.zip ./packageDir/*
+diff --git a/.github/workflows/windows.yml b/.github/workflows/windows.yml
+index e49e3c3..1798e63 100644
+--- a/.github/workflows/windows.yml
++++ b/.github/workflows/windows.yml
+@@ -142,6 +142,72 @@ jobs:
+         prerelease: ${{ env.IS_PRERELASE }}
+ 
+ 
++  # Qt 5.15 has no Windows Arm64 packages, so this one is built with Qt 6
++  package-exe-arm64:
++    if: ${{ github.event_name == 'push' }}
++    runs-on: windows-11-arm
++    needs: package-exe # it creates the release that this job adds its file to
++    permissions:
++      contents: write
++    env:
++      QT_VERSION: '6.8.3'
++      PACKAGE_SUFFIX: '-arm64'
++    steps:
++    - name: Checkout
++      uses: actions/checkout@v4
++
++    - name: Set up build variables
++      run: bash ./.github/scripts/setup_build_variables.sh
++
++    - name: Set up windows build variables
++      run: bash ./.github/scripts/windows/setup_windows_build_variables.sh
++
++    - name: Install Qt
++      uses: jurplel/install-qt-action@v4
++      with:
++        version: ${{ env.QT_VERSION }}
++        host: 'windows_arm64'
++        arch: 'win64_msvc2022_arm64'
++
++    - name: Set up nmake
++      uses: ilammy/msvc-dev-cmd@v1
++      with:
++        arch: arm64
++
++    - name: Set up kColorPicker
++      run: bash ./.github/scripts/setup_kColorPicker.sh
++
++    - name: Set up kImageAnnotator
++      run: bash ./.github/scripts/setup_kImageAnnotator.sh
++
++    - name: Build
++      run: bash ./.github/scripts/build_ksnip.sh
++
++    - name: Copy CompileRuntime
++      run: Copy-Item "$env:VCToolsRedistDir\arm64\Microsoft.VC*.CRT" $env:COMPILE_RUNTIME_DIR -Recurse
++
++    - name: Package exe
++      run: bash ./.github/scripts/windows/package_exe.sh
++
++    - name: Upload Artifact
++      uses: actions/upload-artifact@v4
++      with:
++        name: ksnip-windows-arm64.zip
++        path: ksnip-*.zip
++
++    - name: Upload Release
++      uses: svenstaro/upload-release-action@v2
++      with:
++        repo_token: ${{ secrets.GITHUB_TOKEN }}
++        file: ksnip-${{ env.VERSION }}-windows-arm64.zip
++        asset_name: ksnip-${{ env.VERSION }}-windows-arm64.zip
++        tag: ${{ env.RELEASE_TAG }}
++        overwrite: true
++        release_name: ${{ env.RELEASE_NAME }}
++        body: ${{ env.UPLOADTOOL_BODY }}
++        prerelease: ${{ env.IS_PRERELASE }}
++
++
+   package-msi:
+     if: ${{ github.event_name == 'push' }}
+     runs-on: windows-2022
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 5eb105d..b833f13 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -4,6 +4,7 @@
+ * New: Allow pixel based adjustments via arrow keys when capturing an area. ([#646](https://github.com/ksnip/ksnip/issues/646), [#816](https://github.com/ksnip/ksnip/issues/816), [#887](https://github.com/ksnip/ksnip/issues/887), [#1002](https://github.com/ksnip/ksnip/issues/1002))
+ * New: Enabled additional capture modes (RectArea, ActiveWindow, etc.) for Wayland and KDE Wayland backends.
+ * New: Add Application Theme setting with System, Light and Dark color schemes. ([#1125](https://github.com/ksnip/ksnip/issues/1125))
++* New: Add a zipped EXE for Windows on Arm.
+ 
+ * Fixed: Cannot compile from source, kImageAnnotatorConfig not found despite being built and installed. ([#1027](https://github.com/ksnip/ksnip/issues/1027))
+ * Fixed: On Windows, dark mode left the window title bar light and the System theme did not follow the OS dark mode setting. ([#981](https://github.com/ksnip/ksnip/issues/981))
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 18549a9..749f315 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -65,7 +65,7 @@ endif()
+ 
+ if (X11_FOUND AND NOT BUILD_WITH_QT6)
+ 	list(APPEND QT_COMPONENTS X11Extras)
+-elseif (WIN32)
++elseif (WIN32 AND NOT BUILD_WITH_QT6)
+ 	list(APPEND QT_COMPONENTS WinExtras)
+ endif()
+ 
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index d1bbd2e..9821df4 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -269,6 +269,8 @@ if (BUILD_WITH_QT6)
+         list(APPEND DEPENDENCY_LIBRARIES Qt6::GuiPrivate)
+ elseif (UNIX AND NOT APPLE)
+         list(APPEND DEPENDENCY_LIBRARIES Qt5::X11Extras)
++elseif (WIN32)
++        list(APPEND DEPENDENCY_LIBRARIES Qt5::WinExtras)
+ endif ()
+ 
+ if (APPLE)
+@@ -304,7 +306,6 @@ elseif (UNIX)
+         target_compile_definitions(ksnip PRIVATE UNIX_X11)
+ elseif (WIN32)
+         list(APPEND DEPENDENCY_LIBRARIES
+-                Qt${QT_MAJOR_VERSION}::WinExtras
+ 				kImageAnnotator::kImageAnnotator
+                 kColorPicker
+                 Dwmapi
+diff --git a/src/backend/imageGrabber/WinWrapper.cpp b/src/backend/imageGrabber/WinWrapper.cpp
+index 0058650..120998e 100644
+--- a/src/backend/imageGrabber/WinWrapper.cpp
++++ b/src/backend/imageGrabber/WinWrapper.cpp
+@@ -82,7 +82,13 @@ QPixmap WinWrapper::getCursorPixmap(const CURSORINFO &cursor) const
+     DrawIcon(memoryHandle, 0, 0, cursor.hCursor);
+ 
+     // Convert to QPixmap
++#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
++    auto cursorImage = QImage::fromHBITMAP(canvasBitmap);
++    cursorImage.reinterpretAsFormat(QImage::Format_ARGB32_Premultiplied);
++    auto cursorPixmap = QPixmap::fromImage(cursorImage);
++#else
+     auto cursorPixmap = fromHBITMAP(canvasBitmap, QtWin::HBitmapAlpha);
++#endif
+ 
+     // Clean up after yourself.
+     SelectObject(memoryHandle, oldBitmap);
+diff --git a/src/backend/imageGrabber/WinWrapper.h b/src/backend/imageGrabber/WinWrapper.h
+index 9335028..ede896d 100644
+--- a/src/backend/imageGrabber/WinWrapper.h
++++ b/src/backend/imageGrabber/WinWrapper.h
+@@ -20,7 +20,10 @@
+ #ifndef KSNIP_WINWRAPPER_H
+ #define KSNIP_WINWRAPPER_H
+ 
++#include <QtGlobal>
++#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+ #include <QtWinExtras>
++#endif
+ #include <QPainter>
+ 
+ #include <wtypes.h>
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 612f7cf..e2d3765 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -69,10 +69,12 @@ elseif (UNIX)
+ 
+ 	target_compile_definitions(KSNIP_STATIC PUBLIC UNIX_X11)
+ elseif(WIN32)
+-	target_link_libraries(KSNIP_STATIC
+-		Qt${QT_MAJOR_VERSION}::WinExtras
+-		Dwmapi
+-		)
++	target_link_libraries(KSNIP_STATIC Dwmapi)
++	if (BUILD_WITH_QT6)
++		target_link_libraries(KSNIP_STATIC Qt6::GuiPrivate)
++	else()
++		target_link_libraries(KSNIP_STATIC Qt5::WinExtras)
++	endif()
+ endif ()
+ 
+ foreach (UnitTest ${UNITTEST_SRC})

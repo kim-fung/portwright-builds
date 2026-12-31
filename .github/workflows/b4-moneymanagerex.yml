@@ -1,0 +1,249 @@
+# Builds Money Manager Ex for Arm64 and x64 from a pinned commit with the change in patches/, with the build steps of its own workflow, then starts it. Publishes nothing.
+name: b4-moneymanagerex
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b4-moneymanagerex.yml
+permissions:
+  contents: read
+env:
+  wxVer: 3.3.4
+  curlVer: 8.5.0
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+        - x64
+        - ARM64
+    runs-on: windows-2022
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      MSYS_NO_PATHCONV: '1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: moneymanagerex/moneymanagerex
+        ref: 710ff237b557124687ce875fff7a16d304d37373
+        submodules: recursive
+        fetch-depth: 10
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - name: Apply the patch
+      run: |-
+        git apply --verbose pw-tools/patches/moneymanagerex.patch
+        git diff --stat
+    - name: Install gettext tools
+      run: |-
+        choco install gettext -y --no-progress
+        # choco updates the machine PATH but not the current process;
+        # GITHUB_PATH must get a Windows-style path, not MSYS /c/... paths
+        dirs=("/c/Program Files/gettext-iconv/bin" "/c/Program Files/gettext-iconv" /c/ProgramData/chocolatey/bin)
+        MSGFMT=""
+        for d in "${dirs[@]}"; do
+          if [ -f "$d/msgfmt.exe" ]; then MSGFMT="$d/msgfmt.exe"; break; fi
+        done
+        if [ -z "$MSGFMT" ]; then
+          MSGFMT=$(find "/c/Program Files" /c/ProgramData/chocolatey -name msgfmt.exe -type f 2>/dev/null | head -n1)
+        fi
+        if [ -z "$MSGFMT" ]; then
+          echo "msgfmt.exe not found after choco install" >&2
+          exit 1
+        fi
+        echo "$(cygpath -w "$(dirname "$MSGFMT")")" >> "$GITHUB_PATH"
+        "$MSGFMT" --version | head -n1
+    - name: Platform settings
+      id: init
+      run: |-
+        if [ "${{ matrix.platform }}" = "x64" ]; then
+          echo "cmake_arch=x64" >> $GITHUB_OUTPUT
+        elif [ "${{ matrix.platform }}" = "ARM64" ]; then
+          echo "cmake_arch=ARM64" >> $GITHUB_OUTPUT
+          # CMake only looks for x64 and Win32 builds of wxWidgets
+          echo "wx_lib_dir=-DwxWidgets_LIB_DIR=D:/mmexdeps/wxWidgets/lib/vc_arm64_lib" >> $GITHUB_OUTPUT
+        else
+          echo "cmake_arch=Win32" >> $GITHUB_OUTPUT
+        fi
+        echo "depsdir=D:/mmexdeps/${{ matrix.platform }}" >> $GITHUB_OUTPUT
+    - name: Build wxWidgets
+      if: steps.restore-cache-wx.outputs.cache-hit != 'true'
+      run: |-
+        mkdir -p /d/mmexdeps
+        cd /d/mmexdeps
+        rm -rf wx-stage wxWidgets
+        mkdir wx-stage
+        cd wx-stage
+        curl -fsSL -O https://github.com/wxWidgets/wxWidgets/releases/download/v${wxVer}/wxWidgets-${wxVer}.7z
+        7z x -y wxWidgets-${wxVer}.7z > /dev/null
+        rm wxWidgets-${wxVer}.7z
+        # the official 7z extracts flat (no top-level dir); handle both cases
+        if [ ! -f CMakeLists.txt ] && [ -d wxWidgets-${wxVer} ]; then
+          cd wxWidgets-${wxVer}
+        fi
+        # fixed name so the cache and WXWIN env var always match
+        cd /d/mmexdeps
+        mv wx-stage wxWidgets
+        cd wxWidgets
+        cmake . -G "Visual Studio 17 2022" -A ${{ steps.init.outputs.cmake_arch }} \
+          -DwxBUILD_SHARED=OFF \
+          -DwxBUILD_SAMPLES=OFF \
+          -DwxBUILD_DEMOS=OFF \
+          -DwxBUILD_TESTS=OFF \
+          -DwxUSE_WEBVIEW_EDGE=ON \
+          -DwxUSE_WEBVIEW_WEBKIT=OFF \
+          -DwxUSE_WEBVIEW_CHROMIUM=OFF \
+          -DwxUSE_LIBWEBP=OFF \
+          -DwxBUILD_VENDOR=mmex
+        cmake --build . --config Release -- /maxcpucount /verbosity:minimal /nologo /p:PreferredToolArchitecture=x64
+    - name: Build libcurl
+      if: steps.restore-cache-curl.outputs.cache-hit != 'true'
+      run: |-
+        mkdir -p /d/mmexdeps
+        cd /d/mmexdeps
+        git clone -q --depth=1 -b curl-${curlVer//./_} --single-branch https://github.com/curl/curl.git curl-src
+        cd curl-src
+        cmake . -G "Visual Studio 17 2022" -A ${{ steps.init.outputs.cmake_arch }} \
+          -DBUILD_CURL_EXE=OFF \
+          -DHTTP_ONLY=ON \
+          -DENABLE_MANUAL=OFF \
+          -DCURL_USE_SCHANNEL=ON \
+          -DBUILD_TESTING=OFF \
+          -DBUILD_SHARED_LIBS=OFF \
+          -DCMAKE_INSTALL_PREFIX=D:/mmexdeps/curl ..
+        cmake --build . --target install --config Release -- /maxcpucount /verbosity:minimal /nologo /p:PreferredToolArchitecture=x64
+    - name: Point CMake at wxWidgets
+      run: echo "WXWIN=D:\\mmexdeps\\wxWidgets" >> $GITHUB_ENV
+    - name: Generate database headers
+      working-directory: src/table
+      run: |-
+        python ../../util/sqlite2cpp.py ../../database/tables.sql
+        python ../../util/sqliteupgrade2cpp.py ../../database/incremental_upgrade
+        rm -f tables*.sql patch*.sql
+    - name: Configure MoneyManagerEx
+      run: |-
+        mkdir -p build && cd build
+        cmake .. -G "Visual Studio 17 2022" -A ${{ steps.init.outputs.cmake_arch }} \
+          -DCMAKE_PREFIX_PATH=D:/mmexdeps/curl \
+          -DwxWidgets_USE_REL_AND_DBG=0 ${{ steps.init.outputs.wx_lib_dir }}
+    - name: Build MoneyManagerEx
+      id: mmex-build
+      run: |-
+        cd build
+        cmake --build . --target package --config Release \
+          -- /maxcpucount /verbosity:minimal /nologo /p:PreferredToolArchitecture=x64
+    - name: Collect artifacts
+      run: |-
+        mkdir -p pkg
+        cd build
+        shopt -s nullglob
+        for f in *.exe; do
+          cp "$f" "../pkg/$(basename "$f" .exe)-${{ matrix.platform }}.exe"
+        done
+        for f in *.zip; do
+          name="$(basename "$f" .zip)"
+          # add an empty mmexini.db3 so the portable build starts with a clean profile
+          touch mmexini.db3
+          7z a -tzip "$f" mmexini.db3 > /dev/null
+          rm mmexini.db3
+          cp "$f" "../pkg/${name}-${{ matrix.platform }}-portable.zip"
+        done
+    - name: Names
+      run: |-
+        ls -l pkg
+        cat build/_CPack_Packages/*/NSIS/project.nsi | grep -n -i "PROGRAMFILES\|InstallDir" | head -5 || true
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: mmex-windows-${{ matrix.platform }}
+        path: pkg/*
+        retention-days: 5
+        if-no-files-found: error
+  start-arm64:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: mmex-windows-ARM64
+        path: pkg
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        Get-ChildItem pkg | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: ./pw-tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: pkg/*.exe
+        main: mmex.exe
+        window: 'true'
+        seconds: '30'
+        expect: arm64
+        artifact: mmex-ARM64-installer-start
+    - uses: ./pw-tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: pkg/*-portable.zip
+        main: mmex.exe
+        window: 'true'
+        seconds: '30'
+        expect: arm64
+        artifact: mmex-ARM64-portable-start
+  start-x64:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: mmex-windows-x64
+        path: pkg
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        Get-ChildItem pkg | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: ./pw-tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: pkg/*.exe
+        main: mmex.exe
+        window: 'true'
+        seconds: '30'
+        expect: x64
+        artifact: mmex-x64-installer-start
+    - uses: ./pw-tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: pkg/*-portable.zip
+        main: mmex.exe
+        window: 'true'
+        seconds: '30'
+        expect: x64
+        artifact: mmex-x64-portable-start
