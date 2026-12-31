@@ -100,9 +100,9 @@ jobs:
         $ErrorActionPreference='Stop'
         $p = 'rssh-9.9.9-windows-${{ matrix.arch }}'
         $wanted = "$p.msi", "$p-setup.exe", "$p-portable.zip"
-        if (Compare-Object ($wanted + "$p-jetbrains-plugin.zip") (Get-ChildItem release-files -File).Name) { Get-ChildItem release-files; throw 'release: other files than expected' }
-        if (Compare-Object $wanted (Get-ChildItem beta-files -File).Name) { Get-ChildItem beta-files; throw 'beta: other files than expected' }
-        Get-ChildItem release-files | Format-Table Name, Length
+        if (Compare-Object ($wanted + "$p-jetbrains-plugin.zip") (Get-ChildItem release-files/rssh-*).Name) { Get-ChildItem release-files; throw 'release: other files than expected' }
+        if (Compare-Object $wanted (Get-ChildItem beta-files/rssh-*).Name) { Get-ChildItem beta-files; throw 'beta: other files than expected' }
+        Get-ChildItem release-files/rssh-* | Format-Table Name, Length
         foreach ($kind in 'release', 'beta') {
           Expand-Archive "$kind-files/$p-portable.zip" "$kind-portable"
           $line = Get-Content "$kind-portable/$p-portable/README.txt" -TotalCount 1
@@ -112,12 +112,12 @@ jobs:
     - name: Inspect
       shell: pwsh
       run: |
-        Get-ChildItem release-files | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        Get-ChildItem release-files/rssh-* | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
         exit 0
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: rssh-build-${{ matrix.arch }}
-        path: release-files/*
+        path: release-files/rssh-*
         retention-days: 5
         if-no-files-found: error
     - name: Run the CLI from the portable ZIP
@@ -202,6 +202,15 @@ jobs:
         repository: rssh-org/rssh
         ref: bfe11dec43190865147d0d4eb22c4dc0572e7e6c
         persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: portwright-tools
+    - name: Apply the patch
+      shell: bash
+      run: |
+        git apply --verbose portwright-tools/patches/rssh.patch
+        git diff --stat
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       with:
         node-version: 20
