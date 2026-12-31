@@ -98,3 +98,16 @@ index 999ed0a..aefbacd 100644
    ],
    linux: [
      { file: `scrcpy-linux-x86_64-v${VERSION}.tar.gz`, arch: 'x64', sha256: 'ad56ae8bfeedf41e824945c11dbf55fcb092b3e615b9b486f48a50e30d389635' }
+diff --git a/scripts/smoke-packaged-runtime.mjs b/scripts/smoke-packaged-runtime.mjs
+index 25485b7..4b0ce88 100644
+--- a/scripts/smoke-packaged-runtime.mjs
++++ b/scripts/smoke-packaged-runtime.mjs
+@@ -79,6 +79,7 @@ for (const archive of archives) {
+     }
+     console.log(`Verified packaged runtime from ${archive}.`)
+   } finally {
+-    await rm(temporary, { recursive: true, force: true })
++    // Windows on Arm can keep the files of an emulated program locked for a moment after it exits.
++    await rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 })
+   }
+ }

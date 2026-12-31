@@ -20,7 +20,7 @@ jobs:
         - os: windows-latest
           arch: x64
           artifact: Windows
-          files: Scrcpy.GUI-2.5.0-win-ia32.exe Scrcpy.GUI-2.5.0-win-ia32.zip Scrcpy.GUI-2.5.0-win-x64.exe Scrcpy.GUI-2.5.0-win-x64.zip Scrcpy.GUI-2.5.0-win.exe scrcpy-gui.2.5.0.nupkg
+          files: Scrcpy.GUI-2.5.0-win-ia32.exe Scrcpy.GUI-2.5.0-win-x64.exe Scrcpy.GUI-2.5.0-win.exe scrcpy-gui.2.5.0.nupkg Scrcpy.GUI-2.5.0-win-ia32.zip Scrcpy.GUI-2.5.0-win-x64.zip
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -73,7 +73,7 @@ jobs:
             print('::endgroup::', flush=True)
         '@ | Set-Content ../steps.py
         python -X utf8 ../steps.py '${{ matrix.artifact }}' '${{ matrix.os }}'
-        $files = (Get-ChildItem release/* -File -Include *.exe, *.zip, *.nupkg | Sort-Object Name).Name -join ' '
+        $files = (Get-ChildItem release/* -File -Include *.exe, *.zip, *.nupkg | Sort-Object Extension, Name).Name -join ' '
         $files
         if ($files -ne '${{ matrix.files }}') { throw 'Other files than expected' }
     - name: Inspect
