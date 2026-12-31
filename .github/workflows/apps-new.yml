@@ -1,0 +1,55 @@
+# Installs and starts the apps on Portwright's status page, to check its answers.
+name: apps-more
+'on':
+  workflow_dispatch:
+  push:
+    paths:
+    - .github/workflows/apps-new.yml
+permissions:
+  contents: read
+jobs:
+  start:
+    name: ${{ matrix.app }}
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 18
+      matrix:
+        include:
+        - { app: 'Clash-Verge-Rev', url: 'https://github.com/clash-verge-rev/clash-verge-rev/releases/download/v2.6.0/Clash.Verge_2.6.0_arm64-setup.exe' }
+        - { app: 'ripgrep', url: 'https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-aarch64-pc-windows-msvc.zip' }
+        - { app: 'DBX', url: 'https://github.com/t8y2/dbx/releases/download/v0.6.86/DBX_0.6.86_arm64-setup.exe' }
+        - { app: 'Clash-Party', url: 'https://github.com/mihomo-party-org/clash-party/releases/download/v2.0.6/clash-party-windows-2.0.6-arm64-setup.exe' }
+        - { app: 'PakePlus', url: 'https://github.com/Sjj1024/PakePlus/releases/download/PakePlus-v2.2.8/PakePlus_2.2.8_arm64-setup.exe' }
+        - { app: 'EasyTier', url: 'https://github.com/EasyTier/EasyTier/releases/download/v2.7.2/easytier-gui_2.7.2_arm64-setup.exe' }
+        - { app: 'duf', url: 'https://github.com/muesli/duf/releases/download/v0.9.1/duf_0.9.1_windows_arm64.zip' }
+        - { app: 'Bitwarden', url: 'https://github.com/bitwarden/clients/releases/download/desktop-v2026.11.2/bit-bitwarden-2026.11.2-arm64.nsis.7z' }
+        - { app: 'Clash-Nyanpasu', url: 'https://github.com/libnyanpasu/clash-nyanpasu/releases/download/v2.0.1/Clash.Nyanpasu_2.0.1_arm64-setup.exe' }
+        - { app: 'OpenPencil', url: 'https://github.com/open-pencil/open-pencil/releases/download/v0.19.0/OpenPencil_0.19.0_arm64-setup.exe' }
+        - { app: 'Vicinae', url: 'https://github.com/vicinaehq/vicinae/releases/download/v0.31.3/vicinae-arm64-setup.exe' }
+        - { app: 'DashBeam', url: 'https://github.com/tonyantony300/dashbeam/releases/download/v0.7.4/DashBeam_0.7.4_arm64-setup.exe' }
+        - { app: 'OpenScreen', url: 'https://github.com/getopenscreen/openscreen/releases/download/v2.5.0/Openscreen.Setup.2.5.0-arm64.exe' }
+        - { app: 'GeoLibre', url: 'https://github.com/opengeos/GeoLibre/releases/download/v3.17.0/GeoLibre.Desktop_3.17.0_arm64-setup.exe' }
+        - { app: 'Clawd-on-Desk', url: 'https://github.com/rullerzhou-afk/clawd-on-desk/releases/download/v1.8.1/Clawd-on-Desk-Setup-1.8.1-arm64.exe' }
+        - { app: 'Floral-Notepaper', url: 'https://github.com/Achilng/floral-notepaper/releases/download/v1.2.0/floral-notepaper_1.2.0_aarch64-setup.exe' }
+        - { app: 'Atomic-Chat', url: 'https://github.com/AtomicBot-ai/Atomic-Chat/releases/download/v3.0.2/Atomic.Chat_3.0.2_arm64-setup.exe' }
+        - { app: 'codeg', url: 'https://github.com/spacering-net/codeg/releases/download/v0.62.0/codeg_0.62.0_arm64-setup.exe' }
+        - { app: 'Surge', url: 'https://github.com/SurgeDM/Surge/releases/download/v0.13.1/Surge_0.13.1_windows_arm64.zip' }
+        - { app: 'vtm', url: 'https://github.com/directvt/vtm/releases/download/v2026.12.29/vtm_windows_arm64.7z' }
+        - { app: 'PixelFlasher', url: 'https://github.com/badabing2005/PixelFlasher/releases/download/v12.5.0.0/PixelFlasher-arm64.exe' }
+    steps:
+    - name: Download
+      shell: pwsh
+      env:
+        URL: ${{ matrix.url }}
+      run: |
+        $null = New-Item -ItemType Directory dist
+        $file = Join-Path dist ([uri]::UnescapeDataString((Split-Path $env:URL -Leaf)))
+        curl.exe -sfL --retry 5 $env:URL -o $file
+        if ($LASTEXITCODE) { exit 1 }
+        "SHA-256: $((Get-FileHash $file).Hash.ToLower())"
+    - uses: kim-fung/portwright/smoke@v0.10.1
+      with:
+        path: dist/*
+        artifact: ${{ matrix.app }}

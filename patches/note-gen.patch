@@ -1,8 +1,17 @@
 diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
-index d0ed87a..9e8a3a6 100644
+index d0ed87a..22f8003 100644
 --- a/.github/workflows/release.yml
 +++ b/.github/workflows/release.yml
-@@ -299,6 +299,12 @@ jobs:
+@@ -267,6 +267,8 @@ jobs:
+       appVersion: ${{ steps.set_output.outputs.appVersion }}
+     permissions:
+       contents: write
++    # A failed Arm64 build must not hold back the updater files and the mirror.
++    continue-on-error: ${{ matrix.platform == 'windows-11-arm' }}
+     strategy:
+       fail-fast: false
+       matrix:
+@@ -299,6 +301,12 @@ jobs:
              bundlePath: |
                src-tauri/target/release/bundle/nsis/NoteGen_*
                src-tauri/target/release/bundle/msi/NoteGen_*

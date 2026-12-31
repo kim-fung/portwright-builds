@@ -1,8 +1,8 @@
 diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
-index d5f3b87..c7536e1 100644
+index d5f3b87..4766103 100644
 --- a/.github/workflows/release.yml
 +++ b/.github/workflows/release.yml
-@@ -17,7 +17,17 @@ concurrency:
+@@ -17,7 +17,18 @@ concurrency:
  
  jobs:
    build:
@@ -10,6 +10,7 @@ index d5f3b87..c7536e1 100644
 +    strategy:
 +      fail-fast: false
 +      # One after the other: the x64 build creates the draft, the Arm64 build adds its files to it.
++      # Publish the draft only after both are done.
 +      max-parallel: 1
 +      matrix:
 +        include:
@@ -21,7 +22,7 @@ index d5f3b87..c7536e1 100644
      steps:
        - uses: actions/checkout@v7
  
-@@ -81,6 +91,8 @@ jobs:
+@@ -81,6 +92,8 @@ jobs:
            GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
          with:
            projectPath: rust/app
@@ -30,7 +31,7 @@ index d5f3b87..c7536e1 100644
            tagName: ${{ github.ref_name }}
            releaseName: 'Tai v__VERSION__'
            releaseDraft: true
-@@ -89,6 +101,7 @@ jobs:
+@@ -89,6 +102,7 @@ jobs:
            releaseBody: |
              - Installer: `Tai___VERSION___x64-setup.exe`. Already have Tai? Just run it, no need to uninstall first. Your records and settings are kept
              - Portable: `Tai___VERSION___x64_portable.zip`, unzip and run
@@ -38,7 +39,7 @@ index d5f3b87..c7536e1 100644
              - Coming from 2.7.0 or an older 2.x: download it by hand this once. After that, one click inside Tai downloads and installs an update
              - Coming from 1.x: Tai offers to import your old data on the first start
              - Needs the WebView2 Runtime, the installer downloads it if it is missing
-@@ -98,6 +111,7 @@ jobs:
+@@ -98,6 +112,7 @@ jobs:
  
              - 安装版：下载 `Tai___VERSION___x64-setup.exe` 运行。已经装过 Tai 的直接运行就行，不用先卸载，记录和设置都会保留
              - 免安装版：下载 `Tai___VERSION___x64_portable.zip`，解压即用
@@ -46,7 +47,7 @@ index d5f3b87..c7536e1 100644
              - 从 2.7.0 或更早的 2.x 升级：这一次需要手动下载，以后在 Tai 里点一下就能下载并安装更新
              - 从 1.x 升级：启动后会自动提示导入旧数据
              - 需要 WebView2 运行时，安装包会自动下载
-@@ -116,8 +130,10 @@ jobs:
+@@ -116,8 +131,10 @@ jobs:
          shell: pwsh
          env:
            VERSION: ${{ steps.version.outputs.version }}
@@ -57,7 +58,7 @@ index d5f3b87..c7536e1 100644
            $exe = 'rust/target/release/tai-app.exe'
            if (-not (Test-Path $exe)) { Write-Error "$exe not found"; exit 1 }
            $setup = @(Get-ChildItem 'rust/target/release/bundle/nsis/*-setup.exe' -ErrorAction SilentlyContinue)
-@@ -127,15 +143,16 @@ jobs:
+@@ -127,15 +144,16 @@ jobs:
            Copy-Item $exe $stage
            $out = Join-Path $env:RUNNER_TEMP 'out'
            New-Item -ItemType Directory -Force $out | Out-Null
@@ -76,7 +77,7 @@ index d5f3b87..c7536e1 100644
          shell: pwsh
          env:
            VERSION: ${{ steps.version.outputs.version }}
-@@ -175,6 +192,6 @@ jobs:
+@@ -175,6 +193,6 @@ jobs:
          if: github.ref_type != 'tag'
          uses: actions/upload-artifact@v7
          with:
