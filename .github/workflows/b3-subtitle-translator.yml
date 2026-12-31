@@ -161,3 +161,55 @@ jobs:
         check release.json latest.json
         check release-arm64.json latest-arm64.json
         if check release-arm64.json latest-wrong.json; then echo 'An x64 file for Arm64 was accepted'; exit 1; fi
+  # tauri-action's own upload code, for all matrix entries in the order of the patched workflow, on a simulated GitHub.
+  order:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: rockbenben/subtitle-translator
+        ref: 6f4f641c397eecdc24b45d45a053e0b848f22182
+        persist-credentials: false
+        path: release
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: tauri-apps/tauri-action
+        ref: 2bdb93444bec41549fade7826d20ae1631b599eb
+        persist-credentials: false
+        path: action
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 24
+    - name: Upload with Arm64 first, and let its latest.json fail
+      shell: bash
+      run: |-
+        set -euo pipefail
+        git -C release apply --verbose ../tools/patches/subtitle-translator.patch
+        python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install -q pyyaml
+        "$RUNNER_TEMP/venv/bin/python" -c "import json,yaml; print(json.dumps(yaml.safe_load(open('release/.github/workflows/desktop-build.yml',encoding='utf-8'))['jobs']['publish-tauri']['strategy']['matrix']['include']))" > matrix.json
+        cat matrix.json
+        cp tools/scripts/subtitle-translator-feed/leg.ts action/
+        cd action
+        npm install --no-audit --no-fund --ignore-scripts
+        npm install --no-audit --no-fund --no-save esbuild@0.25.12
+        cat > bundle.mjs <<'EOF'
+        import { build } from 'esbuild';
+        await build({
+          entryPoints: ['leg.ts'], outfile: process.env.RUNNER_TEMP + '/leg.mjs', bundle: true, platform: 'node', format: 'esm', target: 'node24', logLevel: 'warning',
+          banner: { js: "import { createRequire as makeRequire } from 'node:module'; const require = makeRequire(import.meta.url);" },
+          plugins: [{ name: 'simulated-github', setup(b) {
+            b.onResolve({ filter: /^undici$/ }, (args) => args.importer.includes('@actions/github') ? { path: 'undici', namespace: 'simulated' } : undefined);
+            b.onLoad({ filter: /.*/, namespace: 'simulated' }, () => ({ contents: 'export const fetch = (...args) => globalThis.simulatedGitHub(...args); export class ProxyAgent {}' }));
+          } }],
+        });
+        EOF
+        node bundle.mjs
+        cd ..
+        node tools/scripts/subtitle-translator-feed/run.mjs matrix.json release
