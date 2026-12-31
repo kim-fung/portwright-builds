@@ -90,7 +90,7 @@ jobs:
     - name: Go tests
       if: ${{ !cancelled() }}
       run: |
-        go test -tags migrated_fynedo ./backend/... ./sharedutil/...
+        CC=clang CXX=clang++ go test -tags migrated_fynedo ./backend/... ./sharedutil/...
     - name: Build a small player with the mpv package of the app, and make test sounds
       if: ${{ !cancelled() }}
       run: |
@@ -98,7 +98,7 @@ jobs:
         cp tools/scripts/supersonic-play.go.txt playtest/main.go
         CC=clang CXX=clang++ go build -o sound/playtest.exe ./playtest
         for f in flac mp3 opus m4a; do ffmpeg -v error -f lavfi -i sine=frequency=440:duration=3 -ac 2 sound/tone.$f; done
-        ffmpeg -v error -i sound/tone.flac -metadata title="Test tone" -metadata artist="Test artist" -metadata album="Test album" music/tone.flac
+        ffmpeg -v error -f lavfi -i sine=frequency=440:duration=120 -ac 2 -metadata title="Test tone" -metadata artist="Test artist" -metadata album="Test album" music/tone.flac
     - name: Play sounds with the libmpv-2.dll from the ZIP
       if: ${{ !cancelled() }}
       shell: pwsh
@@ -194,7 +194,7 @@ jobs:
         Expand-Archive navidrome_0.66.0_windows_amd64.zip navidrome
         $env:ND_MUSICFOLDER = "$PWD\music"; $env:ND_DATAFOLDER = "$PWD\navidrome\data"; $env:ND_ADDRESS = '127.0.0.1'
         $env:ND_DEVAUTOCREATEADMINPASSWORD = 'test'; $env:ND_ENABLEINSIGHTSCOLLECTOR = 'false'
-        Start-Process navidrome/navidrome.exe -RedirectStandardOutput nd.log -RedirectStandardError nd-err.log
+        Start-Process cmd '/c navidrome\navidrome.exe > nd.log 2>&1' -WindowStyle Hidden
         $url = 'http://127.0.0.1:4533/rest/search3?query=&songCount=5&u=admin&p=test&v=1.16.1&c=test&f=json'
         $song = $null
         foreach ($i in 1..60) {
@@ -203,7 +203,7 @@ jobs:
           $song = $r.'subsonic-response'.searchResult3.song | Select-Object -First 1
           if ($song) { break }
         }
-        Get-Content nd.log, nd-err.log -Tail 15
+        Get-Content nd.log -Tail 15
         if (!$song) { throw 'No song in the server' }
         $song | Select-Object id, title, artist, suffix
         Set-Content song.txt $song.id
@@ -230,14 +230,24 @@ jobs:
         seconds: '30'
         expect: arm64
         script: |
-          Start-Sleep 5
-          foreach ($a in '-play-track-by-id', '-current-track') {
-            $p = Start-Process $env:APP_PATH $a -PassThru -RedirectStandardInput song.txt -RedirectStandardOutput out.txt -RedirectStandardError err.txt
-            if (!$p.WaitForExit(20000)) { $p.Kill(); "$a did not end" }
-            "$a -> exit code $($p.ExitCode)"; Get-Content out.txt, err.txt
-          }
+          Set-Location $env:GITHUB_WORKSPACE
           Get-ChildItem $env:LOCALAPPDATA, $env:APPDATA -Recurse -Filter supersonic.log -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName; Get-Content $_ }
+          function Send($a) {
+            $p = Start-Process $env:APP_PATH $a -PassThru -RedirectStandardInput song.txt -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+            if (!$p.WaitForExit(20000)) { $p.Kill(); throw "$a did not end" }
+            Write-Host "$a -> exit code $($p.ExitCode)"; Get-Content out.txt, err.txt
+          }
+          Send '-play-track-by-id'
+          Start-Sleep 8
+          $track = Send '-current-track'
+          $track
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $b = [Drawing.Bitmap]::new($s.Width, $s.Height)
+          [Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size)
+          $b.Save("$env:RESULTS\playing.png")
           Get-Content nd.log -Tail 30
+          if ("$track" -notmatch 'Test tone') { throw 'The app is not playing the song' }
         artifact: supersonic-arm64-server
     permissions:
       contents: read
