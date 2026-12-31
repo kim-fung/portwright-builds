@@ -90,7 +90,7 @@ jobs:
     - name: Go tests
       if: ${{ !cancelled() }}
       run: |
-        CC=clang CXX=clang++ go test -tags migrated_fynedo ./backend/... ./sharedutil/...
+        CC=clang CXX=clang++ CGO_LDFLAGS=-lgdi32 go test -tags migrated_fynedo ./backend/... ./sharedutil/...
     - name: Build a small player with the mpv package of the app, and make test sounds
       if: ${{ !cancelled() }}
       run: |
@@ -212,6 +212,9 @@ jobs:
         "Config folder: $dir"
         Get-ChildItem $dir | Select-Object Name
         Set-Content "$dir\config.toml" @"
+        [Application]
+        LastLaunchedVersion = 'v0.22.1'
+
         [[Servers]]
         ServerType = 'Subsonic'
         Hostname = 'http://127.0.0.1:4533'
@@ -223,6 +226,8 @@ jobs:
         cmdkey "/generic:supersonic:$id" "/user:$id" /pass:test
     - uses: ./tools/start-test
       if: ${{ !cancelled() }}
+      env:
+        ALSOFT_DRIVERS: 'null'
       with:
         path: zip
         main: Supersonic.exe
@@ -231,6 +236,7 @@ jobs:
         expect: arm64
         script: |
           Set-Location $env:GITHUB_WORKSPACE
+          Get-Process wsl, WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force
           Get-ChildItem $env:LOCALAPPDATA, $env:APPDATA -Recurse -Filter supersonic.log -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName; Get-Content $_ }
           function Send($a) {
             $p = Start-Process $env:APP_PATH $a -PassThru -RedirectStandardInput song.txt -RedirectStandardOutput out.txt -RedirectStandardError err.txt
