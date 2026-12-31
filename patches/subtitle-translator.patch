@@ -1,12 +1,12 @@
 diff --git a/.github/workflows/desktop-build.yml b/.github/workflows/desktop-build.yml
-index 555b277..7bf45b9 100644
+index 555b277..51e52ec 100644
 --- a/.github/workflows/desktop-build.yml
 +++ b/.github/workflows/desktop-build.yml
 @@ -146,6 +146,10 @@ jobs:
        max-parallel: 1
        matrix:
          include:
-+          # First, so a failure here can't leave the release without latest.json.
++          # First, so later builds can write latest.json again if this one fails.
 +          - platform: "windows-11-arm"
 +            args: ""
 +            arch: arm64

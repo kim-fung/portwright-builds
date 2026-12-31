@@ -18,8 +18,8 @@ const github = async (input: unknown, options: { method?: string; body?: unknown
   if (method === 'GET' && /\/releases\/1\/assets$/.test(url.pathname)) return json(200, state.assets.map(({ content, ...asset }) => asset));
   const asset = state.assets.find((item) => item.id === id);
   if (method === 'GET' && id) {
-    // GitHub's documentation doesn't say what an unfinished file returns. Nothing usable is the only safe guess.
-    return asset?.state === 'uploaded'
+    // GitHub's documentation doesn't say what an unfinished file returns, so both an error and an empty file are tried.
+    return asset && (asset.state === 'uploaded' || process.env.UNFINISHED === 'empty')
       ? new Response(asset.content, { status: 200, headers: { 'content-type': 'application/octet-stream' } })
       : json(404, { message: 'Not Found' });
   }

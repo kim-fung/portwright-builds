@@ -191,9 +191,12 @@ jobs:
       shell: bash
       run: |-
         set -euo pipefail
-        git -C release apply --verbose ../tools/patches/subtitle-translator.patch
         python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install -q pyyaml
-        "$RUNNER_TEMP/venv/bin/python" -c "import json,yaml; print(json.dumps(yaml.safe_load(open('release/.github/workflows/desktop-build.yml',encoding='utf-8'))['jobs']['publish-tauri']['strategy']['matrix']['include']))" > matrix.json
+        matrix() { "$RUNNER_TEMP/venv/bin/python" -c "import json,yaml; print(json.dumps(yaml.safe_load(open('release/.github/workflows/desktop-build.yml',encoding='utf-8'))['jobs']['publish-tauri']['strategy']['matrix']['include']))"; }
+        matrix > matrix-current.json
+        git -C release apply --verbose ../tools/patches/subtitle-translator.patch
+        matrix > matrix.json
+        cat matrix-current.json
         cat matrix.json
         cp tools/scripts/subtitle-translator-feed/leg.ts action/
         cd action
@@ -212,4 +215,4 @@ jobs:
         EOF
         node bundle.mjs
         cd ..
-        node tools/scripts/subtitle-translator-feed/run.mjs matrix.json release
+        node tools/scripts/subtitle-translator-feed/run.mjs matrix.json matrix-current.json release
