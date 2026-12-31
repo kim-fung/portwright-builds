@@ -1,0 +1,98 @@
+diff --git a/.github/workflows/release-desktop.yml b/.github/workflows/release-desktop.yml
+index aabf02d..cb62f23 100644
+--- a/.github/workflows/release-desktop.yml
++++ b/.github/workflows/release-desktop.yml
+@@ -190,6 +190,46 @@ jobs:
+           name: windows
+           path: signed-windows/**/*
+ 
++  build-windows-arm64:
++    runs-on: windows-11-arm
++    # A failed arm64 build must not hold back the release
++    continue-on-error: true
++    steps:
++      - uses: actions/checkout@v4
++
++      - uses: actions/setup-node@v4
++        with:
++          node-version: 22
++
++      - name: Install dependencies
++        run: npm ci --no-audit --no-fund
++
++      - name: Build packages
++        run: npm run build:libs
++
++      - name: Build desktop app
++        shell: bash
++        run: npm run build -w apps/desktop
++        env:
++          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
++          RELAY_CONF_PUBKEY_HEX: ${{ secrets.RELAY_CONF_PUBKEY_HEX }}
++          SEEDER_PUBKEY: ${{ secrets.SEEDER_PUBKEY }}
++          VITE_SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
++          VITE_DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
++
++      # No MSIX: AppxManifest.xml is x64 only
++      - name: Make Windows installer + portable zip (arm64)
++        shell: bash
++        run: npm run dist:win:arm64 -w apps/desktop -- --targets=@electron-forge/maker-squirrel,@electron-forge/maker-zip
++
++      - name: Upload Windows arm64 artifacts
++        uses: actions/upload-artifact@v4
++        with:
++          name: windows-arm64
++          path: |
++            apps/desktop/out/make/squirrel.windows/arm64/*.exe
++            apps/desktop/out/make/zip/win32/arm64/*.zip
++
+   build-linux:
+     runs-on: ubuntu-24.04
+     steps:
+@@ -259,7 +299,7 @@ jobs:
+           path: apps/desktop/out/**/*.AppImage
+ 
+   release:
+-    needs: [build-macos, build-windows, build-linux, build-linux-arm64]
++    needs: [build-macos, build-windows, build-windows-arm64, build-linux, build-linux-arm64]
+     runs-on: ubuntu-latest
+     permissions:
+       contents: write
+diff --git a/README.md b/README.md
+index 61cb7ca..a4aeff0 100644
+--- a/README.md
++++ b/README.md
+@@ -69,7 +69,7 @@ Get the latest release from [altersend.com/download](https://altersend.com/downl
+ 
+ | Platform    | Download                                                                                                                                                                                    |
+ | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+-| **Windows** | [Microsoft Store](https://apps.microsoft.com/detail/9NHLK9GLVDLW) (signed) · [EXE installer](https://github.com/denislupookov/altersend/releases/latest)                                    |
++| **Windows** | [Microsoft Store](https://apps.microsoft.com/detail/9NHLK9GLVDLW) (signed) · [EXE installer (x64 / ARM64)](https://github.com/denislupookov/altersend/releases/latest)                      |
+ | **macOS**   | [DMG — Apple Silicon](https://github.com/denislupookov/altersend/releases/latest) · [DMG — Intel](https://github.com/denislupookov/altersend/releases/latest) · [Homebrew](#macos-homebrew) |
+ | **Linux**   | [AppImage](https://github.com/denislupookov/altersend/releases/latest) · [Flatpak](#linux-flatpak)                                                                                          |
+ | **Android** | [Google Play](https://play.google.com/store/apps/details?id=com.altersend.mobile) · [APK](https://github.com/denislupookov/altersend/releases/latest)                                       |
+diff --git a/apps/desktop/forge.config.cjs b/apps/desktop/forge.config.cjs
+index 70344fc..300e71b 100644
+--- a/apps/desktop/forge.config.cjs
++++ b/apps/desktop/forge.config.cjs
+@@ -171,17 +171,18 @@ module.exports = {
+     {
+       name: '@electron-forge/maker-squirrel',
+       platforms: ['win32'],
+-      config: {
++      config: (arch) => ({
+         name: appName,
+         authors: pkg.author || appName,
+         description: pkg.description || appName,
++        ...(arch === 'arm64' ? { setupExe: `${appName}-${pkg.version}-arm64 Setup.exe` } : {}),
+         ...(process.env.WINDOWS_CERTIFICATE_FILE
+           ? {
+               certificateFile: process.env.WINDOWS_CERTIFICATE_FILE,
+               certificatePassword: process.env.WINDOWS_CERTIFICATE_PASSWORD
+             }
+           : {})
+-      }
++      })
+     },
+     {
+       name: '@electron-forge/maker-zip',

@@ -1,0 +1,100 @@
+# Builds AlterSend for Arm64 from a pinned commit with the change in patches/, using the commands of its release job, then installs and starts it. Publishes nothing.
+name: b4-altersend
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b4-altersend.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - arch: arm64
+          os: windows-11-arm
+        - arch: x64
+          os: windows-latest
+    name: ${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: denislupookov/altersend
+        ref: 5b8acd38246445f2be03c8af815754d0f6de0eea
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: pwsh
+      working-directory: app
+      run: |-
+        git apply --verbose ../tools/patches/altersend.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 22
+    # The run lines of the new release job, taken from the patched workflow. x64 uses the same lines with its own make command.
+    - name: Build as the release job does
+      shell: bash
+      working-directory: app
+      run: |-
+        set -euo pipefail
+        python -m pip install -q pyyaml "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -X utf8 - ${{ matrix.arch }} <<'EOF'
+        import sys, yaml
+        job = yaml.safe_load(open('.github/workflows/release-desktop.yml', encoding='utf-8'))['jobs']['build-windows-arm64']
+        runs = '\n'.join(s['run'] for s in job['steps'] if 'run' in s)
+        assert runs.count('dist:win:arm64') == 1
+        open('../job.sh', 'w', encoding='utf-8', newline='\n').write(runs.replace('dist:win:arm64', 'dist:win:' + sys.argv[1]))
+        EOF
+        cat ../job.sh
+        bash -eo pipefail ../job.sh
+        find apps/desktop/out/make -type f
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        python -m portwright inspect (Get-ChildItem app/apps/desktop/out/make/zip -Recurse -Filter *.zip).FullName
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: altersend-${{ matrix.arch }}
+        path: |
+          app/apps/desktop/out/make/squirrel.windows/${{ matrix.arch }}/*.exe
+          app/apps/desktop/out/make/zip/win32/${{ matrix.arch }}/*.zip
+        retention-days: 5
+        if-no-files-found: error
+    - name: Tests of the transfer code
+      if: ${{ !cancelled() && matrix.arch == 'arm64' }}
+      shell: bash
+      working-directory: app
+      run: |-
+        set -euo pipefail
+        npm test -w packages/drive
+        npm test -w packages/core
+        npm test -w apps/desktop
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: app/apps/desktop/out/make/zip/win32/${{ matrix.arch }}/*.zip
+        main: AlterSend.exe
+        window: 'true'
+        seconds: '45'
+        expect: ${{ matrix.arch }}
+        script: |-
+          $bare = Get-Process bare -ErrorAction Stop
+          $bare | Format-List Id, Path
+          python -m portwright inspect $bare[0].Path
+          $bare | ForEach-Object { $_.Modules } | Where-Object FileName -Like '*.bare' | ForEach-Object { $_.FileName } | Sort-Object -Unique
+          Get-ChildItem "$env:APPDATA\AlterSend" -Depth 2 | Select-Object FullName
+          exit 0
+        artifact: altersend-start-${{ matrix.arch }}
