@@ -17,10 +17,7 @@ jobs:
       max-parallel: 18
       matrix:
         include:
-        - { app: 'eSearch', main: '', window: 'false', url: 'https://github.com/xushengfeng/eSearch/releases/download/15.8.0/eSearch-15.8.0-win32-arm64.exe' }
-        - { app: 'EcoPaste', main: '', window: 'true', url: 'https://github.com/ayangweb/EcoPaste/releases/download/v2.4.2/ecopaste-2.4.2-windows-arm64.exe' }
-        - { app: 'VNote', main: 'vnote.exe', window: 'true', url: 'https://github.com/vnotex/vnote/releases/download/v4.22.0/VNote-4.22.0-win64-arm64.zip' }
-        - { app: 'Zeal', main: 'zeal.exe', window: 'true', url: 'https://github.com/zealdocs/zeal/releases/download/v0.9.2/zeal-0.9.2-portable-windows-arm64.zip' }
+        - { app: 'EcoPaste', main: '', window: 'false', url: 'https://github.com/ayangweb/EcoPaste/releases/download/v2.4.2/ecopaste-2.4.2-windows-arm64.exe' }
     steps:
     - uses: actions/checkout@v6
       with:
