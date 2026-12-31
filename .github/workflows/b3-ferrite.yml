@@ -70,10 +70,24 @@ jobs:
         path: ferrite-portable-windows-arm64.zip
         retention-days: 5
         if-no-files-found: error
+    # GitHub's machines have no graphics driver, and Ferrite draws with OpenGL. For the test only, put Mesa's software OpenGL next to it.
+    - name: Start without OpenGL, then add software OpenGL
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        Expand-Archive ferrite-portable-windows-arm64.zip test
+        $p = Start-Process test/ferrite.exe -PassThru -RedirectStandardError err.txt -RedirectStandardOutput out.txt
+        if ($p.WaitForExit(20000)) { "Closed with exit code $($p.ExitCode)" } else { 'Still running'; $p.Kill() }
+        Get-Content err.txt, out.txt
+        Invoke-WebRequest https://github.com/mmozeiko/build-mesa/releases/download/26.3.3/mesa-llvmpipe-arm64-26.3.3.7z -OutFile mesa.7z
+        if ((Get-FileHash mesa.7z).Hash -ne '90145336fa754b454938318b8f2d9f58cc121ec7f27eed25eb4da387bad26ca8') { throw 'Wrong checksum' }
+        7z x mesa.7z -omesa | Out-Null
+        Get-ChildItem mesa -Recurse -File | ForEach-Object { $_.Name; if ($_.Extension -eq '.dll') { Copy-Item $_ test } }
+        exit 0
     - uses: ./tools/start-test
       if: ${{ !cancelled() }}
       with:
-        path: ferrite-portable-windows-arm64.zip
+        path: test
         main: ferrite.exe
         window: 'true'
         seconds: '30'
@@ -88,7 +102,7 @@ jobs:
     - uses: ./tools/start-test
       if: ${{ !cancelled() }}
       with:
-        path: ferrite-portable-windows-arm64.zip
+        path: test
         main: ferrite.exe
         window: 'true'
         seconds: '30'
@@ -99,6 +113,44 @@ jobs:
       if: ${{ !cancelled() }}
       shell: pwsh
       run: cargo test --locked
+  # The released x64 app on an x64 machine, to compare.
+  x64-released:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Download
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: gh release download v0.3.1 -R OlaProeis/Ferrite -p ferrite-portable-windows-x64.zip
+    # GitHub's machines have no graphics driver, and Ferrite draws with OpenGL. For the test only, put Mesa's software OpenGL next to it.
+    - name: Start without OpenGL, then add software OpenGL
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        Expand-Archive ferrite-portable-windows-x64.zip test
+        $p = Start-Process test/ferrite.exe -PassThru -RedirectStandardError err.txt -RedirectStandardOutput out.txt
+        if ($p.WaitForExit(20000)) { "Closed with exit code $($p.ExitCode)" } else { 'Still running'; $p.Kill() }
+        Get-Content err.txt, out.txt
+        Invoke-WebRequest https://github.com/mmozeiko/build-mesa/releases/download/26.3.3/mesa-llvmpipe-x64-26.3.3.7z -OutFile mesa.7z
+        if ((Get-FileHash mesa.7z).Hash -ne '4c4480b7378bc82658dcc7c78a8e0a2cff74490f7738e06771678b3f897fae47') { throw 'Wrong checksum' }
+        7z x mesa.7z -omesa | Out-Null
+        Get-ChildItem mesa -Recurse -File | ForEach-Object { $_.Name; if ($_.Extension -eq '.dll') { Copy-Item $_ test } }
+        exit 0
+    - uses: ./tools/start-test
+      with:
+        path: test
+        main: ferrite.exe
+        window: 'true'
+        seconds: '30'
+        expect: x64
+        artifact: ferrite-x64-start
   actionlint:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -122,7 +174,7 @@ jobs:
     - name: Compare actionlint before and after
       shell: bash
       run: |-
-        lint() { docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -no-color -oneline -shellcheck= .github/workflows/release.yml | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort; }
+        lint() { docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -no-color -oneline -shellcheck= -ignore 'label "windows-11-arm" is unknown' .github/workflows/release.yml | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort; }
         lint > after.txt || true
         git apply -R tools/patches/ferrite.patch
         lint > before.txt || true
