@@ -1,4 +1,4 @@
-# Builds the Arm64 ZIP of LogExpert from a pinned commit with the change in patches/, runs its tests and starts it. Publishes nothing.
+# Builds the Arm64 ZIP of LogExpert from a pinned commit with the change in patches/, and starts it. The tests ran in run 53001333691 and in b3-logexpert-memory. Publishes nothing.
 name: b3-logexpert
 'on':
   workflow_dispatch: null
@@ -92,33 +92,6 @@ jobs:
         expect: arm64
         artifact: logexpert-arm64-start
         arguments: ${{ env.PWSAMPLE }}
-  test:
-    runs-on: windows-11-arm
-    timeout-minutes: 60
-    permissions:
-      contents: read
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        repository: LogExperts/LogExpert
-        ref: feb53216202499ffa3fb09526e442be60d157a22
-        persist-credentials: false
-        fetch-depth: 0
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-        path: tools
-    - name: Apply the patch
-      shell: bash
-      run: |-
-        git apply --verbose tools/patches/logexpert.patch
-        git diff --stat
-    - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
-      with:
-        dotnet-version: 10.0.x
-    - name: Tests
-      shell: pwsh
-      run: ./build.ps1 --target Test --configuration Release
   actionlint:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -142,7 +115,7 @@ jobs:
     - name: Compare actionlint before and after
       shell: bash
       run: |-
-        lint() { docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -no-color -oneline -shellcheck= .github/workflows/release.yml | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort; }
+        lint() { docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -no-color -oneline -shellcheck= -ignore 'label "windows-11-arm" is unknown' .github/workflows/release.yml | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort; }
         lint > after.txt || true
         git apply -R tools/patches/logexpert.patch
         lint > before.txt || true
