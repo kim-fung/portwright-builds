@@ -1,0 +1,116 @@
+# Builds net-merge for Arm64 and x64 from a pinned commit with the changes in patches/, then installs and starts it. Publishes nothing.
+name: b2-net-merge
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b2-net-merge.yml
+permissions:
+  contents: read
+jobs:
+  net-merge:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: windows-11-arm
+          arch: arm64
+          suffix: -arm64
+        - os: windows-latest
+          arch: x64
+          suffix: ''
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: net-merge/net-merge
+        ref: d658f47403ec912712a40b9daaacd76265c942f9
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: pwsh
+      working-directory: app
+      run: |-
+        git apply --verbose ../tools/patches/net-merge.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+    - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+      with:
+        go-version-file: app/go.mod
+        cache: false
+    - name: Install Inno Setup
+      run: choco install innosetup --no-progress -y
+    # build.ps1 also runs go vet and the project's tests.
+    - name: Build
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'
+        scripts/build.ps1 -Version 0.4.8 -RepoUrl https://github.com/net-merge/net-merge
+        Get-ChildItem dist
+        foreach ($name in 'net-merge-setup-0.4.8${{ matrix.suffix }}.exe', 'net-merge-0.4.8-portable${{ matrix.suffix }}.zip') {
+          if (!(Test-Path "dist/$name")) { throw "$name is missing" }
+        }
+        if ((Get-Item dist/net-merge-tray.exe).VersionInfo.ProductName -ne 'net-merge') { throw 'net-merge-tray.exe has no version info' }
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        Get-ChildItem app/dist/net-merge-setup-*.exe, app/dist/*.zip, app/dist/wintun.dll | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: net-merge-build-${{ matrix.arch }}
+        path: |
+          app/dist/net-merge-setup-*.exe
+          app/dist/*-portable*.zip
+        retention-days: 5
+        if-no-files-found: error
+    # -off: the tray starts without changing the machine's routes.
+    - uses: ./tools/start-test
+      with:
+        path: app/dist/net-merge-setup-0.4.8${{ matrix.suffix }}.exe
+        main: net-merge-tray.exe
+        arguments: tray -off
+        window: 'false'
+        expect: ${{ matrix.arch }}
+        seconds: '40'
+        artifact: net-merge-start-${{ matrix.arch }}
+    - uses: ./tools/start-test
+      with:
+        path: app/dist/net-merge-0.4.8-portable${{ matrix.suffix }}.zip
+        main: net-merge.exe
+        arguments: version
+        window: 'false'
+        expect: ${{ matrix.arch }}
+        seconds: '10'
+        artifact: net-merge-portable-start-${{ matrix.arch }}
+    # The project's own test with a real Wintun adapter, routes and traffic.
+    - name: Windows smoke test
+      shell: pwsh
+      working-directory: app
+      timeout-minutes: 15
+      run: |-
+        go build -o dist/winfakeup.exe ./scripts/winfakeup
+        if ($LASTEXITCODE) { exit 1 }
+        scripts/windows-smoke.ps1 dist\net-merge.exe
+    # No published release has the Arm64 installer yet, so on Arm64 this has to fall back to the x64 one.
+    - name: Install script
+      shell: pwsh
+      working-directory: app
+      timeout-minutes: 10
+      run: |-
+        $ErrorActionPreference='Stop'
+        Get-Process net-merge, net-merge-tray -ErrorAction Ignore | Stop-Process -Force
+        "PROCESSOR_ARCHITECTURE is $env:PROCESSOR_ARCHITECTURE"
+        $env:NET_MERGE_NO_START = '1'
+        ./install.ps1
+        & "$env:ProgramFiles\net-merge\net-merge.exe" version
+        if ($LASTEXITCODE) { exit 1 }

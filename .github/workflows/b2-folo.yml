@@ -1,0 +1,160 @@
+# Builds Folo for Arm64 and x64 from a pinned commit with the changes in patches/, then installs and starts it. Publishes nothing.
+name: b2-folo
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b2-folo.yml
+permissions:
+  contents: read
+jobs:
+  folo:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: windows-11-arm
+          arch: arm64
+          feed: latest-arm64.yml
+        - os: windows-latest
+          arch: x64
+          feed: latest.yml
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      NODE_OPTIONS: --max-old-space-size=8192
+      VITE_WEB_URL: https://app.folo.is
+      VITE_API_URL: https://api.follow.is
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: RSSNext/Folo
+        ref: 30624238f515cd71cb47859eac3045a689cf7d9b
+        persist-credentials: false
+        lfs: true
+        path: app
+    - name: Apply the patch
+      shell: pwsh
+      working-directory: app
+      run: |-
+        git apply --verbose ../tools/patches/folo.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      with:
+        package_json_file: app/package.json
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 22
+    - name: Install dependencies
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        pnpm install --frozen-lockfile
+        pnpm run build:packages
+    - name: Build
+      shell: pwsh
+      working-directory: app/apps/desktop
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        pnpm update:main-hash
+        pnpm build:electron-vite
+        pnpm build:electron-forge
+        Get-ChildItem out/make -Recurse -File | ForEach-Object { '{0}  {1:N1} MB' -f $_.FullName, ($_.Length / 1MB) }
+    # The release job runs this script after signing. The feed has to name this build's installer and nothing else.
+    - name: Update file
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        npx tsx apps/desktop/scripts/update-windows-yml.ts
+        $feeds = @(Get-ChildItem apps/desktop/out/make -Recurse -Filter *.yml)
+        if ($feeds.Count -ne 1 -or $feeds[0].Name -ne '${{ matrix.feed }}') { throw "Unexpected update files: $($feeds.FullName -join ', ')" }
+        $text = Get-Content $feeds[0].FullName -Raw
+        $text
+        if ([regex]::Matches($text, 'url:').Count -ne 1 -or $text -notmatch 'url: Folo-[\d.]+-windows-${{ matrix.arch }}\.exe') { throw 'The update file does not name exactly this installer' }
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        Get-ChildItem app/apps/desktop/out/make/squirrel.windows/${{ matrix.arch }} -File | Where-Object Extension -In '.exe', '.nupkg' | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: folo-build-${{ matrix.arch }}
+        path: |
+          app/apps/desktop/out/make/**/*-windows-${{ matrix.arch }}.exe
+          app/apps/desktop/out/make/**/latest*.yml
+        retention-days: 5
+        if-no-files-found: error
+    - name: App version
+      id: version
+      shell: pwsh
+      run: |-
+        "version=$((Get-Content app/apps/desktop/package.json -Raw | ConvertFrom-Json).version)" >> $env:GITHUB_OUTPUT
+    # Squirrel puts a small x86 starter named Folo.exe beside the app folder, so main names the app itself.
+    - uses: ./tools/start-test
+      with:
+        path: app/apps/desktop/out/make/squirrel.windows/${{ matrix.arch }}/*-windows-${{ matrix.arch }}.exe
+        install-arguments: --silent
+        main: app-${{ steps.version.outputs.version }}\Folo.exe
+        window: 'true'
+        expect: ${{ matrix.arch }}
+        seconds: '45'
+        artifact: folo-start-${{ matrix.arch }}
+    - name: Update tests
+      if: always()
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        pnpm exec vitest run .github/scripts/build-ota-release.test.ts -t 'desktop platform manifests'
+        Push-Location apps/desktop/layer/main
+        pnpm exec vitest run src/updater
+        Pop-Location
+  # The checks that the project asks for before a pull request, on the machine type its CI uses.
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      NODE_OPTIONS: --max-old-space-size=12288
+      VITE_WEB_URL: https://app.folo.is
+      VITE_API_URL: https://api.follow.is
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: RSSNext/Folo
+        ref: 30624238f515cd71cb47859eac3045a689cf7d9b
+        persist-credentials: false
+        path: app
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      with:
+        package_json_file: app/package.json
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 22
+    - name: Format, types, lint and release script tests
+      shell: bash
+      working-directory: app
+      run: |-
+        set -euo pipefail
+        git apply --verbose ../tools/patches/folo.patch
+        files=$(git diff --name-only)
+        pnpm install --frozen-lockfile
+        pnpm exec prettier --check $files
+        pnpm exec turbo run typecheck --filter=@follow/electron-main
+        pnpm exec vitest run .github/scripts/build-ota-release.test.ts .github/scripts/release-workflow-guards.test.ts
+        pnpm exec eslint $files
