@@ -1,14 +1,15 @@
 diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
-index 39e98f27..4fa176a2 100644
+index 39e98f27..077423b6 100644
 --- a/.github/workflows/release.yml
 +++ b/.github/workflows/release.yml
-@@ -193,6 +193,41 @@ jobs:
+@@ -193,6 +193,42 @@ jobs:
            POSTHOG_PUBLIC_API_KEY: ${{ secrets.POSTHOG_PUBLIC_API_KEY }}
          run: npm run build && npx electron-builder --win -p always
  
 +  release-win-arm64:
 +    name: Release Windows ARM64 packages
 +    runs-on: windows-11-arm
++    needs: release-win # The release draft exists by then
 +    # A failed ARM64 build must not hold back the release
 +    continue-on-error: true
 +

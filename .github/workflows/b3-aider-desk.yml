@@ -23,7 +23,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: magiksoft/aider-desk
-        ref: e9ba0f0361389620dccd90eedab2025310f1d69a
+        ref: 17ab6762f927a1f88bf3b0a59b0e80d8f52bf7f7
         persist-credentials: false
         path: app
     - name: Apply the patch
