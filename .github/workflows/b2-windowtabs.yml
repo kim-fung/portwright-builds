@@ -30,7 +30,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: leafOfTree/WindowTabs
-        ref: 270ad86b520d4096f6c242c10c8a34d4601145a6
+        ref: d54d71de7adb633703a2caa3ce4c628ecc734dfd
         persist-credentials: false
         path: app
     - name: Apply the patch
