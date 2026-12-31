@@ -1,0 +1,113 @@
+diff --git a/README.md b/README.md
+index ff68f3b..7642bfd 100644
+--- a/README.md
++++ b/README.md
+@@ -86,4 +86,4 @@ or with any other AUR helper.
+ 
+ ### Windows
+ 
+-Download the `.exe` installer from the [releases page](https://github.com/tweakphp/tweakphp/releases) and run it.
++Download the `.exe` installer from the [releases page](https://github.com/tweakphp/tweakphp/releases) and run it. On Windows ARM64, use the one that ends in `-arm64.exe`.
+diff --git a/package.json b/package.json
+index f191b65..6a29f5d 100644
+--- a/package.json
++++ b/package.json
+@@ -153,7 +153,8 @@
+         {
+           "target": "nsis",
+           "arch": [
+-            "x64"
++            "x64",
++            "arm64"
+           ]
+         }
+       ],
+@@ -162,11 +163,15 @@
+           "from": "phpantom-bin",
+           "to": "phpantom",
+           "filter": [
+-            "x86_64-pc-windows-msvc/**"
++            "x86_64-pc-windows-msvc/**",
++            "aarch64-pc-windows-msvc/**"
+           ]
+         }
+       ]
+     },
++    "nsis": {
++      "buildUniversalInstaller": false
++    },
+     "afterSign": "scripts/notarize.js"
+   },
+   "overrides": {
+diff --git a/src/main/lsp/phpantom-config.js b/src/main/lsp/phpantom-config.js
+index f6859a0..3e52d96 100644
+--- a/src/main/lsp/phpantom-config.js
++++ b/src/main/lsp/phpantom-config.js
+@@ -10,10 +10,10 @@ export const PHPANTOM_RELEASE_BASE_URL = 'https://github.com/PHPantom-dev/phpant
+ // per Rust triple: .zip for windows-msvc, .tar.gz otherwise. The server binary
+ // sits at the archive root as `phpantom_lsp` (`.exe` on Windows).
+ //
+-// No win32-ia32 asset exists upstream, and no windows arm64 electron target is
+-// built, so both map to null.
++// No win32-ia32 asset exists upstream, so it maps to null.
+ const TARGETS = {
+   'win32-x64': { triple: 'x86_64-pc-windows-msvc', archive: 'zip', binary: 'phpantom_lsp.exe' },
++  'win32-arm64': { triple: 'aarch64-pc-windows-msvc', archive: 'zip', binary: 'phpantom_lsp.exe' },
+   'darwin-x64': { triple: 'x86_64-apple-darwin', archive: 'tar.gz', binary: 'phpantom_lsp' },
+   'darwin-arm64': { triple: 'aarch64-apple-darwin', archive: 'tar.gz', binary: 'phpantom_lsp' },
+   'linux-x64': { triple: 'x86_64-unknown-linux-gnu', archive: 'tar.gz', binary: 'phpantom_lsp' },
+@@ -21,10 +21,10 @@ const TARGETS = {
+ }
+ 
+ // Platforms whose electron builds ship PHPantom, with every arch each release
+-// workflow must bundle: macOS is universal (both triples), Linux builds
+-// x64+arm64, Windows builds x64 only.
++// workflow must bundle: macOS is universal (both triples), Linux and Windows
++// build x64+arm64.
+ const PLATFORM_ARCHES = {
+-  win32: ['x64'],
++  win32: ['x64', 'arm64'],
+   darwin: ['x64', 'arm64'],
+   linux: ['x64', 'arm64'],
+ }
+diff --git a/src/main/lsp/phpantom-config.test.ts b/src/main/lsp/phpantom-config.test.ts
+index b49ec61..a12dbce 100644
+--- a/src/main/lsp/phpantom-config.test.ts
++++ b/src/main/lsp/phpantom-config.test.ts
+@@ -10,6 +10,7 @@ import {
+ describe('phpantomTarget', () => {
+   it.each([
+     ['win32', 'x64', 'x86_64-pc-windows-msvc'],
++    ['win32', 'arm64', 'aarch64-pc-windows-msvc'],
+     ['darwin', 'x64', 'x86_64-apple-darwin'],
+     ['darwin', 'arm64', 'aarch64-apple-darwin'],
+     ['linux', 'x64', 'x86_64-unknown-linux-gnu'],
+@@ -20,7 +21,6 @@ describe('phpantomTarget', () => {
+ 
+   it('has no mapping for windows ia32 (no upstream asset) and unknown combos', () => {
+     expect(phpantomTarget('win32', 'ia32')).toBeNull()
+-    expect(phpantomTarget('win32', 'arm64')).toBeNull()
+     expect(phpantomTarget('freebsd', 'x64')).toBeNull()
+     expect(phpantomTarget('darwin', 'ppc64')).toBeNull()
+   })
+@@ -41,6 +41,7 @@ describe('phpantomTarget', () => {
+ describe('phpantomAssetName', () => {
+   it.each([
+     ['win32', 'x64', `phpantom_lsp-x86_64-pc-windows-msvc.zip`],
++    ['win32', 'arm64', `phpantom_lsp-aarch64-pc-windows-msvc.zip`],
+     ['darwin', 'x64', `phpantom_lsp-x86_64-apple-darwin.tar.gz`],
+     ['darwin', 'arm64', `phpantom_lsp-aarch64-apple-darwin.tar.gz`],
+     ['linux', 'x64', `phpantom_lsp-x86_64-unknown-linux-gnu.tar.gz`],
+@@ -82,10 +83,10 @@ describe('phpantomTargetsForPlatform', () => {
+     expect(triples).toEqual(['x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu'])
+   })
+ 
+-  it('lists only x64 for windows (ia32 is not supported upstream)', () => {
++  it('lists x64 and arm64 for windows (ia32 is not supported upstream)', () => {
+     const targets = phpantomTargetsForPlatform('win32')
+ 
+-    expect(targets.map(target => target.triple)).toEqual(['x86_64-pc-windows-msvc'])
++    expect(targets.map(target => target.triple)).toEqual(['x86_64-pc-windows-msvc', 'aarch64-pc-windows-msvc'])
+     expect(targets[0].binary).toBe('phpantom_lsp.exe')
+   })
+ 

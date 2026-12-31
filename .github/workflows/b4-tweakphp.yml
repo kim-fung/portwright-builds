@@ -1,0 +1,206 @@
+# Builds TweakPHP for Arm64 and x64 from a pinned commit with the change in patches/, then installs and starts it. Publishes nothing.
+name: b4-tweakphp
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b4-tweakphp.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: tweakphp/tweakphp
+        ref: e189dce9f37f560ff0c3f8fc5f6262863a023dde
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: bash
+      working-directory: app
+      run: |-
+        git apply --verbose ../tools/patches/tweakphp.patch
+        git diff --stat
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 22
+    - name: Build
+      shell: pwsh
+      working-directory: app
+      env:
+        VITE_LSP_WEBSOCKET_PORT: 54331
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        npm ci
+        npm run update-phpantom
+        npm run build-win -- --publish never
+        $files = (Get-ChildItem release/*.exe | Sort-Object Name).Name -join ', '
+        $files
+        if ($files -ne 'TweakPHP Setup 0.15.0-arm64.exe, TweakPHP Setup 0.15.0.exe') { throw 'Other files than expected' }
+        Get-ChildItem release -File | ForEach-Object { '{0}  {1:N1} MB' -f $_.Name, ($_.Length / 1MB) }
+        Get-Content release/latest.yml
+    # Which file each installed app would take from latest.yml, with the electron-updater of this commit and the oldest one that package.json allows
+    - name: Update file
+      shell: bash
+      working-directory: app
+      run: |-
+        mkdir ../old && (cd ../old && npm init -y > /dev/null && npm i --silent electron-updater@6.3.9)
+        cat > pick.js <<'EOF'
+        const fs = require('fs'), path = require('path'), assert = require('assert')
+        const info = require('js-yaml').load(fs.readFileSync('release/latest.yml', 'utf8'))
+        const x64 = `TweakPHP-Setup-${info.version}.exe`, arm64 = `TweakPHP-Setup-${info.version}-arm64.exe`
+        assert.deepEqual(info.files.map(f => f.url), [x64, arm64])
+        assert.equal(info.path, x64)
+        for (const [dir, arch, want] of [['node_modules', 'x64', x64], ['node_modules', 'arm64', arm64], ['../old/node_modules', 'x64', x64]]) {
+          Object.defineProperty(process, 'arch', { value: arch })
+          const p = require(path.resolve(dir, 'electron-updater/out/providers/Provider.js'))
+          const got = p.findFile(p.resolveFiles(info, new URL('https://example.com/')), 'exe').url.pathname.slice(1)
+          console.log(require(path.resolve(dir, 'electron-updater/package.json')).version, arch, got)
+          assert.equal(got, want)
+        }
+        EOF
+        node pick.js
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        Get-ChildItem app/release/*.exe | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        python -m portwright inspect app/release/win-arm64-unpacked
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: tweakphp-build
+        path: |
+          app/release/*.exe
+          app/release/latest.yml
+        retention-days: 5
+        if-no-files-found: error
+  start:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: windows-11-arm
+          arch: arm64
+          file: TweakPHP Setup 0.15.0-arm64.exe
+        - os: windows-latest
+          arch: x64
+          file: TweakPHP Setup 0.15.0.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 22
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: tweakphp-build
+        path: build
+    - name: PHP and settings
+      shell: pwsh
+      run: |-
+        if (!(Get-Command php -ErrorAction SilentlyContinue)) { choco install php --no-progress -y | Select-Object -Last 5; $env:PATH = [Environment]::GetEnvironmentVariable('PATH', 'Machine') }
+        $php = (Get-Command php).Source
+        "PHP_EXE=$php" >> $env:GITHUB_ENV
+        & $php -v
+        New-Item -ItemType Directory -Force "$HOME/.tweakphp" | Out-Null
+        '{"languageServer":"phpantom"}' | Set-Content "$HOME/.tweakphp/settings.json"
+        # Runs PHP code with the app, then asks its language server (PHPantom) for an answer.
+        @'
+        const wait = ms => new Promise(r => setTimeout(r, ms)), os = require('os'), path = require('path')
+        ;(async () => {
+          let page
+          for (let i = 0; i < 40 && !page; i++) { page = (await fetch('http://127.0.0.1:9222/json/list').then(r => r.json()).catch(() => [])).find(p => p.type === 'page'); await wait(1000) }
+          const ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r)
+          const run = expression => new Promise(r => { ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id === 1) r(m.result.result?.value ?? m) }; ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } })) })
+          const payload = { tabId: 991, code: 'echo "sum:" . (40 + 2) . " " . PHP_VERSION;', connection: { type: 'local', php: process.env.PHP_EXE, path: path.join(os.homedir(), '.tweakphp', 'laravel') } }
+          const out = await run(`new Promise(ok => { const got = []; const i = window.ipcRenderer
+            i.on('client.execute.stream', m => got.push(m)); i.on('client.execute.reply', m => { got.push(m); if (m.tabId === 991) ok(JSON.stringify(got)) })
+            i.send('client.execute', ${JSON.stringify(payload)}); setTimeout(() => ok('timeout ' + JSON.stringify(got)), 90000) })`)
+          console.log('PHP:', String(out).slice(0, 1500))
+          const lsp = new WebSocket('ws://127.0.0.1:54331/'); await new Promise((r, no) => { lsp.onopen = r; lsp.onerror = no })
+          const answer = new Promise(r => { lsp.onmessage = e => { const m = JSON.parse(e.data); if (m.id === 1) r(m) }; setTimeout(() => r({ timeout: true }), 60000) })
+          lsp.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { processId: null, rootUri: null, capabilities: {} } }))
+          const m = await answer; console.log('LSP:', JSON.stringify(m).slice(0, 600))
+          process.exit(/sum:42/.test(out) && m.result ? 0 : 1)
+        })().catch(e => { console.error(e); process.exit(1) })
+        '@ | Set-Content use.js
+        @'
+        node use.js
+        $code = $LASTEXITCODE
+        Get-CimInstance Win32_Process -Filter "Name like 'phpantom%'" | ForEach-Object ExecutablePath
+        if ($code) { throw 'PHP or the language server failed' }
+        if (!(Get-Process phpantom_lsp -ErrorAction SilentlyContinue)) { throw 'PHPantom is not running' }
+        '@ | Set-Content use.ps1
+    - uses: ./tools/start-test
+      id: start
+      with:
+        path: build/${{ matrix.file }}
+        main: TweakPHP.exe
+        arguments: --remote-debugging-port=9222
+        window: 'true'
+        expect: ${{ matrix.arch }}
+        seconds: '40'
+        script: ./use.ps1
+        artifact: tweakphp-start-${{ matrix.arch }}
+    - name: SQLite in the installed app
+      shell: pwsh
+      env:
+        ELECTRON_RUN_AS_NODE: '1'
+        APP: ${{ steps.start.outputs.app }}
+      run: |-
+        @'
+        const path = require('path'), os = require('os')
+        const Database = require(path.join(path.dirname(process.env.APP), 'resources/app.asar/node_modules/better-sqlite3'))
+        const db = new Database(path.join(os.homedir(), '.tweakphp/tweakphp.db'), { readonly: true })
+        const tables = db.prepare("select name from sqlite_master where type = 'table'").all().map(r => r.name)
+        console.log(process.arch, tables.join(', ')); process.exit(tables.length > 3 ? 0 : 1)
+        '@ | Set-Content sqlite.js
+        $p = Start-Process $env:APP -ArgumentList (Resolve-Path sqlite.js).Path -Wait -PassThru -NoNewWindow -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+        Get-Content out.txt, err.txt
+        exit $p.ExitCode
+  # The project's own checks for a pull request
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: tweakphp/tweakphp
+        ref: e189dce9f37f560ff0c3f8fc5f6262863a023dde
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: bash
+      working-directory: app
+      run: |-
+        git apply --verbose ../tools/patches/tweakphp.patch
+        git diff --stat
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 22
+    - name: Style, types and tests
+      shell: bash
+      working-directory: app
+      run: |-
+        set -euo pipefail
+        npm ci
+        npm run lint
+        npm run typecheck
+        npm test

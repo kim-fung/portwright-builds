@@ -1,0 +1,150 @@
+# Builds Bdash for Arm64 and x64 from a pinned commit with the change in patches/, then installs and starts it. Publishes nothing.
+name: b4-bdash
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b4-bdash.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: bdash-app/bdash
+        ref: 567851831a112b58e5c2649da207b73036a0309e
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: bash
+      working-directory: app
+      run: |-
+        git apply --verbose ../tools/patches/bdash.patch
+        git diff --stat
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 24
+    # The commands of prepare_release.yml. Only "--publish always" becomes "--publish never".
+    - name: Build
+      shell: bash
+      working-directory: app
+      run: |-
+        set -euo pipefail
+        yarn --prefer-offline
+        yarn mcp:install
+        yarn mcp:build
+        test "$(grep -c -- '--publish always' package.json)" = 1
+        sed -i 's/--publish always/--publish never/' package.json
+        yarn run release:prepare
+        ls -la dist/production
+        cat dist/production/latest.yml
+        test "$(cd dist/production && ls *.exe | sort)" = "$(printf 'Bdash Setup 1.36.0-arm64.exe\nBdash Setup 1.36.0.exe')"
+    - name: SQLite files in each app
+      shell: bash
+      working-directory: app/dist/production
+      run: |-
+        python - <<'EOF'
+        import glob, struct
+        for f in sorted(glob.glob('win*-unpacked/**/*.node', recursive=True)):
+            b = open(f, 'rb').read(4096); o = struct.unpack_from('<I', b, 60)[0]
+            print({0x8664: 'x64', 0xaa64: 'arm64', 0x14c: 'x86'}.get(struct.unpack_from('<H', b, o + 4)[0]), f)
+        EOF
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        Get-ChildItem app/dist/production/*.exe | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: bdash-build
+        path: |
+          app/dist/production/*.exe
+          app/dist/production/latest.yml
+        retention-days: 5
+        if-no-files-found: error
+  start:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: windows-11-arm
+          arch: arm64
+          file: Bdash Setup 1.36.0-arm64.exe
+        - os: windows-latest
+          arch: x64
+          file: Bdash Setup 1.36.0.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: bdash-build
+        path: build
+    - uses: ./tools/start-test
+      id: start
+      with:
+        path: build/${{ matrix.file }}
+        main: Bdash.exe
+        window: 'true'
+        expect: ${{ matrix.arch }}
+        seconds: '30'
+        artifact: bdash-start-${{ matrix.arch }}
+    # Bdash keeps its own data in SQLite, and SQLite is one of its data sources. Loads the packaged module with the packaged Electron.
+    - name: SQLite in the installed app
+      shell: pwsh
+      env:
+        ELECTRON_RUN_AS_NODE: '1'
+        APP: ${{ steps.start.outputs.app }}
+      run: |-
+        @'
+        const path = require('path'), os = require('os'), fs = require('fs')
+        const sqlite3 = require(path.join(path.dirname(process.env.APP), 'resources/app.asar/node_modules/sqlite3'))
+        const all = (file, sql) => new Promise((ok, no) => { const db = new sqlite3.Database(file, e => e ? no(e) : db.all(sql, (e, r) => e ? no(e) : ok(r))) })
+        ;(async () => {
+          const own = path.join(os.homedir(), '.bdash/bdash.sqlite3')
+          console.log(process.arch, 'SQLite', (await all(':memory:', 'select sqlite_version() v'))[0].v)
+          const tables = (await all(own, "select name from sqlite_master where type = 'table'")).map(r => r.name)
+          console.log('tables of the app:', tables.join(', '))
+          process.exit(tables.includes('queries') ? 0 : 1)
+        })().catch(e => { console.error(e); process.exit(1) })
+        '@ | Set-Content sqlite.js
+        $p = Start-Process $env:APP -ArgumentList (Resolve-Path sqlite.js).Path -Wait -PassThru -NoNewWindow -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+        Get-Content out.txt, err.txt
+        exit $p.ExitCode
+    # The MCP server runs with the user's own Node.js, and its SQLite file is x64 in both installers.
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 24
+        architecture: x64
+    - name: MCP server with x64 Node.js
+      shell: pwsh
+      env:
+        APP: ${{ steps.start.outputs.app }}
+      run: |-
+        @'
+        const { spawn } = require('child_process'), path = require('path')
+        const p = spawn(process.execPath, [path.join(path.dirname(process.env.APP), 'resources/mcp/server.js')], { stdio: ['pipe', 'pipe', 'inherit'] })
+        const send = m => p.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n')
+        let text = ''
+        p.stdout.on('data', d => { text += d; console.log(String(d).trim().slice(0, 600)); if (text.includes('"id":2')) process.exit(/isError":true|"error"/.test(text) ? 1 : 0) })
+        send({ id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1' } } })
+        send({ method: 'notifications/initialized' })
+        send({ id: 2, method: 'tools/call', params: { name: 'list_datasources', arguments: {} } })
+        setTimeout(() => { console.log('no answer'); process.exit(1) }, 30000)
+        '@ | Set-Content mcp.js
+        node -p process.arch
+        node mcp.js
+        exit $LASTEXITCODE

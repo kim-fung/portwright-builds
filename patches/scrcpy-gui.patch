@@ -1,0 +1,100 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 1f8fde6..a1b06de 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -19,10 +19,15 @@ jobs:
+           - os: windows-latest
+             command: npm run dist:win
+             artifact: Windows
++          - os: windows-11-arm
++            command: npm run dist:win-arm64
++            artifact: Windows-arm64
++            optional: true
+           - os: ubuntu-latest
+             command: npm run dist:linux
+             artifact: Linux
+     runs-on: ${{ matrix.os }}
++    continue-on-error: ${{ matrix.optional || false }}
+     env:
+       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+     steps:
+@@ -37,10 +42,13 @@ jobs:
+       - run: npm ci
+       - run: npm test
+       - run: ${{ matrix.command }}
++        env:
++          # Without this, electron-builder 26.15.3 makes an Arm64 installer that leaves out the EXE and DLL files.
++          ELECTRON_BUILDER_7Z_FILTER: ${{ matrix.artifact == 'Windows-arm64' && 'BCJ' || '' }}
+       - name: Smoke packaged bundled runtime
+         run: npm run smoke:packaged-runtime
+       - name: Build Chocolatey package
+-        if: runner.os == 'Windows'
++        if: matrix.artifact == 'Windows'
+         shell: pwsh
+         run: |
+           $version = (Get-Content package.json | ConvertFrom-Json).version
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 68326f5..283e170 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,6 +6,7 @@
+ 
+ - Add Korean (`ko-KR`) interface language, including system-locale detection on first launch, persisted language selection, and a localized tray menu.
+ - Add in-app checks and updates for the latest stable official scrcpy bundle and its included adb, with platform-specific downloads, SHA-256 verification, persistent runtime selection, and a switch back to the original bundled version (#236, thanks @lorypelli).
++- Add native Windows Arm64 installer and portable builds. The bundled scrcpy 4.1 runtime is x64 and runs through emulation; the in-app runtime update installs the official Arm64 bundle.
+ 
+ ## 2.5.0
+ 
+diff --git a/README.md b/README.md
+index 75b035a..d821bf0 100644
+--- a/README.md
++++ b/README.md
+@@ -62,7 +62,7 @@ Release packages work without configuring `PATH`. If you choose another `scrcpy`
+ 
+ Download the package for your platform from [GitHub Releases](https://github.com/SimonAKing/scrcpy-gui/releases):
+ 
+-- **Windows:** x64 or 32-bit x86 installer (`.exe`) / portable `.zip`
++- **Windows:** x64, Arm64, or 32-bit x86 installer (`.exe`) / portable `.zip`
+ - **macOS:** Intel or Apple Silicon `.dmg` / `.zip`
+ - **Linux:** `.AppImage`, Debian (`.deb`), Arch (`.pacman`), or portable `.tar.gz`
+ 
+diff --git a/README.zh_CN.md b/README.zh_CN.md
+index 13ef7f7..8a64313 100644
+--- a/README.zh_CN.md
++++ b/README.zh_CN.md
+@@ -62,7 +62,7 @@ scrcpy 是 Genymobile 维护的高性能轻量工具。它可以通过 USB 或 T
+ 
+ 从 [GitHub Releases](https://github.com/SimonAKing/scrcpy-gui/releases) 下载对应平台的软件包：
+ 
+-- **Windows：**x64 或 32 位 x86 安装程序（`.exe`）/ 免安装 `.zip`
++- **Windows：**x64、Arm64 或 32 位 x86 安装程序（`.exe`）/ 免安装 `.zip`
+ - **macOS：**Intel 或 Apple 芯片版本的 `.dmg` / `.zip`
+ - **Linux：**`.AppImage`、Debian（`.deb`）、Arch（`.pacman`）或免安装 `.tar.gz`
+ 
+diff --git a/package.json b/package.json
+index 060f10b..07f08a2 100644
+--- a/package.json
++++ b/package.json
+@@ -30,6 +30,7 @@
+     "dist": "npm run build && npm run prepare:scrcpy && electron-builder --publish never",
+     "dist:mac": "npm run build && node scripts/fetch-scrcpy.mjs darwin && electron-builder --mac --x64 --arm64 --publish never",
+     "dist:win": "npm run build && node scripts/fetch-scrcpy.mjs win32 && electron-builder --win --x64 --ia32 --publish never",
++    "dist:win-arm64": "npm run build && node scripts/fetch-scrcpy.mjs win32 && electron-builder --win --arm64 --publish never",
+     "dist:linux": "npm run build && node scripts/fetch-scrcpy.mjs linux && electron-builder --linux --x64 --publish never"
+   },
+   "dependencies": {
+diff --git a/scripts/fetch-scrcpy.mjs b/scripts/fetch-scrcpy.mjs
+index 999ed0a..aefbacd 100644
+--- a/scripts/fetch-scrcpy.mjs
++++ b/scripts/fetch-scrcpy.mjs
+@@ -18,7 +18,9 @@ const artifacts = {
+   ],
+   win32: [
+     { file: `scrcpy-win64-v${VERSION}.zip`, arch: 'x64', sha256: '5b12172b3264b2889f4583ee64752ce832e29bc8b1089dca81093459697165db' },
+-    { file: `scrcpy-win32-v${VERSION}.zip`, arch: 'ia32', sha256: 'fa57b36622a53b6aec74c5e5b5c08236165efa445c4f186d48f176ebf9c24eec' }
++    { file: `scrcpy-win32-v${VERSION}.zip`, arch: 'ia32', sha256: 'fa57b36622a53b6aec74c5e5b5c08236165efa445c4f186d48f176ebf9c24eec' },
++    // scrcpy 4.1 has no Windows Arm64 bundle; Windows runs the x64 one through emulation.
++    { file: `scrcpy-win64-v${VERSION}.zip`, arch: 'arm64', sha256: '5b12172b3264b2889f4583ee64752ce832e29bc8b1089dca81093459697165db' }
+   ],
+   linux: [
+     { file: `scrcpy-linux-x86_64-v${VERSION}.tar.gz`, arch: 'x64', sha256: 'ad56ae8bfeedf41e824945c11dbf55fcb092b3e615b9b486f48a50e30d389635' }
