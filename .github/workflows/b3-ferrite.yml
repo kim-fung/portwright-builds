@@ -1,0 +1,130 @@
+# Builds the portable Arm64 ZIP of Ferrite from a pinned commit with the change in patches/, runs its tests and starts it. Publishes nothing.
+name: b3-ferrite
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b3-ferrite.yml
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: OlaProeis/Ferrite
+        ref: 64ab592c9387edc42d77a0ff30ce77a7f6a71346
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose tools/patches/ferrite.patch
+        git diff --stat
+    - name: Take the build steps from the changed release workflow
+      shell: bash
+      run: |-
+        python -m pip install -q pyyaml
+        python - <<'EOF'
+        import yaml
+        job = yaml.safe_load(open('.github/workflows/release.yml', encoding='utf-8'))['jobs']['release-windows-arm64']
+        runs = {s['name']: s['run'] for s in job['steps'] if 'run' in s}
+        for file, name in {'build.ps1': 'Build release', 'pack.ps1': 'Create portable release archive'}.items():
+            text = "$ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true\n" + runs[name]
+            open(file, 'w', encoding='utf-8').write(text)
+            print('#', name); print(text)
+        EOF
+    - name: Build
+      shell: pwsh
+      run: |-
+        rustup toolchain install 1.92.0 --profile minimal
+        rustc -vV
+        ./build.ps1
+        ./pack.ps1
+    - name: Check that the VC++ runtime isn't needed
+      shell: pwsh
+      run: |-
+        $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes('target/release/ferrite.exe'))
+        $dlls = [regex]::Matches($text, '(?i)(vcruntime|msvcp)\d+(_1)?\.dll') | ForEach-Object Value | Sort-Object -Unique
+        if ($dlls) { throw "Needs $dlls" }
+        'No VC++ runtime DLL is needed'
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        python -m portwright inspect ferrite-portable-windows-arm64.zip
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ferrite-arm64-build
+        path: ferrite-portable-windows-arm64.zip
+        retention-days: 5
+        if-no-files-found: error
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: ferrite-portable-windows-arm64.zip
+        main: ferrite.exe
+        window: 'true'
+        seconds: '30'
+        expect: arm64
+        artifact: ferrite-arm64-start
+    - name: Open a Markdown file
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        Set-Content sample.md "# Arm64`n`nA **bold** word and a list:`n`n- one`n- two`n`n``````rust`nfn main() {}`n``````"
+        "PWSAMPLE=$PWD\sample.md" >> $env:GITHUB_ENV
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: ferrite-portable-windows-arm64.zip
+        main: ferrite.exe
+        window: 'true'
+        seconds: '30'
+        expect: arm64
+        artifact: ferrite-arm64-open
+        arguments: ${{ env.PWSAMPLE }}
+    - name: Tests
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: cargo test --locked
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: OlaProeis/Ferrite
+        ref: 64ab592c9387edc42d77a0ff30ce77a7f6a71346
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose tools/patches/ferrite.patch
+        git diff --stat
+    - name: Compare actionlint before and after
+      shell: bash
+      run: |-
+        lint() { docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -no-color -oneline -shellcheck= .github/workflows/release.yml | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort; }
+        lint > after.txt || true
+        git apply -R tools/patches/ferrite.patch
+        lint > before.txt || true
+        cat before.txt
+        diff before.txt after.txt

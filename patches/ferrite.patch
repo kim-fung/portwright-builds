@@ -1,0 +1,68 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 0952c2b..b75c606 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -453,3 +453,38 @@ jobs:
+             ferrite-macos-x64.tar.gz
+             FerriteMDPortable_*_English.paf.exe
+             ferrite-windows-x64-setup.exe
++
++  # Unsigned portable zip for Windows on Arm (#217). Runs after the release, so a failure here doesn't affect it.
++  release-windows-arm64:
++    name: Add Windows Arm64 portable zip
++    needs: [release]
++    runs-on: windows-11-arm
++    permissions:
++      contents: write
++    env:
++      # Link the VC++ runtime into the exe; many Arm64 PCs don't have it installed.
++      RUSTFLAGS: -C target-feature=+crt-static
++
++    steps:
++      - name: Checkout
++        uses: actions/checkout@v4
++
++      - name: Install Rust (MSRV from rust-toolchain.toml)
++        uses: dtolnay/rust-toolchain@1.92.0
++
++      - name: Build release
++        run: cargo build --release
++
++      - name: Create portable release archive
++        shell: pwsh
++        run: |
++          mkdir release\portable
++          copy target\release\ferrite.exe release\
++          Set-Content release\portable\README.txt "This folder stores your Ferrite settings and session data."
++          Set-Content release\README.txt "Ferrite - Portable Edition for Windows on Arm (unsigned). Extract this folder anywhere and run ferrite.exe. Website: https://getferrite.dev"
++          Compress-Archive -Path release\* -DestinationPath ferrite-portable-windows-arm64.zip
++
++      - name: Add to the release
++        env:
++          GH_TOKEN: ${{ github.token }}
++        run: gh release upload "${{ github.ref_name }}" ferrite-portable-windows-arm64.zip --clobber
+diff --git a/README.md b/README.md
+index d950c37..89998f3 100644
+--- a/README.md
++++ b/README.md
+@@ -242,6 +242,7 @@ Download the latest release for your platform from [GitHub Releases](https://git
+ |----------|----------|-------|
+ | **Windows** | `ferrite-windows-x64.msi` | Recommended - full installer with Start Menu |
+ | Windows | `ferrite-portable-windows-x64.zip` | Portable - extract anywhere, run from USB |
++| Windows (Arm64) | `ferrite-portable-windows-arm64.zip` | Portable, unsigned - for Windows on Arm |
+ | **Linux (Debian/Ubuntu)** | `ferrite-editor_amd64.deb` | For Debian, Ubuntu, Mint, Pop!_OS |
+ | **Linux (Fedora/RHEL)** | `ferrite-editor.x86_64.rpm` | For Fedora, RHEL, CentOS, Rocky |
+ | Linux | `ferrite-linux-x64.tar.gz` | Universal - works on any distro |
+diff --git a/docs/github-release-checklist.md b/docs/github-release-checklist.md
+index ffa5e82..711badd 100644
+--- a/docs/github-release-checklist.md
++++ b/docs/github-release-checklist.md
+@@ -28,7 +28,7 @@ git push origin master && git push origin vX.Y.Z
+ 
+ ## After the GitHub Release workflow runs
+ 
+-1. Confirm all platform artifacts attached (Windows signed zip/MSI/PAF, **unsigned** `ferrite-windows-x64-setup.exe` Inno installer, Linux tar/deb/rpm, macOS DMG + tar per arch).
++1. Confirm all platform artifacts attached (Windows signed zip/MSI/PAF, **unsigned** `ferrite-windows-x64-setup.exe` Inno installer, **unsigned** `ferrite-portable-windows-arm64.zip`, Linux tar/deb/rpm, macOS DMG + tar per arch).
+ 2. Paste the macOS Gatekeeper block below into the release description (while GitHub macOS builds remain unsigned).
+ 3. Spot-check links in the pasted section (issue #130, install doc).
+ 

@@ -1,0 +1,62 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index eb9a6244..748c5ab3 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -159,3 +159,36 @@ jobs:
+         run: ./build.ps1 --target PublishChocolatey --skip --configuration Release
+         env:
+           ChocolateyApiKey: ${{ secrets.CHOCOLATEY_API_KEY }}
++
++  # The same build on an Arm64 machine gives an Arm64 LogExpert.exe. It runs after the release, so a
++  # failure here does not affect it.
++  release-arm64:
++    needs: release
++    runs-on: windows-11-arm
++    name: Add Arm64 zip to ${{ github.ref_name }}
++    permissions:
++      contents: write
++
++    steps:
++      - name: Checkout code
++        uses: actions/checkout@v4
++        with:
++          fetch-depth: 0  # Required for GitVersion to compute version from tags
++
++      - name: Install .NET Core
++        uses: actions/setup-dotnet@v4
++        with:
++          dotnet-version: 10.0.x
++
++      - name: Build and Package
++        run: ./build.ps1 --target Clean Restore Compile CopyLicenses CreatePackage --skip Test --configuration Release
++
++      - name: Add the zip to the GitHub release
++        shell: pwsh
++        env:
++          GH_TOKEN: ${{ github.token }}
++        run: |
++          $zip = Get-Item bin/LogExpert.*.zip
++          $arm64 = "$($zip.BaseName).arm64.zip"
++          Move-Item $zip $arm64
++          gh release upload ${{ github.ref_name }} $arm64 --clobber
+diff --git a/README.md b/README.md
+index ea6717d1..eb901a03 100644
+--- a/README.md
++++ b/README.md
+@@ -27,6 +27,7 @@ Summary of (most) features:
+ ## Download
+ 
+ * Follow the [Link](https://github.com/LogExperts/LogExpert/releases/latest) and download the latest package. Just extract it where you want and execute the application or download the Setup and install it
++* On an Arm64 PC, download `LogExpert.<version>.arm64.zip`. It needs the Arm64 version of .NET 10
+ * Install via chocolatey
+   ```choco install logexpert```
+ * the Chocolatey package is also on nuget.org, to download it by hand [Link](https://www.nuget.org/packages/logexpert)
+@@ -36,7 +37,7 @@ Summary of (most) features:
+ Requirements
+ 
+ * <https://dotnet.microsoft.com/en-us/download>
+-* .NET 10 (<https://dotnet.microsoft.com/en-us/download/dotnet/thank-you/runtime-desktop-10.0.0-windows-x64-installer>)
++* .NET 10 (<https://dotnet.microsoft.com/en-us/download/dotnet/thank-you/runtime-desktop-10.0.0-windows-x64-installer>, on Arm64 PCs <https://dotnet.microsoft.com/en-us/download/dotnet/thank-you/runtime-desktop-10.0.0-windows-arm64-installer>)
+ 
+ ## Code signing policy
+ 

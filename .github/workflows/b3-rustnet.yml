@@ -1,0 +1,162 @@
+# Builds RustNet for Arm64 from a pinned commit with the change in patches/, with its own build actions, then runs its tests and starts it without Npcap. Publishes nothing.
+name: b3-rustnet
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b3-rustnet.yml
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: domcyrus/rustnet
+        ref: ad7344c051d4cf389b119db47ddbc34f5fb2fa0c
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose tools/patches/rustnet.patch
+        git diff --stat
+    - name: Rust
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        rustup toolchain install stable --profile minimal --component rustfmt
+        rustup default stable
+        rustup target add aarch64-pc-windows-msvc
+    - uses: ./.github/actions/build-rustnet
+      with:
+        target: aarch64-pc-windows-msvc
+        default-features: 'false'
+        strip-symbols: 'true'
+    - uses: ./.github/actions/package-archive
+      id: archive
+      with:
+        binary: target/aarch64-pc-windows-msvc/release/rustnet.exe
+        target: aarch64-pc-windows-msvc
+        version: v0.0.0-test
+        format: zip
+    - name: Check that the VC++ runtime isn't needed
+      shell: pwsh
+      run: |-
+        $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes('target/aarch64-pc-windows-msvc/release/rustnet.exe'))
+        $dlls = [regex]::Matches($text, '(?i)(vcruntime|msvcp)\d+(_1)?\.dll') | ForEach-Object Value | Sort-Object -Unique
+        if ($dlls) { throw "Needs $dlls" }
+        'No VC++ runtime DLL is needed'
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        python -m portwright inspect ${{ steps.archive.outputs.asset }}
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: rustnet-arm64-build
+        path: ${{ steps.archive.outputs.asset }}
+        retention-days: 5
+        if-no-files-found: error
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: ${{ steps.archive.outputs.asset }}
+        main: rustnet.exe
+        window: 'false'
+        seconds: '30'
+        expect: arm64
+        artifact: rustnet-arm64-start
+        arguments: --version
+    - name: Start without Npcap
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        $exe = 'target/aarch64-pc-windows-msvc/release/rustnet.exe'
+        Test-Path "$env:SystemRoot/System32/Npcap"
+        & $exe --doctor
+        "doctor: exit code $LASTEXITCODE"
+        $text = & $exe 2>&1 | Out-String
+        $text
+        "exit code $LASTEXITCODE"
+        if ($text -notmatch 'RustNet requires Npcap') { throw 'The message about Npcap is missing' }
+        exit 0
+  test:
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: domcyrus/rustnet
+        ref: ad7344c051d4cf389b119db47ddbc34f5fb2fa0c
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose tools/patches/rustnet.patch
+        git diff --stat
+    - name: Rust
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        rustup toolchain install stable --profile minimal --component rustfmt
+        rustup default stable
+        rustup target add aarch64-pc-windows-msvc
+    # The project's action knows only x64 and x86, so the Arm64 folder of the same SDK is added for this test.
+    - name: Let the test action use the Arm64 libraries
+      shell: bash
+      run: |-
+        f=.github/actions/setup-windows-tests/action.yml
+        sed -i "s|'i686-pc-windows-msvc' { 'Lib' }|'i686-pc-windows-msvc' { 'Lib' }\n          'aarch64-pc-windows-msvc' { 'Lib\\\\ARM64' }|" $f
+        grep -n -A5 'libraryPath = switch' $f
+        grep -q "'Lib.ARM64'" $f
+    - uses: ./.github/actions/setup-windows-tests
+      with:
+        target: aarch64-pc-windows-msvc
+    - name: Tests
+      shell: bash
+      run: cargo test --locked --workspace --all-features --no-fail-fast --target aarch64-pc-windows-msvc
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: domcyrus/rustnet
+        ref: ad7344c051d4cf389b119db47ddbc34f5fb2fa0c
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose tools/patches/rustnet.patch
+        git diff --stat
+    - name: Compare actionlint before and after
+      shell: bash
+      run: |-
+        lint() { docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -no-color -oneline -shellcheck= .github/workflows/build-platforms.yml .github/workflows/release.yml | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort; }
+        lint > after.txt || true
+        git apply -R tools/patches/rustnet.patch
+        lint > before.txt || true
+        cat before.txt
+        diff before.txt after.txt

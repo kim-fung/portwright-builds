@@ -1,0 +1,49 @@
+diff --git a/.cargo/config.toml b/.cargo/config.toml
+index ba32123..b58e897 100644
+--- a/.cargo/config.toml
++++ b/.cargo/config.toml
+@@ -3,3 +3,6 @@ rustflags = ["-Ctarget-feature=+crt-static"]
+ 
+ [target.i686-pc-windows-msvc]
+ rustflags = ["-Ctarget-feature=+crt-static"]
++
++[target.aarch64-pc-windows-msvc]
++rustflags = ["-Ctarget-feature=+crt-static"]
+diff --git a/.github/workflows/main.yaml b/.github/workflows/main.yaml
+index 320d486..56380ae 100644
+--- a/.github/workflows/main.yaml
++++ b/.github/workflows/main.yaml
+@@ -19,6 +19,11 @@ jobs:
+             artifact-name: win32
+             artifact-file: ludusavi.exe
+             tar: false
++          - os: windows-latest
++            rust-target: aarch64-pc-windows-msvc
++            artifact-name: win-arm64
++            artifact-file: ludusavi.exe
++            tar: false
+           - os: ubuntu-22.04
+             rust-target: x86_64-unknown-linux-gnu
+             artifact-name: linux
+@@ -30,6 +35,7 @@ jobs:
+             artifact-file: ludusavi
+             tar: true
+     runs-on: ${{ matrix.os }}
++    continue-on-error: ${{ matrix.artifact-name == 'win-arm64' }}
+     steps:
+       - uses: actions/setup-python@v7
+         with:
+diff --git a/Cargo.toml b/Cargo.toml
+index 3d219ea..2ed4603 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -119,6 +119,9 @@ pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-win64{
+ [package.metadata.binstall.overrides.i686-pc-windows-msvc]
+ pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-win32{ archive-suffix }"
+ 
++[package.metadata.binstall.overrides.aarch64-pc-windows-msvc]
++pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-win-arm64{ archive-suffix }"
++
+ [package.metadata.binstall.overrides.x86_64-unknown-linux-gnu]
+ pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-linux{ archive-suffix }"
+ pkg-fmt = "tgz"
