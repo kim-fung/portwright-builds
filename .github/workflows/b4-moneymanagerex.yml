@@ -207,6 +207,45 @@ jobs:
         seconds: '30'
         expect: arm64
         artifact: mmex-ARM64-portable-start
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      if: ${{ !cancelled() }}
+      with:
+        repository: moneymanagerex/moneymanagerex
+        ref: 710ff237b557124687ce875fff7a16d304d37373
+        persist-credentials: false
+        path: app
+    - name: Make a small database
+      if: ${{ !cancelled() }}
+      shell: python
+      run: |-
+        import os, re, sqlite3
+        os.makedirs(r'C:\mmexdata', exist_ok=True)
+        sql = open('app/src/table/tables_en.sql', encoding='utf-8').read()
+        version = re.search(r'dbLatestVersion = (\d+)', open('app/src/table/_TableUpgrade.h', encoding='utf-8').read()).group(1)
+        db = sqlite3.connect(r'C:\mmexdata\test.mmb')
+        db.executescript(sql)
+        usd = db.execute("select CURRENCYID from CURRENCYFORMATS_V1 where CURRENCY_SYMBOL='USD'").fetchone()[0]
+        db.execute("insert into INFOTABLE_V1(INFONAME, INFOVALUE) values('BASECURRENCYID', ?)", (str(usd),))
+        db.execute("insert into ACCOUNTLIST_V1(ACCOUNTID, ACCOUNTNAME, ACCOUNTTYPE, STATUS, INITIALBAL, INITIALDATE, FAVORITEACCT, CURRENCYID) values(1, 'Test account', 'Checking', 'Open', 1000, '2026-12-01', 'TRUE', ?)", (usd,))
+        db.execute("insert into PAYEE_V1(PAYEEID, PAYEENAME, CATEGID, ACTIVE) values(1, 'Test payee', 1, 1)")
+        for i, (code, amount) in enumerate((('Withdrawal', 250), ('Deposit', 75)), 1):
+            db.execute("insert into CHECKINGACCOUNT_V1(TRANSID, ACCOUNTID, TOACCOUNTID, PAYEEID, TRANSCODE, TRANSAMOUNT, STATUS, CATEGID, TRANSDATE, TOTRANSAMOUNT) values(?, 1, -1, 1, ?, ?, '', 1, '2026-12-15T12:00:00', ?)", (i, code, amount, amount))
+        db.execute('pragma user_version = ' + version)
+        db.commit(); db.close()
+        ini = sqlite3.connect(r'C:\mmexdata\mmexini.db3')
+        ini.execute('create table SETTING_V1(SETTINGID integer not null primary key, SETTINGNAME TEXT COLLATE NOCASE NOT NULL UNIQUE, SETTINGVALUE TEXT)')
+        ini.executemany('insert into SETTING_V1(SETTINGNAME, SETTINGVALUE) values(?, ?)', [('SENDUSAGESTATS', 'FALSE'), ('UPDATECHECK', 'FALSE')])
+        ini.commit(); ini.close()
+    - uses: ./pw-tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: pkg/*-portable.zip
+        main: mmex.exe
+        arguments: -i C:\mmexdata\mmexini.db3 C:\mmexdata\test.mmb
+        window: 'true'
+        seconds: '40'
+        expect: arm64
+        artifact: mmex-ARM64-database-start
   start-x64:
     needs: build
     if: ${{ !cancelled() }}
@@ -247,3 +286,42 @@ jobs:
         seconds: '30'
         expect: x64
         artifact: mmex-x64-portable-start
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      if: ${{ !cancelled() }}
+      with:
+        repository: moneymanagerex/moneymanagerex
+        ref: 710ff237b557124687ce875fff7a16d304d37373
+        persist-credentials: false
+        path: app
+    - name: Make a small database
+      if: ${{ !cancelled() }}
+      shell: python
+      run: |-
+        import os, re, sqlite3
+        os.makedirs(r'C:\mmexdata', exist_ok=True)
+        sql = open('app/src/table/tables_en.sql', encoding='utf-8').read()
+        version = re.search(r'dbLatestVersion = (\d+)', open('app/src/table/_TableUpgrade.h', encoding='utf-8').read()).group(1)
+        db = sqlite3.connect(r'C:\mmexdata\test.mmb')
+        db.executescript(sql)
+        usd = db.execute("select CURRENCYID from CURRENCYFORMATS_V1 where CURRENCY_SYMBOL='USD'").fetchone()[0]
+        db.execute("insert into INFOTABLE_V1(INFONAME, INFOVALUE) values('BASECURRENCYID', ?)", (str(usd),))
+        db.execute("insert into ACCOUNTLIST_V1(ACCOUNTID, ACCOUNTNAME, ACCOUNTTYPE, STATUS, INITIALBAL, INITIALDATE, FAVORITEACCT, CURRENCYID) values(1, 'Test account', 'Checking', 'Open', 1000, '2026-12-01', 'TRUE', ?)", (usd,))
+        db.execute("insert into PAYEE_V1(PAYEEID, PAYEENAME, CATEGID, ACTIVE) values(1, 'Test payee', 1, 1)")
+        for i, (code, amount) in enumerate((('Withdrawal', 250), ('Deposit', 75)), 1):
+            db.execute("insert into CHECKINGACCOUNT_V1(TRANSID, ACCOUNTID, TOACCOUNTID, PAYEEID, TRANSCODE, TRANSAMOUNT, STATUS, CATEGID, TRANSDATE, TOTRANSAMOUNT) values(?, 1, -1, 1, ?, ?, '', 1, '2026-12-15T12:00:00', ?)", (i, code, amount, amount))
+        db.execute('pragma user_version = ' + version)
+        db.commit(); db.close()
+        ini = sqlite3.connect(r'C:\mmexdata\mmexini.db3')
+        ini.execute('create table SETTING_V1(SETTINGID integer not null primary key, SETTINGNAME TEXT COLLATE NOCASE NOT NULL UNIQUE, SETTINGVALUE TEXT)')
+        ini.executemany('insert into SETTING_V1(SETTINGNAME, SETTINGVALUE) values(?, ?)', [('SENDUSAGESTATS', 'FALSE'), ('UPDATECHECK', 'FALSE')])
+        ini.commit(); ini.close()
+    - uses: ./pw-tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: pkg/*-portable.zip
+        main: mmex.exe
+        arguments: -i C:\mmexdata\mmexini.db3 C:\mmexdata\test.mmb
+        window: 'true'
+        seconds: '40'
+        expect: x64
+        artifact: mmex-x64-database-start
