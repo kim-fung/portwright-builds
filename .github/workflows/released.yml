@@ -27,6 +27,6 @@ jobs:
       with:
         name: MyApp-win-arm64
         path: app
-    - uses: kim-fung/portwright/smoke@v0.10.0
+    - uses: kim-fung/arm64-start-test@v1
       with:
         path: app
