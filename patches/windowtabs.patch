@@ -1,0 +1,12 @@
+diff --git a/WtProgram/app.manifest b/WtProgram/app.manifest
+index 2cf55d1..9ced34d 100644
+--- a/WtProgram/app.manifest
++++ b/WtProgram/app.manifest
+@@ -5,6 +5,7 @@
+     <windowsSettings>
+       <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+       <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2, PerMonitor</dpiAwareness>
++      <supportedArchitectures xmlns="http://schemas.microsoft.com/SMI/2024/WindowsSettings">amd64 arm64</supportedArchitectures>
+     </windowsSettings>
+   </application>
+   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">

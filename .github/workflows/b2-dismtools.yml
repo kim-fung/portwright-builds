@@ -1,0 +1,140 @@
+# Builds DISMTools on Arm64 and x64 from a pinned commit with the change in patches/, then installs and starts it. Publishes nothing.
+name: b2-dismtools
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b2-dismtools.yml
+permissions:
+  contents: read
+jobs:
+  dismtools:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: windows-11-arm
+          arch: arm64
+          processor: ARM64
+        - os: windows-latest
+          arch: x64
+          processor: AMD64
+    name: dismtools-${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    # The newest dt_prerel branch, where the project wants its pull requests.
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: CodingWonders/DISMTools
+        ref: 038693f05254bc503b5e971dc9ba307e493ad45d
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: pwsh
+      working-directory: app
+      run: |-
+        git apply --verbose ../tools/patches/dismtools.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+    - uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57
+    - name: Build
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        # The build events of the project look for \Windows on the drive that holds the source.
+        $drive = (Get-Location).Drive.Name
+        if (!(Test-Path "${drive}:\Windows")) { New-Item -ItemType Junction -Path "${drive}:\Windows" -Target $env:WINDIR | Out-Null }
+        cmd /c nugetpkgprep.bat
+        msbuild DISMTools.vbproj '/t:Build' '/p:Configuration=Debug' '/p:Platform=AnyCPU' "/p:SolutionDir=$PWD\" '/verbosity:minimal'
+        Get-ChildItem bin/Debug, bin/Debug/runtimes, Installer/Output
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        Get-ChildItem app/bin/Debug/DISMTools.exe, app/Installer/Output/dt_setup.exe | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: dismtools-build-${{ matrix.arch }}
+        path: app/Installer/Output/dt_setup.exe
+        retention-days: 5
+        if-no-files-found: error
+    # Uses the libraries that DISMTools loads, in a process of the same kind. The x64 one shows how it was before, and may fail on Arm64.
+    - name: DISM API and text editor
+      shell: pwsh
+      working-directory: app/bin/Debug
+      run: |-
+        $ErrorActionPreference='Stop'
+        Set-Content Check.cs @'
+        using System;
+        using System.Windows.Forms;
+        using Microsoft.Dism;
+        using ScintillaNET;
+        static class Check
+        {
+            [STAThread]
+            static int Main()
+            {
+                try
+                {
+                    Console.WriteLine("Process: " + Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE"));
+                    Console.WriteLine("PROCESSOR_ARCHITEW6432: " + Environment.GetEnvironmentVariable("PROCESSOR_ARCHITEW6432"));
+                    using (Form form = new Form())
+                    using (Scintilla box = new Scintilla())
+                    {
+                        form.Controls.Add(box);
+                        form.Show();
+                        box.LexerName = "xml";
+                        box.Text = "<a/>";
+                        if (box.Text != "<a/>") throw new Exception("The text editor lost its text.");
+                        Console.WriteLine("Text editor: works");
+                    }
+                    DismApi.Initialize(DismLogLevel.LogErrors);
+                    try
+                    {
+                        using (DismSession session = DismApi.OpenOnlineSession())
+                        {
+                            Console.WriteLine("Features: " + DismApi.GetFeatures(session).Count);
+                            Console.WriteLine("Packages: " + DismApi.GetPackages(session).Count);
+                            Console.WriteLine("Drivers: " + DismApi.GetDrivers(session, false).Count);
+                        }
+                    }
+                    finally { DismApi.Shutdown(); }
+                    return 0;
+                }
+                catch (Exception error) { Console.WriteLine(error); return 1; }
+            }
+        }
+        '@
+        $csc = "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe"
+        $common = '/nologo', '/target:exe', '/r:System.Windows.Forms.dll', '/r:Microsoft.Dism.dll', '/r:Scintilla.NET.dll'
+        & $csc @common '/platform:anycpu' '/win32manifest:..\..\My Project\app.manifest' '/out:CheckNew.exe' Check.cs
+        if ($LASTEXITCODE) { exit 1 }
+        & $csc @common '/platform:x64' '/out:CheckX64.exe' Check.cs
+        if ($LASTEXITCODE) { exit 1 }
+        'CheckNew', 'CheckX64' | ForEach-Object { Copy-Item DISMTools.exe.config "$_.exe.config" }
+        Write-Host '--- x64 process'
+        ./CheckX64.exe | Out-Host
+        Write-Host '--- process with the new manifest'
+        $lines = ./CheckNew.exe
+        $code = $LASTEXITCODE
+        $lines | Out-Host
+        if ($code) { exit 1 }
+        if ($lines -notcontains 'Process: ${{ matrix.processor }}') { Write-Host '::error::The process has the wrong processor.'; exit 1 }
+    - uses: ./tools/start-test
+      with:
+        path: app/Installer/Output/dt_setup.exe
+        main: DISMTools.exe
+        arguments: /nomig /noupd
+        window: 'true'
+        seconds: '60'
+        artifact: dismtools-start-${{ matrix.arch }}
+        expect: ${{ matrix.arch }}

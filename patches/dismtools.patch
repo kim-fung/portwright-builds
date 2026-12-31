@@ -1,0 +1,12 @@
+diff --git a/My Project/app.manifest b/My Project/app.manifest
+index 3550ad2..e9b6e78 100644
+--- a/My Project/app.manifest	
++++ b/My Project/app.manifest	
+@@ -25,6 +25,7 @@
+     <asmv3:windowsSettings>
+       <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</dpiAware>
+       <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
++      <supportedArchitectures xmlns="http://schemas.microsoft.com/SMI/2024/WindowsSettings">amd64 arm64</supportedArchitectures>
+     </asmv3:windowsSettings>
+   </asmv3:application>
+ 

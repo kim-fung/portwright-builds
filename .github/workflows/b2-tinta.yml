@@ -1,0 +1,122 @@
+# Builds Tinta for Arm64 and x64 from a pinned commit with the change in patches/, runs its tests and starts it. Publishes nothing.
+name: b2-tinta
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b2-tinta.yml
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: oipoistar/tinta
+        ref: 237307f464456ebde3827ec4510863195b332d7e
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: pwsh
+      working-directory: app
+      run: |-
+        git apply --verbose ../tools/patches/tinta.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+    - name: Build
+      shell: pwsh
+      working-directory: app
+      env:
+        CFLAGS: /MP
+        CXXFLAGS: /MP
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        cmake -B build -A ARM64
+        cmake --build build --config Release --parallel
+        Copy-Item build/Release/tinta.exe tinta_arm64.exe
+    - name: Test
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        ctest --test-dir build -C Release --output-on-failure
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        python -m portwright inspect app/tinta_arm64.exe
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: tinta-arm64-build
+        path: app/tinta_arm64.exe
+        retention-days: 5
+        if-no-files-found: error
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: app/tinta_arm64.exe
+        main: ''
+        window: 'true'
+        seconds: '30'
+        artifact: tinta-arm64-start
+  x64:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: oipoistar/tinta
+        ref: 237307f464456ebde3827ec4510863195b332d7e
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: pwsh
+      working-directory: app
+      run: |-
+        git apply --verbose ../tools/patches/tinta.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+    - name: Build
+      shell: pwsh
+      working-directory: app
+      env:
+        CFLAGS: /MP
+        CXXFLAGS: /MP
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        cmake -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release -DTINTA_ARCH=SSE2 "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/INCREMENTAL:NO /MAP"
+        cmake --build build --config Release --parallel
+        python -B tests/test_release_cpu.py
+        python tests/check_release_cpu.py build
+    - name: Test
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        ctest --test-dir build -C Release --output-on-failure
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: app/build/Release/tinta.exe
+        main: ''
+        window: 'true'
+        seconds: '30'
+        expect: x64
+        artifact: tinta-x64-start

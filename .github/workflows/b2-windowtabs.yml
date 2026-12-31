@@ -1,0 +1,109 @@
+# Builds WindowTabs on Arm64 and x64 from a pinned commit with the change in patches/, then starts it and runs its tests. Publishes nothing.
+name: b2-windowtabs
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b2-windowtabs.yml
+permissions:
+  contents: read
+jobs:
+  windowtabs:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: windows-11-arm
+          arch: arm64
+        - os: windows-latest
+          arch: x64
+    name: windowtabs-${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: leafOfTree/WindowTabs
+        ref: 270ad86b520d4096f6c242c10c8a34d4601145a6
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: pwsh
+      working-directory: app
+      run: |-
+        git apply --verbose ../tools/patches/windowtabs.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+    - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+      with:
+        dotnet-version: 10.0.x
+    - name: Build
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        python -m pip install '--only-binary=:all:' -r packaging/requirements.txt
+        dotnet build WindowTabs.sln -c Release '-p:UseZopfli=true'
+        Get-ChildItem WtProgram/bin/Release
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        Get-ChildItem app/WtProgram/bin/Release/WindowTabs.exe | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: windowtabs-build-${{ matrix.arch }}
+        path: app/WtProgram/bin/Release/WindowTabs.exe
+        retention-days: 5
+        if-no-files-found: error
+    - name: Release smoke test of the project
+      shell: powershell
+      working-directory: app
+      run: ./tests/Run-ReleaseSmoke.ps1
+    # The app lives in the system tray, so it has no window of its own. The script puts two programs in one tab group.
+    - uses: ./tools/start-test
+      with:
+        path: app/WtProgram/bin/Release/WindowTabs.exe
+        main: ''
+        window: 'false'
+        seconds: '30'
+        artifact: windowtabs-start-${{ matrix.arch }}
+        expect: ${{ matrix.arch }}
+        script: |-
+          & $env:APP_PATH --group "$env:WINDIR\System32\charmap.exe" "$env:WINDIR\regedit.exe" | Out-Host
+          $code = $LASTEXITCODE
+          Start-Sleep 10
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = [Drawing.Bitmap]::new($area.Width, $area.Height)
+          [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
+          $picture.Save((Join-Path $env:RESULTS 'group.png'))
+          if (!(Get-Process -Id $env:APP_PROCESS_ID -ErrorAction Ignore)) { throw 'WindowTabs closed.' }
+          Stop-Process -Name charmap, regedit -Force -ErrorAction Ignore
+          if ($code) { throw "--group ended with exit code $code." }
+    - name: Regression suites of the project
+      shell: powershell
+      working-directory: app
+      run: ./tests/Run-Tests.ps1
+    - name: Processor of the test programs
+      if: success() || failure()
+      shell: pwsh
+      run: |-
+        Get-ChildItem app/tests/Debug/Reliability.exe -ErrorAction Ignore | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: success() || failure()
+      with:
+        name: windowtabs-tests-${{ matrix.arch }}
+        path: |-
+          app/tests/Debug/*.log
+          app/tests/Debug/test-results.jsonl
+        retention-days: 5
+        if-no-files-found: ignore

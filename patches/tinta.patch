@@ -1,0 +1,96 @@
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index da934ed..08a61e7 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -62,7 +62,7 @@ jobs:
+ 
+             ### Installation
+             - Easiest: `winget install "Tinta Markdown Viewer" -s msstore` (Store-signed, no security prompts, auto-updates), or the [Microsoft Store page](https://apps.microsoft.com/detail/9MZ5MZ3L9RKF)
+-            - Portable: download `tinta.exe` below and run it (SmartScreen may ask: "More info", then "Run anyway")
++            - Portable: download `tinta.exe` below (`tinta_arm64.exe` for Windows on Arm) and run it (SmartScreen may ask: "More info", then "Run anyway")
+             - Optionally run `tinta.exe /register` to register Markdown, Mermaid and PlantUML files
+ 
+             **Find patterns across your notes and replace text in a selection or the whole document.**
+@@ -91,6 +91,35 @@ jobs:
+         env:
+           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+ 
++  # Adds the Arm64 executable once the x64 release is out, so a failure here
++  # holds nothing back. Needs an Arm64 runner: the build runs its own csl_pack.
++  build-arm64:
++    runs-on: windows-11-arm
++    needs: build
++
++    steps:
++      - name: Checkout code
++        uses: actions/checkout@v4
++
++      - name: Configure CMake
++        run: cmake -B build -A ARM64
++        env:
++          CFLAGS: /MP
++          CXXFLAGS: /MP
++
++      - name: Build
++        run: cmake --build build --config Release --parallel
++
++      - name: Test
++        run: ctest --test-dir build -C Release --output-on-failure
++
++      - name: Add to release
++        run: |
++          Copy-Item build/Release/tinta.exe tinta_arm64.exe
++          gh release upload $env:GITHUB_REF_NAME tinta_arm64.exe --clobber
++        env:
++          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
++
+   # Publishes the release to the Microsoft Store (app 9MZ5MZ3L9RKF).
+   # Skips itself until the MSSTORE_* secrets are configured — see packaging/msix/README notes.
+   store:
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 1680ee8..59cb522 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -9,6 +9,7 @@
+ - Choose vertical tabs in reading view and switch between open tabs and nearby files in one resizable sidebar. Suggested by @m2acgi (#376)
+ - Show Markdown source line numbers beside rendered blocks, list items and lines of code under Settings → Appearance. Suggested by @Nuqear (#374)
+ - Press `F5` while editing to insert the date and time in Source, Live, a table cell or a sheet's card. Pick the format in Settings → Editor, or write your own in `settings.ini`. Change the key under Settings → General → Keyboard shortcuts. Suggested by @kaze-gif (#378)
++- Releases include `tinta_arm64.exe`, a native portable build for Windows on Arm.
+ - Mermaid flowcharts draw links that point both ways (`<-->`, `<==>`, `<-.->`), end in a circle or a cross (`--o`, `--x`) or stay invisible (`~~~`), and join several nodes with `&`. Databases have their cylinder shape. Reported by @vimbackground (#375)
+ 
+ ### Fixed
+diff --git a/README.md b/README.md
+index 4ef3d64..ad80da9 100644
+--- a/README.md
++++ b/README.md
+@@ -40,7 +40,7 @@ Get the signed, auto-updating build from the [Microsoft Store](https://apps.micr
+ winget install "Tinta Markdown Viewer" -s msstore
+ ```
+ 
+-For the **portable** version, download `tinta.exe` from the [latest release](https://github.com/oipoistar/tinta/releases/latest). Windows may show a SmartScreen prompt on first launch.
++For the **portable** version, download `tinta.exe` from the [latest release](https://github.com/oipoistar/tinta/releases/latest), or `tinta_arm64.exe` for Windows on Arm. Windows may show a SmartScreen prompt on first launch.
+ 
+ [Scoop](https://scoop.sh) users can install from Tinta’s bucket.
+ 
+@@ -106,7 +106,7 @@ cmake --build build --config Release --target tinta
+ 
+ CMake fetches [MD4C](https://github.com/mity/md4c), [RE2](https://github.com/google/re2) and
+ [Abseil](https://github.com/abseil/abseil-cpp) during configuration.
+-The executable is `build\Release\tinta.exe`.
++The executable is `build\Release\tinta.exe`. On an Arm64 PC, use `-A ARM64`.
+ 
+ ## License
+ 
+diff --git a/src/drafts.cpp b/src/drafts.cpp
+index 1d8b2cb..ee5b872 100644
+--- a/src/drafts.cpp
++++ b/src/drafts.cpp
+@@ -97,7 +97,7 @@ static bool isLiveTintaProcess(DWORD pid) {
+         std::wstring base =
+             slash == std::wstring::npos ? path : path.substr(slash + 1);
+         for (wchar_t& c : base) c = (wchar_t)towlower(c);
+-        live = (base == L"tinta.exe");
++        live = (base == L"tinta.exe" || base == L"tinta_arm64.exe");
+     }
+     CloseHandle(proc);
+     return live;
