@@ -195,6 +195,15 @@ jobs:
         repository: ifer47/markeron
         ref: fb558c60d1cb51dcb8330e3687c39ef2d5ae03f0
         persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: portwright-tools
+    - name: Apply the patch
+      shell: bash
+      run: |
+        git apply --verbose portwright-tools/patches/markeron.patch
+        git diff --stat
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       with:
         node-version-file: .nvmrc
@@ -206,6 +215,8 @@ jobs:
       run: |
         $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
         npm ci
+        npx vue-tsc --noEmit
+        npm run lint -- --ignore-pattern portwright-tools
         npm test
         npm run build:fe
         cargo test --manifest-path src-tauri/Cargo.toml
