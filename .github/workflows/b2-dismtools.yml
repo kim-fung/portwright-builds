@@ -36,6 +36,8 @@ jobs:
         ref: 038693f05254bc503b5e971dc9ba307e493ad45d
         persist-credentials: false
         path: app
+        # pkgsrc.zip, with the NuGet packages, is stored in Git LFS.
+        lfs: true
     - name: Apply the patch
       shell: pwsh
       working-directory: app
@@ -52,7 +54,10 @@ jobs:
         # The build events of the project look for \Windows on the drive that holds the source.
         $drive = (Get-Location).Drive.Name
         if (!(Test-Path "${drive}:\Windows")) { New-Item -ItemType Junction -Path "${drive}:\Windows" -Target $env:WINDIR | Out-Null }
+        # The project starts Windows PowerShell, which can't unpack files with the PowerShell 7 modules it would get from here.
+        $env:PSModulePath = $null
         cmd /c nugetpkgprep.bat
+        if (!(Test-Path packages/Scintilla5.NET.7.1.1)) { throw 'The NuGet packages were not unpacked.' }
         msbuild DISMTools.vbproj '/t:Build' '/p:Configuration=Debug' '/p:Platform=AnyCPU' "/p:SolutionDir=$PWD\" '/verbosity:minimal'
         Get-ChildItem bin/Debug, bin/Debug/runtimes, Installer/Output
     - name: Inspect
