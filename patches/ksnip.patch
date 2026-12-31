@@ -174,6 +174,55 @@ index 9335028..ede896d 100644
  #include <QPainter>
  
  #include <wtypes.h>
+diff --git a/src/gui/snippingArea/WinSnippingArea.cpp b/src/gui/snippingArea/WinSnippingArea.cpp
+index f1ede07..1979dd6 100644
+--- a/src/gui/snippingArea/WinSnippingArea.cpp
++++ b/src/gui/snippingArea/WinSnippingArea.cpp
+@@ -18,7 +18,25 @@
+  */
+ 
+ #include "WinSnippingArea.h"
++#include <QtGlobal>
++#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+ #include <QDesktopWidget>
++#else
++#include <QScreen>
++#endif
++
++namespace {
++
++QRect desktopGeometry()
++{
++#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
++    return QApplication::desktop()->geometry();
++#else
++    return QGuiApplication::primaryScreen()->virtualGeometry();
++#endif
++}
++
++}
+ 
+ WinSnippingArea::WinSnippingArea(const QSharedPointer<IConfig> &config) :
+     AbstractSnippingArea(config),
+@@ -59,15 +77,15 @@ void WinSnippingArea::setFullScreen()
+      */
+ 
+     if (mIsMultipleScaledScreens) {
+-        setGeometry(QApplication::desktop()->geometry());
++        setGeometry(desktopGeometry());
+         QWidget::show();
+-        setGeometry(QApplication::desktop()->geometry());
++        setGeometry(desktopGeometry());
+     } else if (!mIsFullScreenSizeSet) {
+         // setGeometry() expects device-independent pixels, but mFullScreenRect
+         // comes from GetSystemMetrics(), which returns physical pixels for this
+         // DPI-aware process. Use the logical desktop geometry instead so the
+         // overlay covers the screen at any Windows scale factor (see #966/#1023).
+-        setGeometry(QApplication::desktop()->geometry());
++        setGeometry(desktopGeometry());
+         mIsFullScreenSizeSet = true;
+     }
+ 
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
 index 612f7cf..e2d3765 100644
 --- a/tests/CMakeLists.txt
