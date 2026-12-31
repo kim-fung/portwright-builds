@@ -1,0 +1,221 @@
+# Builds RSSH for Arm64 and x64 from a pinned commit with the change in patches/, by running the steps of its release workflow, then installs and starts it. Publishes nothing.
+name: b4-rssh
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b4-rssh.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: windows-11-arm
+          target: aarch64-pc-windows-msvc
+          arch: aarch64
+          expect: arm64
+        - os: windows-latest
+          target: x86_64-pc-windows-msvc
+          arch: x86_64
+          expect: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: rssh-org/rssh
+        ref: bfe11dec43190865147d0d4eb22c4dc0572e7e6c
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: portwright-tools
+    - name: Apply the patch
+      shell: bash
+      run: |
+        git apply --verbose portwright-tools/patches/rssh.patch
+        git diff --stat
+        python -m pip install -q pyyaml "git+https://github.com/kim-fung/portwright@v0.11.0"
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 20
+    - name: Install
+      shell: pwsh
+      run: |
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        npm ci
+    - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      with:
+        toolchain: stable
+        targets: ${{ matrix.target }}
+    - name: Set up JDK 21, as the release workflow does
+      uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+      with:
+        distribution: temurin
+        java-version: 21
+    - name: Write the script that runs steps of the release workflows
+      shell: bash
+      run: |
+        cat > run-steps.py <<'EOF'
+        import os, re, subprocess, sys, tempfile, yaml
+        flow, *names = sys.argv[1:]
+        job = yaml.safe_load(open('.github/workflows/' + flow, encoding='utf-8'))['jobs']['build-desktop']
+        matrix = next(m for m in job['strategy']['matrix']['include'] if m['target'] == os.environ['TARGET'])
+        assert matrix['os'] == os.environ['RUNNER_NAME_WANTED'], matrix
+        known = {'steps.ver.outputs.v': '9.9.9', "runner.os == 'macOS' && '-' || ''": '', "runner.arch == 'ARM64' && 'aarch64' || 'x86_64'": os.environ['ARCH_BY_GITHUB']}
+        known.update({'matrix.' + k: v for k, v in matrix.items()})
+        fill = lambda text: re.sub(r'\$\{\{\s*(.*?)\s*\}\}', lambda m: known[m.group(1)], str(text))
+        for name in names:
+            step = next(s for s in job['steps'] if s.get('name') == name)
+            print('::group::' + name, flush=True)
+            env = {**os.environ, 'GITHUB_REF_NAME': 'v9.9.9', **{k: fill(v) for k, v in step.get('env', {}).items()}}
+            with tempfile.NamedTemporaryFile('w', delete=False, suffix='.sh', encoding='utf-8', newline='\n') as f:
+                f.write(fill(step['run']))
+            subprocess.run([r'C:\Program Files\Git\bin\bash.exe', '--noprofile', '--norc', '-eo', 'pipefail', f.name.replace('\\', '/')], env=env, check=True)
+            print('::endgroup::', flush=True)
+        EOF
+    - name: Run the build steps of release.yml
+      shell: pwsh
+      env:
+        TARGET: ${{ matrix.target }}
+        RUNNER_NAME_WANTED: ${{ matrix.os }}
+        ARCH_BY_GITHUB: ${{ runner.arch == 'ARM64' && 'aarch64' || 'x86_64' }}
+      run: |
+        python -X utf8 run-steps.py release.yml 'Sync version from tag' 'Build Tauri app' 'Rename artifacts' 'Build Windows portable zip' 'Build rssh-server (for plugin)' 'Build JetBrains plugin'
+        if ($LASTEXITCODE) { exit 1 }
+        Move-Item dist release-files
+        # The beta workflow has the same steps with other names. Only the ones that name files run again.
+        Remove-Item -Recurse rssh-9.9.9-*
+        python -X utf8 run-steps.py release-beta.yml 'Rename artifacts' 'Build Windows portable zip'
+        if ($LASTEXITCODE) { exit 1 }
+        Move-Item dist beta-files
+    - name: Check the file names and the text in the portable ZIPs
+      shell: pwsh
+      run: |
+        $ErrorActionPreference='Stop'
+        $p = 'rssh-9.9.9-windows-${{ matrix.arch }}'
+        $wanted = "$p.msi", "$p-setup.exe", "$p-portable.zip"
+        if (Compare-Object ($wanted + "$p-jetbrains-plugin.zip") (Get-ChildItem release-files -File).Name) { Get-ChildItem release-files; throw 'release: other files than expected' }
+        if (Compare-Object $wanted (Get-ChildItem beta-files -File).Name) { Get-ChildItem beta-files; throw 'beta: other files than expected' }
+        Get-ChildItem release-files | Format-Table Name, Length
+        foreach ($kind in 'release', 'beta') {
+          Expand-Archive "$kind-files/$p-portable.zip" "$kind-portable"
+          $line = Get-Content "$kind-portable/$p-portable/README.txt" -TotalCount 1
+          $line
+          if ($line -cne 'RSSH portable for Windows ${{ matrix.arch }}') { throw "wrong text in the $kind ZIP" }
+        }
+    - name: Inspect
+      shell: pwsh
+      run: |
+        Get-ChildItem release-files | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: rssh-build-${{ matrix.arch }}
+        path: release-files/*
+        retention-days: 5
+        if-no-files-found: error
+    - name: Run the CLI from the portable ZIP
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        $cli = (Resolve-Path release-portable/*/rssh-cli.exe).Path
+        python -m portwright inspect $cli
+        & $cli --version
+        & $cli profile --help
+    - name: Start the server that is inside the JetBrains plugin and load its page
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |
+        $ErrorActionPreference='Stop'
+        Expand-Archive (Resolve-Path release-files/*-jetbrains-plugin.zip).Path plugin
+        Get-ChildItem plugin -Recurse -File | Format-Table Name, Length
+        foreach ($jar in Get-ChildItem plugin -Recurse -Filter *.jar) { Copy-Item $jar.FullName "$($jar.BaseName).zip"; Expand-Archive "$($jar.BaseName).zip" "jar-$($jar.BaseName)" }
+        $server = @(Get-ChildItem jar-* -Recurse -Filter rssh-server.exe)
+        if ($server.Count -ne 1) { throw "found $($server.Count) servers" }
+        python -m portwright inspect $server[0].FullName --expect ${{ matrix.expect }}
+        if ($LASTEXITCODE) { throw 'wrong architecture' }
+        $process = Start-Process $server[0].FullName -RedirectStandardOutput server.txt -RedirectStandardError server-errors.txt -PassThru
+        Start-Sleep 10
+        Get-Content server-errors.txt
+        $port = (Get-Content server.txt -TotalCount 1 | ConvertFrom-Json).port
+        $page = Invoke-WebRequest "http://127.0.0.1:$port/" -SkipHttpErrorCheck
+        "Status $($page.StatusCode), $($page.RawContentLength) bytes"
+        if ($page.StatusCode -ne 200 -or $page.Content -notmatch '<script') { throw 'the page did not load' }
+        if ($process.HasExited) { throw 'the server closed' }
+        Stop-Process $process
+    - uses: ./portwright-tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: release-files/*-setup.exe
+        main: rssh.exe
+        window: 'true'
+        seconds: '30'
+        expect: ${{ matrix.expect }}
+        artifact: rssh-setup-start-${{ matrix.arch }}
+    - uses: ./portwright-tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: release-files/*-portable.zip
+        main: rssh.exe
+        window: 'true'
+        seconds: '30'
+        expect: ${{ matrix.expect }}
+        artifact: rssh-portable-start-${{ matrix.arch }}
+  msi:
+    needs: build
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: rssh-build-aarch64
+        path: built
+    - uses: ./tools/start-test
+      with:
+        path: built/*.msi
+        main: rssh.exe
+        window: 'true'
+        seconds: '30'
+        expect: arm64
+        artifact: rssh-msi-start
+  tests:
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: rssh-org/rssh
+        ref: bfe11dec43190865147d0d4eb22c4dc0572e7e6c
+        persist-credentials: false
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 20
+    - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      with:
+        toolchain: stable
+    # The same tests as the job windows-mcp in the project's tests.yml.
+    - name: Run the project's Windows tests on Arm64
+      shell: pwsh
+      run: |
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        cargo test -p rssh-core mcp_control
+        cargo test -p rssh-cli mcp
+        npm ci
+        npm run build
+        cargo test -p rssh-app --no-default-features --features server --lib mcp
+        cargo test -p rssh-app --no-default-features --features server --lib cli_control_tracks_the_existing_headless_connection_owner
