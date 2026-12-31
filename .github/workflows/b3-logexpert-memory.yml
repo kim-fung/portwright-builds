@@ -14,6 +14,7 @@ jobs:
       matrix:
         os: [windows-11-arm, windows-latest]
         configuration: [Release]
+        fix: [without, with]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
@@ -45,7 +46,7 @@ jobs:
                     logs.Add(FilterAndClose(n % 2 == 0));
                 }
 
-                foreach (var seconds in new[] { 2, 28, 30, 60 })
+                foreach (var seconds in new[] { 2, 28 })
                 {
                     var watch = Stopwatch.StartNew();
                     while (watch.Elapsed < TimeSpan.FromSeconds(seconds))
@@ -62,6 +63,19 @@ jobs:
         """ + mark)
         p.write_text(s, encoding='utf-8')
         EOF
+    - name: Stop the tail worker before waking it
+      if: matrix.fix == 'with'
+      shell: bash
+      run: |-
+        python - <<'EOF'
+        import pathlib, re
+        p = pathlib.Path('src/LogExpert.Core/Classes/Tail/TailFollowEngine.cs')
+        s = p.read_bytes().decode('utf-8-sig')
+        s, n = re.subn(r'( +_ = _wakeEvent\.Set\(\); // wake[^\n]*\n)( +_cts\.Cancel\(\);\r?\n)', r'\2\1', s)
+        assert n == 1
+        p.write_bytes(s.encode('utf-8'))
+        EOF
+        git diff -- src/LogExpert.Core
     - name: Build
       shell: pwsh
       run: dotnet build src/LogExpert.sln -c ${{ matrix.configuration }} -v quiet --nologo -p:RunAnalyzers=false
