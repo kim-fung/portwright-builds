@@ -70,6 +70,16 @@ jobs:
           app/dist/latest-arm64.yml
         retention-days: 5
         if-no-files-found: error
+    - name: Unit test, types and style of the changed files
+      if: ${{ !cancelled() }}
+      shell: bash
+      working-directory: app
+      run: |-
+        set -euo pipefail
+        NODE_ENV=test npx vitest run --config vitest.config.node.ts src/main/__tests__/python-dependencies-installer.test.ts
+        npm run typecheck:node
+        npx eslint src/main/python-dependencies-installer.ts src/main/__tests__/python-dependencies-installer.test.ts
+        npx prettier --check --end-of-line auto src/main/python-dependencies-installer.ts src/main/__tests__/python-dependencies-installer.test.ts docs-site/plugins/releases.ts
     # Loads the packaged native modules with the packaged Electron and opens a real terminal.
     - name: Native modules
       if: ${{ !cancelled() }}
@@ -108,5 +118,13 @@ jobs:
         path: app/dist/*-setup-arm64.exe
         main: aider-desk.exe
         window: 'true'
-        seconds: '150'
+        seconds: '60'
+        # Waits for the app's own Python setup, then loads Aider with it.
+        script: |-
+          $data = "$env:APPDATA\aider-desk"
+          $end = (Get-Date).AddMinutes(10)
+          while (!(Test-Path "$data\setup-complete")) { if ((Get-Date) -gt $end) { throw 'The Python setup did not finish.' }; Start-Sleep 5 }
+          Get-Content "$data\python-venv\pyvenv.cfg"
+          & "$data\python-venv\Scripts\python.exe" -c "import sysconfig, aider, numpy, scipy, tree_sitter_language_pack, socketio; from aider.coders import Coder; print('python', sysconfig.get_platform(), 'aider', aider.__version__)"
+          if ($LASTEXITCODE) { throw 'Aider does not load.' }
         artifact: aider-desk-start-arm64

@@ -70,3 +70,52 @@ index 30974aee..4badec23 100644
    Linux: {
      'AppImage · x64': '-x86_64.AppImage',
      'AppImage · ARM64': '-arm64.AppImage',
+diff --git a/src/main/__tests__/python-dependencies-installer.test.ts b/src/main/__tests__/python-dependencies-installer.test.ts
+index 4bc5f4f1..c9ba8737 100644
+--- a/src/main/__tests__/python-dependencies-installer.test.ts
++++ b/src/main/__tests__/python-dependencies-installer.test.ts
+@@ -155,6 +155,29 @@ describe('PythonDependenciesInstaller certificate bundle security', () => {
+     expect(installer.isReady()).toBe(true);
+   });
+ 
++  it.each([
++    ['win32', 'arm64', 'cpython-3.12-windows-x86_64-none'],
++    ['win32', 'x64', '3.12'],
++    ['darwin', 'arm64', '3.12'],
++    ['linux', 'arm64', '3.12'],
++  ])('creates the virtual environment on %s %s with Python %s', async (platform, arch, pythonVersion) => {
++    const original = { platform: process.platform, arch: process.arch };
++    Object.defineProperty(process, 'platform', { value: platform });
++    Object.defineProperty(process, 'arch', { value: arch });
++    vi.mocked(fs.existsSync).mockReturnValue(false);
++    vi.mocked(getCurrentPythonLibVersion).mockImplementation(async (name) => (name === 'pip' ? '26.2.2' : '2026.10.19'));
++    const { installer } = createInstaller();
++
++    try {
++      await installer.waitForReady();
++    } finally {
++      Object.defineProperty(process, 'platform', { value: original.platform });
++      Object.defineProperty(process, 'arch', { value: original.arch });
++    }
++
++    expect(execAsync).toHaveBeenCalledWith(expect.stringContaining(`--python ${pythonVersion} --clear`), expect.any(Object));
++  });
++
+   it('checks the certificate bundle during first-time setup before writing the completion marker', async () => {
+     vi.mocked(fs.existsSync).mockReturnValue(false);
+     vi.mocked(getCurrentPythonLibVersion).mockResolvedValue('2026.1.4');
+diff --git a/src/main/python-dependencies-installer.ts b/src/main/python-dependencies-installer.ts
+index 995024e9..dfc08642 100644
+--- a/src/main/python-dependencies-installer.ts
++++ b/src/main/python-dependencies-installer.ts
+@@ -246,7 +246,9 @@ export class PythonDependenciesInstaller {
+ 
+   private async createVirtualEnvInternal(): Promise<void> {
+     this.setStatus({ state: 'creating-venv' });
+-    const command = `"${await getResolvedUvPath()}" venv "${PYTHON_VENV_DIR}" --python 3.12 --clear`;
++    // aider-chat pins packages that have no Windows ARM64 wheels, so x64 Python is used there
++    const pythonVersion = process.platform === 'win32' && process.arch === 'arm64' ? 'cpython-3.12-windows-x86_64-none' : '3.12';
++    const command = `"${await getResolvedUvPath()}" venv "${PYTHON_VENV_DIR}" --python ${pythonVersion} --clear`;
+     logger.info(`Creating virtual environment with uv: ${command}`, {
+       virtualEnv: PYTHON_VENV_DIR,
+     });
