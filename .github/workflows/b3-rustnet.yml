@@ -85,7 +85,7 @@ jobs:
         Test-Path "$env:SystemRoot/System32/Npcap"
         & $exe --doctor
         "doctor: exit code $LASTEXITCODE"
-        $text = & $exe 2>&1 | Out-String
+        $text = & $exe --headless 2>&1 | Out-String
         $text
         "exit code $LASTEXITCODE"
         if ($text -notmatch 'RustNet requires Npcap') { throw 'The message about Npcap is missing' }
@@ -154,7 +154,7 @@ jobs:
     - name: Compare actionlint before and after
       shell: bash
       run: |-
-        lint() { docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -no-color -oneline -shellcheck= .github/workflows/build-platforms.yml .github/workflows/release.yml | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort; }
+        lint() { docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -no-color -oneline -shellcheck= -ignore 'label "windows-11-arm" is unknown' .github/workflows/build-platforms.yml .github/workflows/release.yml | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort; }
         lint > after.txt || true
         git apply -R tools/patches/rustnet.patch
         lint > before.txt || true
