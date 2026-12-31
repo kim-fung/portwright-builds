@@ -1,0 +1,14 @@
+diff --git a/src/LogExpert.Core/Classes/Tail/TailFollowEngine.cs b/src/LogExpert.Core/Classes/Tail/TailFollowEngine.cs
+index 870a78c2..d75394c4 100644
+--- a/src/LogExpert.Core/Classes/Tail/TailFollowEngine.cs
++++ b/src/LogExpert.Core/Classes/Tail/TailFollowEngine.cs
+@@ -54,8 +54,8 @@ public sealed class TailFollowEngine : IDisposable
+     /// </summary>
+     public void Stop ()
+     {
+-        _ = _wakeEvent.Set(); // wake the worker if it is parked on the event so it observes the cancel and exits
+         _cts.Cancel();
++        _ = _wakeEvent.Set(); // wake the worker if it is parked on the event so it observes the cancel and exits
+ 
+         try
+         {
