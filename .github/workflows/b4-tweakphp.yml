@@ -138,7 +138,7 @@ jobs:
           // The app stops the language server when this connection closes, so look at its process now
           const server = require('child_process').execFileSync('powershell', ['-NoProfile', '-Command', '(Get-Process phpantom_lsp).Path']).toString().trim(); console.log('LSP process:', server)
           const copilot = await run(`window.ipcRenderer.invoke('copilot:status').then(JSON.stringify)`); console.log('Copilot:', copilot)
-          process.exit(/sum:42/.test(out) && m.result && server.includes(process.env.TRIPLE) && JSON.parse(copilot).kind !== 'Error' ? 0 : 1)
+          process.exit(/sum:42/.test(out) && m.result && server.includes(process.env.TRIPLE) && /not signed into GitHub/.test(copilot) ? 0 : 1)
         })().catch(e => { console.error(e); process.exit(1) })
         '@ | Set-Content use.js
         @'
