@@ -1,0 +1,293 @@
+# Builds MarkerOn for Arm64 and x64 from a pinned commit with the change in patches/, then installs and starts it. Publishes nothing.
+name: b4-markeron
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b4-markeron.yml
+permissions:
+  contents: read
+jobs:
+  x64:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      ARCH: x64
+    # The same way of sharing steps as in the change, so this also shows that GitHub accepts it.
+    steps: &steps
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: ifer47/markeron
+        ref: fb558c60d1cb51dcb8330e3687c39ef2d5ae03f0
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      shell: bash
+      run: |
+        git apply --verbose tools/patches/markeron.patch
+        git diff --stat
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version-file: .nvmrc
+    - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      with:
+        toolchain: stable
+    - name: Install
+      shell: pwsh
+      run: |
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        npm ci
+    - name: Make a throwaway key, only for this run, so that the updater files are made too
+      shell: pwsh
+      run: |
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        npx tauri signer generate --ci -w "$env:RUNNER_TEMP/key"
+        $pub = (Get-Content "$env:RUNNER_TEMP/key.pub" -Raw).Trim()
+        @{ plugins = @{ updater = @{ pubkey = $pub } } } | ConvertTo-Json -Depth 5 | Set-Content "$env:GITHUB_WORKSPACE/test-key.json"
+        "TAURI_SIGNING_PRIVATE_KEY=$((Get-Content "$env:RUNNER_TEMP/key" -Raw).Trim())" >> $env:GITHUB_ENV
+    - name: Build with the project's own action, without a release
+      uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5
+      env:
+        TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+      with:
+        args: --config test-key.json
+    - name: Build MSIX
+      shell: bash
+      run: bash scripts/build-msix.sh
+    - name: Build portable zip
+      shell: bash
+      run: bash scripts/build-portable.sh
+    - name: List, and check the names and the MSIX manifest
+      shell: pwsh
+      run: |
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        Get-ChildItem src-tauri/target/release/bundle -Recurse -File | Format-Table Name, Length
+        $a = $env:ARCH; $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+        $wanted = "MarkerOn_${v}_$a-setup.exe", "MarkerOn_${v}_$a-setup.exe.sig", "MarkerOn_${v}_$a-setup.nsis.zip", "MarkerOn_${v}_$a-setup.nsis.zip.sig", "MarkerOn_${v}_$a.msix", "MarkerOn_${v}_${a}_portable.zip", "MarkerOn_${v}_${a}_zh-CN.msi", "MarkerOn_${v}_${a}_zh-CN.msi.sig", "MarkerOn_${v}_${a}_zh-CN.msi.zip", "MarkerOn_${v}_${a}_zh-CN.msi.zip.sig"
+        $made = (Get-ChildItem src-tauri/target/release/bundle -Recurse -File | Where-Object Name -Like 'MarkerOn_*').Name
+        $difference = Compare-Object $wanted $made
+        if ($difference) { $difference; throw 'other files than expected' }
+        Copy-Item src-tauri/target/release/bundle/msix/*.msix app.zip
+        Expand-Archive app.zip msix
+        $text = Get-Content msix/AppxManifest.xml -Raw
+        [regex]::Match($text, '(?s)<Identity.*?/>').Value
+        if (([xml]$text).Package.Identity.ProcessorArchitecture -ne $a) { throw 'wrong architecture in the manifest' }
+    - name: Inspect
+      shell: pwsh
+      run: |
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        Get-ChildItem src-tauri/target/release/bundle/*/MarkerOn_* -Include *.exe, *.msi, *.msix, *portable.zip | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: markeron-build-${{ env.ARCH }}
+        path: src-tauri/target/release/bundle/*/MarkerOn_*
+        retention-days: 5
+        if-no-files-found: error
+    - name: Write the test that presses keys
+      shell: pwsh
+      run: |
+        @'
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        Add-Type 'using System; using System.Runtime.InteropServices; public static class Input { [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e); [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); }'
+        function Press([byte[]]$keys) { foreach ($k in $keys) { [Input]::keybd_event($k, 0, 0, 0); Start-Sleep -Milliseconds 60 }; [array]::Reverse($keys); foreach ($k in $keys) { [Input]::keybd_event($k, 0, 2, 0) }; Start-Sleep 3 }
+        function Picture($name) { $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $p = [Drawing.Bitmap]::new($b.Width, $b.Height); $g = [Drawing.Graphics]::FromImage($p); $g.CopyFromScreen(0, 0, 0, 0, $p.Size); $p.Save("$env:RESULTS/$name.png") }
+        Start-Process notepad; Start-Sleep 5
+        Press 0x11, 0x10, 0x44
+        $null = [Input]::SetCursorPos(200, 250); [Input]::mouse_event(2, 0, 0, 0, 0)
+        foreach ($i in 1..40) { $null = [Input]::SetCursorPos(200 + 10 * $i, [int](250 + 80 * [Math]::Sin($i / 4))); Start-Sleep -Milliseconds 20 }
+        [Input]::mouse_event(4, 0, 0, 0, 0)
+        Press 0x20
+        Picture drawing
+        Press 0x1B
+        Start-Process $env:APP_PATH; Start-Sleep 12
+        Picture second-start
+        Get-Process | Where-Object MainWindowTitle | Format-Table Name, MainWindowTitle | Out-Host
+        '@ | Set-Content keys.ps1
+        "KEYS=$PWD\keys.ps1" >> $env:GITHUB_ENV
+    # The app starts in the notification area without a window, so the test opens one with the app's shortcut.
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: src-tauri/target/release/bundle/nsis/*-setup.exe
+        main: MarkerOn.exe
+        window: 'false'
+        seconds: '30'
+        expect: ${{ env.ARCH }}
+        script: . $env:KEYS
+        artifact: markeron-setup-start-${{ env.ARCH }}
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: src-tauri/target/release/bundle/portable/*_portable.zip
+        main: MarkerOn.exe
+        window: 'false'
+        seconds: '30'
+        expect: ${{ env.ARCH }}
+        script: . $env:KEYS
+        artifact: markeron-portable-start-${{ env.ARCH }}
+    - name: Sign the MSIX with a throwaway certificate and install it
+      if: ${{ !cancelled() }}
+      shell: powershell
+      run: |
+        $ErrorActionPreference='Stop'
+        $publisher = ([xml](Get-Content msix/AppxManifest.xml -Raw)).Package.Identity.Publisher
+        $cert = New-SelfSignedCertificate -Type Custom -Subject $publisher -KeyUsage DigitalSignature -CertStoreLocation Cert:\CurrentUser\My -TextExtension '2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}'
+        Export-Certificate $cert test.cer | Out-Null
+        Import-Certificate test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+        $sign = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' | Sort-Object FullName | Select-Object -Last 1
+        Copy-Item src-tauri/target/release/bundle/msix/*.msix test.msix
+        & $sign.FullName sign /fd SHA256 /sha1 $cert.Thumbprint test.msix
+        if ($LASTEXITCODE) { exit 1 }
+        Get-Process MarkerOn -ErrorAction SilentlyContinue | Stop-Process -Force
+        Add-AppxPackage test.msix
+        $package = Get-AppxPackage ifer.MarkerOn
+        $package | Format-List Name, Version, Architecture, Status
+        if ("$($package.Architecture)" -ne $env:ARCH) { throw 'wrong architecture' }
+        $id = (Get-AppxPackageManifest $package).Package.Applications.Application.Id
+        Start-Process "shell:AppsFolder\$($package.PackageFamilyName)!$id"
+        Start-Sleep 20
+        $running = Get-Process MarkerOn | Where-Object Path -Like "$($package.InstallLocation)*"
+        $running | Format-List Path, Id
+        if (!$running) { throw 'the app from the MSIX is not running' }
+  arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      ARCH: arm64
+    steps: *steps
+  msi:
+    needs: arm64
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: markeron-build-arm64
+        path: built
+    - uses: ./tools/start-test
+      with:
+        path: built/msi/*_arm64_zh-CN.msi
+        main: MarkerOn.exe
+        window: 'false'
+        seconds: '30'
+        expect: arm64
+        artifact: markeron-msi-start
+  tests:
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: ifer47/markeron
+        ref: fb558c60d1cb51dcb8330e3687c39ef2d5ae03f0
+        persist-credentials: false
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version-file: .nvmrc
+    - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      with:
+        toolchain: stable
+    - name: Run the project's tests on Arm64
+      shell: pwsh
+      run: |
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        npm ci
+        npm test
+        npm run build:fe
+        cargo test --manifest-path src-tauri/Cargo.toml
+  release-steps:
+    needs: arm64
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: ifer47/markeron
+        ref: fb558c60d1cb51dcb8330e3687c39ef2d5ae03f0
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      shell: bash
+      run: |
+        git apply --verbose tools/patches/markeron.patch
+        git diff --stat
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version-file: .nvmrc
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: markeron-build-arm64
+        path: built
+    - name: Run the release steps on the latest.json of v2.63.0, with a stand-in for gh that changes nothing
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        curl -fsSL https://github.com/ifer47/markeron/releases/download/v2.63.0/latest.json -o original.json
+        gh api repos/ifer47/markeron/releases/tags/v2.63.0 > release.json
+        cat > test.py <<'EOF'
+        import glob, json, os, subprocess, yaml
+        jobs = yaml.safe_load(open('.github/workflows/release.yml', encoding='utf-8'))['jobs']
+        x64, arm, publish = jobs['build-windows'], jobs['build-windows-arm64'], jobs['publish-release']
+        assert x64['steps'] == arm['steps'] and x64['env'] == {'ARCH': 'x64'} and arm['env'] == {'ARCH': 'arm64'}
+        assert set(arm['needs']) == {'release-notes', 'build-windows', 'build-macos'}
+        step = lambda job, name: next(s for s in job['steps'] if s.get('name') == name)['run'].replace('${{ github.ref_name }}', 'v2.63.0')
+        run = lambda text, **env: subprocess.run(['bash', '-eo', 'pipefail', '-c', text], check=True, env={**os.environ, **env})
+
+        original = json.load(open('original.json'))
+        base = 'https://github.com/ifer47/markeron/releases/download/v2.63.0/'
+        name = lambda end: next(os.path.basename(p) for p in glob.glob('built/*/*') if p.endswith(end))
+        entry = lambda end: {'url': base + name(end), 'signature': open(glob.glob('built/*/' + name(end) + '.sig')[0]).read()}
+        added = {'windows-aarch64': entry('-setup.nsis.zip'), 'windows-aarch64-nsis': entry('-setup.exe'), 'windows-aarch64-msi': entry('.msi')}
+        part = lambda start: {k: v for k, v in original['platforms'].items() if k.startswith(start)}
+        # Each job leaves its own fragment. The x64 and Arm64 job run the same step.
+        os.makedirs('updater-fragments', exist_ok=True)
+        for arch, platforms in (('x64', part('windows-')), ('arm64', added)):
+            json.dump({**original, 'platforms': platforms}, open('latest.json', 'w'))
+            run(step(x64, 'Stash updater fragment'), ARCH=arch)
+            os.rename(f'updater-windows-{arch}.json', f'updater-fragments/updater-windows-{arch}.json')
+        for arch, key in (('aarch64', 'darwin-aarch64'), ('x64', 'darwin-x86_64')):
+            json.dump({**original, 'platforms': part(key)}, open(f'updater-fragments/updater-macos-{arch}.json', 'w'))
+        merge = step(publish, 'Merge updater JSON')
+        run(merge)
+        merged = json.load(open('merged-latest.json'))
+        assert merged == {**original, 'platforms': {**original['platforms'], **added}}
+        print('With Arm64:', *merged['platforms'])
+
+        # The Arm64 build failed after it had uploaded files.
+        release = json.load(open('release.json'))
+        release['assets'] += [{'name': os.path.basename(p)} for p in glob.glob('built/*/*')]
+        json.dump(release, open('release.json', 'w'))
+        os.makedirs('stub', exist_ok=True)
+        open('stub/gh', 'w').write('#!/bin/bash\nif [ "$2" = view ]; then jq -r "$7" release.json; else echo "$5" >> deleted.txt; fi\n')
+        os.chmod('stub/gh', 0o755)
+        drop = next(s for s in publish['steps'] if s.get('name') == 'Drop Windows ARM64 files of a failed build')
+        assert drop['if'] == "needs.build-windows-arm64.result != 'success'"
+        run(step(publish, drop['name']), PATH=os.path.abspath('stub') + ':' + os.environ['PATH'])
+        assert sorted(open('deleted.txt').read().split()) == sorted(os.path.basename(p) for p in glob.glob('built/*/*'))
+        run(merge)
+        assert json.load(open('merged-latest.json')) == original
+        print('Without Arm64: latest.json is the same as before, and only these files are removed:', open('deleted.txt').read())
+        EOF
+        python3 test.py
