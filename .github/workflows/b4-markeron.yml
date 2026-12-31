@@ -261,7 +261,7 @@ jobs:
         x64, arm, publish = jobs['build-windows'], jobs['build-windows-arm64'], jobs['publish-release']
         assert x64['steps'] == arm['steps'] and x64['env'] == {'ARCH': 'x64'} and arm['env'] == {'ARCH': 'arm64'}
         assert set(arm['needs']) == {'release-notes', 'build-windows', 'build-macos'}
-        step = lambda job, name: next(s for s in job['steps'] if s.get('name') == name)['run'].replace('${{ github.ref_name }}', 'v2.63.0')
+        step = lambda job, name: next(s for s in job['steps'] if s.get('name') == name)['run'].replace('$' + '{{ github.ref_name }}', 'v2.63.0')
         run = lambda text, **env: subprocess.run(['bash', '-eo', 'pipefail', '-c', text], check=True, env={**os.environ, **env})
 
         original = json.load(open('original.json'))
