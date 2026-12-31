@@ -1,0 +1,42 @@
+# Installs and starts the apps on Portwright's status page, to check its answers.
+name: apps-new-again
+'on':
+  workflow_dispatch:
+  push:
+    paths:
+    - .github/workflows/apps-new-again.yml
+permissions:
+  contents: read
+jobs:
+  start:
+    name: ${{ matrix.app }}
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 18
+      matrix:
+        include:
+        - { app: 'Bitwarden', main: 'Bitwarden.exe', window: 'true', arguments: '', url: 'https://github.com/bitwarden/clients/releases/download/desktop-v2026.11.2/bit-bitwarden-2026.11.2-arm64.nsis.7z' }
+        - { app: 'Surge', main: '', window: 'false', arguments: '--version', url: 'https://github.com/SurgeDM/Surge/releases/download/v0.13.1/Surge_0.13.1_windows_arm64.zip' }
+        - { app: 'ripgrep', main: '', window: 'false', arguments: '--version', url: 'https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-aarch64-pc-windows-msvc.zip' }
+        - { app: 'duf', main: '', window: 'false', arguments: '', url: 'https://github.com/muesli/duf/releases/download/v0.9.1/duf_0.9.1_windows_arm64.zip' }
+        - { app: 'vtm', main: '', window: 'false', arguments: '--version', url: 'https://github.com/directvt/vtm/releases/download/v2026.12.29/vtm_windows_arm64.7z' }
+    steps:
+    - name: Download
+      shell: pwsh
+      env:
+        URL: ${{ matrix.url }}
+      run: |
+        $null = New-Item -ItemType Directory dist
+        $file = Join-Path dist ([uri]::UnescapeDataString((Split-Path $env:URL -Leaf)))
+        curl.exe -sfL --retry 5 $env:URL -o $file
+        if ($LASTEXITCODE) { exit 1 }
+        "SHA-256: $((Get-FileHash $file).Hash.ToLower())"
+    - uses: kim-fung/portwright/smoke@v0.10.1
+      with:
+        path: dist/*
+        main: ${{ matrix.main }}
+        window: ${{ matrix.window }}
+        arguments: ${{ matrix.arguments }}
+        artifact: ${{ matrix.app }}
