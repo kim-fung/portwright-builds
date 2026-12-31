@@ -1,0 +1,67 @@
+# Builds AiderDesk for Arm64 from a pinned commit. First a look at what its dependencies do on Windows Arm64. Publishes nothing.
+name: b3-aider-desk
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b3-aider-desk.yml
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      ONNXRUNTIME_NODE_INSTALL: skip
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: magiksoft/aider-desk
+        ref: e9ba0f0361389620dccd90eedab2025310f1d69a
+        persist-credentials: false
+        path: app
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 24.24.0
+    - name: Packages without scripts
+      shell: pwsh
+      working-directory: app
+      run: |-
+        node -p "process.arch"
+        npm ci --ignore-scripts
+        Get-ChildItem node_modules/onnxruntime-node/bin -Recurse -File | Select-Object -Expand FullName
+        Get-ChildItem node_modules/@lancedb | Select-Object -Expand Name
+        Get-ChildItem node_modules/cloudflared -Recurse -File -Depth 2 | Select-Object -Expand FullName
+        Get-Content node_modules/cloudflared/package.json
+        npm view "@homebridge/node-pty-prebuilt-multiarch" dist-tags time --json
+        npm view cloudflared dist-tags --json
+        exit 0
+    - name: cloudflared script
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      working-directory: app
+      run: |-
+        Get-ChildItem node_modules/cloudflared/scripts -File -ErrorAction SilentlyContinue | ForEach-Object { "=== $($_.Name)"; Get-Content $_ }
+        Get-ChildItem node_modules/cloudflared/lib -Filter *.js | Select-String -Pattern 'windows-|arm64|CLOUDFLARED' | ForEach-Object { $_.Line.Substring(0,[Math]::Min(300,$_.Line.Length)) }
+        npm rebuild cloudflared --foreground-scripts
+        "exit code $LASTEXITCODE"
+        exit 0
+    - name: node-pty script
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      working-directory: app
+      run: |-
+        npm rebuild "@homebridge/node-pty-prebuilt-multiarch" --foreground-scripts
+        "exit code $LASTEXITCODE"
+        Get-ChildItem node_modules/@homebridge/node-pty-prebuilt-multiarch/build/Release -File -ErrorAction SilentlyContinue | Select-Object Name,Length
+        exit 0
+    - name: npm ci as the release does it
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      working-directory: app
+      run: |-
+        npm ci
+        "exit code $LASTEXITCODE"
+        exit 0
