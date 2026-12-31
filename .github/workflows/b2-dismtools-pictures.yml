@@ -53,7 +53,9 @@ jobs:
         "@
         $null = [Screen2]::SetProcessDPIAware(); [Screen2]::Set(1920, 1080); Start-Sleep 3
         New-Item -ItemType Directory pictures | Out-Null
+        # A Windows setup page covers the screen of a new machine.
         function Shot($name) {
+          Get-Process StartMenuExperienceHost, WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost* -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore; Start-Sleep 2
           $area = [Windows.Forms.SystemInformation]::VirtualScreen
           $picture = [Drawing.Bitmap]::new($area.Width, $area.Height); $canvas = [Drawing.Graphics]::FromImage($picture)
           $canvas.CopyFromScreen(0, 0, 0, 0, $picture.Size); $picture.Save("$PWD\pictures\$name.png"); "Saved $name $($area.Width)x$($area.Height)" }
@@ -75,7 +77,12 @@ jobs:
         Start-Sleep 3; [Windows.Forms.SendKeys]::SendWait('^f'); Start-Sleep 1; [Windows.Forms.SendKeys]::SendWait('DISMTools'); Start-Sleep 4; Shot '3-taskmgr'
         Stop-Process -Name Taskmgr -Force; Stop-Process -Id $p.Id -Force; Start-Sleep 3
         # The Windows installation of this machine
-        $p = Start-Process $exe '/nomig /noupd /online' -PassThru; Start-Sleep 60; $p.Refresh(); $null = [Screen2]::SetForegroundWindow($p.MainWindowHandle); Start-Sleep 2; Shot '4-online'; Words $p.Id
+        $p = Start-Process $exe '/nomig /noupd /online' -PassThru; Start-Sleep 45
+        $by = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $p.Id)
+        $ok = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', $by).FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -eq 'Continue' -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' } | Select-Object -First 1
+        # Invoke waits until the dialog's work is done, so a click is sent instead.
+        if ($ok) { $ok.SetFocus(); [Windows.Forms.SendKeys]::SendWait('{ENTER}'); 'Continued' } else { 'No question was asked.' }
+        Start-Sleep 30; $p.Refresh(); $null = [Screen2]::SetForegroundWindow($p.MainWindowHandle); Start-Sleep 2; Shot '4-online'; Words $p.Id
         Start-Sleep 90; Shot '5-online-later'; $p.Refresh(); "Still running: $(!$p.HasExited)"; Stop-Process -Id $p.Id -Force
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       if: always()
