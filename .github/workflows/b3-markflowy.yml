@@ -1,0 +1,155 @@
+# Builds MarkFlowy for Arm64 on x64, as its release does, from a pinned commit with the change in patches/, then installs and starts it on Arm64. Publishes nothing.
+name: b3-markflowy
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b3-markflowy.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: drl990114/MarkFlowy
+        ref: 71a245aac5d4a44519e5a2970ceb0bec19f2b50d
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      shell: bash
+      run: |
+        git apply --verbose tools/patches/MarkFlowy.patch
+        git diff --stat
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 24
+    - name: Install
+      shell: pwsh
+      env:
+        COREPACK_ENABLE_DOWNLOAD_PROMPT: 0
+      run: |
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        corepack enable
+        rustup target add aarch64-pc-windows-msvc
+        yarn install --immutable
+        yarn setup
+    - name: Make a throwaway key, only for this run, so that the updater files are made too
+      shell: pwsh
+      run: |
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        yarn workspace @markflowy/desktop tauri signer generate --ci -w "$env:RUNNER_TEMP/key"
+        $pub = (Get-Content "$env:RUNNER_TEMP/key.pub" -Raw).Trim()
+        @{ plugins = @{ updater = @{ pubkey = $pub } } } | ConvertTo-Json -Depth 5 | Set-Content "$env:GITHUB_WORKSPACE/test-key.json"
+        "TAURI_SIGNING_PRIVATE_KEY=$((Get-Content "$env:RUNNER_TEMP/key" -Raw).Trim())" >> $env:GITHUB_ENV
+    - name: Build
+      shell: pwsh
+      env:
+        TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+      run: |
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        yarn build
+        yarn build:desktop --target aarch64-pc-windows-msvc --config "$env:GITHUB_WORKSPACE/test-key.json"
+    - name: Package Windows portable zip, with the step of the release workflow
+      shell: pwsh
+      run: |
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        pip install -q pyyaml
+        python -c @'
+        import re, yaml
+        steps = yaml.safe_load(open('.github/workflows/tauri-release.yml', encoding='utf-8'))['jobs']['build']['steps']
+        run = next(s['run'] for s in steps if s.get('name') == 'Package Windows portable zip')
+        run = run.replace("${{ matrix.target }}", 'aarch64-pc-windows-msvc').replace("${{ matrix.arch == 'aarch64' && 'arm64' || 'x64' }}", 'arm64')
+        assert '${{' not in run
+        open('portable.ps1', 'w', encoding='utf-8').write(run)
+        '@
+        $env:GITHUB_REF_NAME = 'v' + (Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+        ./portable.ps1
+        Get-ChildItem target/aarch64-pc-windows-msvc/release/bundle -Recurse -File | Format-Table Name, Length
+    - name: Inspect
+      shell: pwsh
+      run: |
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        $PSNativeCommandUseErrorActionPreference=$false
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        Get-ChildItem target/aarch64-pc-windows-msvc/release/bundle/nsis/*_arm64-setup.exe, target/aarch64-pc-windows-msvc/release/bundle/msi/*_arm64_en-US.msi, target/aarch64-pc-windows-msvc/release/bundle/portable/*_arm64_portable.zip | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: markflowy-build
+        path: |
+          target/aarch64-pc-windows-msvc/release/bundle/msi/**
+          target/aarch64-pc-windows-msvc/release/bundle/nsis/**
+          target/aarch64-pc-windows-msvc/release/bundle/portable/**.zip
+        retention-days: 5
+        if-no-files-found: error
+  start:
+    needs: build
+    runs-on: windows-11-arm
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: markflowy-build
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: nsis/*_arm64-setup.exe
+        main: markflowy.exe
+        window: 'true'
+        seconds: '30'
+        expect: arm64
+        artifact: markflowy-start
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: portable/*_arm64_portable.zip
+        main: MarkFlowy.exe
+        window: 'true'
+        seconds: '30'
+        expect: arm64
+        artifact: markflowy-portable-start
+  release-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: drl990114/MarkFlowy
+        ref: 71a245aac5d4a44519e5a2970ceb0bec19f2b50d
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      shell: bash
+      run: |
+        git apply --verbose tools/patches/MarkFlowy.patch
+        git diff --stat
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 24
+    - name: Release workflow and updater tests of the project
+      shell: bash
+      env:
+        COREPACK_ENABLE_DOWNLOAD_PROMPT: 0
+      run: |
+        corepack enable
+        yarn install --immutable
+        yarn test:release-workflows

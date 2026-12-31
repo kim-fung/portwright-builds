@@ -1,0 +1,204 @@
+# Builds DocKit for Arm64 from a pinned commit with the change in patches/, then installs and starts it. Publishes nothing.
+name: b3-dockit
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b3-dockit.yml
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: geek-fun/dockit
+        ref: b28b09993283298bc6c17e4cd2834c6bb9158401
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      shell: bash
+      run: |
+        git apply --verbose tools/patches/dockit.patch
+        git diff --stat
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 24
+    - name: Rust
+      shell: pwsh
+      run: |
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        rustup toolchain install stable --profile minimal
+        rustup default stable
+        rustup target add aarch64-pc-windows-msvc
+        "$(rustc --print sysroot)\bin" >> $env:GITHUB_PATH
+        rustc --print target-libdir >> $env:GITHUB_PATH
+    - name: Install
+      shell: pwsh
+      run: |
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        npm ci
+    - name: Tests (JS)
+      shell: pwsh
+      run: |
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        npm run test:ci
+    - name: Build the web part
+      shell: pwsh
+      env:
+        NODE_OPTIONS: --max-old-space-size=4096
+      run: |
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        npm run build
+    - name: Make a throwaway key, only for this run, so that the updater files are made too
+      shell: pwsh
+      run: |
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        npx tauri signer generate --ci -w "$env:RUNNER_TEMP/key"
+        $pub = (Get-Content "$env:RUNNER_TEMP/key.pub" -Raw).Trim()
+        @{ plugins = @{ updater = @{ pubkey = $pub } } } | ConvertTo-Json -Depth 5 | Set-Content "$env:GITHUB_WORKSPACE/test-key.json"
+        "TAURI_SIGNING_PRIVATE_KEY=$((Get-Content "$env:RUNNER_TEMP/key" -Raw).Trim())" >> $env:GITHUB_ENV
+    - name: Build with the project's own action, without a release
+      uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5
+      env:
+        TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        NODE_OPTIONS: --max-old-space-size=4096
+      with:
+        args: --target aarch64-pc-windows-msvc --config test-key.json
+    - name: List
+      shell: pwsh
+      run: |
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        Get-ChildItem src-tauri/target/aarch64-pc-windows-msvc/release/bundle -Recurse -File | Format-Table Name, Length
+    - name: Inspect
+      shell: pwsh
+      run: |
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        $PSNativeCommandUseErrorActionPreference=$false
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        Get-ChildItem src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis/*_arm64-setup.exe, src-tauri/target/aarch64-pc-windows-msvc/release/bundle/msi/*_arm64_en-US.msi | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: dockit-build
+        path: |
+          src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis/*
+          src-tauri/target/aarch64-pc-windows-msvc/release/bundle/msi/*
+        retention-days: 5
+        if-no-files-found: error
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis/*_arm64-setup.exe
+        main: DocKit.exe
+        window: 'true'
+        seconds: '30'
+        expect: arm64
+        artifact: dockit-start
+  msi:
+    needs: arm64
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: dockit-build
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: msi/*_arm64_en-US.msi
+        main: DocKit.exe
+        window: 'true'
+        seconds: '30'
+        expect: arm64
+        artifact: dockit-msi-start
+  latest-json:
+    needs: arm64
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: geek-fun/dockit
+        ref: b28b09993283298bc6c17e4cd2834c6bb9158401
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      shell: bash
+      run: |
+        git apply --verbose tools/patches/dockit.patch
+        git diff --stat
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 24
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: dockit-build
+        path: built
+    - name: Run the new release step on the latest.json of v2.1.0, with a stand-in for the GitHub API that uploads nothing
+      shell: bash
+      run: |
+        curl -fsSL https://github.com/geek-fun/dockit/releases/download/v2.1.0/latest.json -o original.json
+        python3 - <<'EOF'
+        import yaml
+        job = yaml.safe_load(open('.github/workflows/release.yml', encoding='utf-8'))['jobs']['publish']
+        assert [s['name'] for s in job['steps']] == ['Add Windows Arm64 to latest.json', 'Publish draft release']
+        open('step.js', 'w').write(job['steps'][0]['with']['script'])
+        EOF
+        cat > test.mjs <<'EOF'
+        import assert from 'node:assert/strict'
+        import { readFileSync, readdirSync } from 'node:fs'
+        const AsyncFunction = (async () => {}).constructor
+        const step = new AsyncFunction('github', 'context', 'core', readFileSync('step.js', 'utf8'))
+        const original = readFileSync('original.json', 'utf8')
+        const files = ['msi', 'nsis'].flatMap(d => readdirSync(`built/${d}`).map(f => [f, readFileSync(`built/${d}/${f}`)]))
+        process.env.release_id = '7'
+        const run = async withArm64 => {
+          const stored = new Map([['latest.json', Buffer.from(original)], ['DocKit_2.1.0_x64-setup.exe.sig', Buffer.from('x64')], ...(withArm64 ? files : [])])
+          const list = [...stored].map(([name], id) => ({ id, name }))
+          const calls = []
+          const repos = {
+            listReleaseAssets: 'list',
+            getReleaseAsset: async ({ asset_id }) => { const b = stored.get(list[asset_id].name); return { data: b.buffer.slice(b.byteOffset, b.byteOffset + b.length) } },
+            deleteReleaseAsset: async ({ asset_id }) => calls.push('delete ' + list[asset_id].name),
+            uploadReleaseAsset: async a => { calls.push('upload ' + a.name); assert.equal(a.release_id, 7); calls.data = a.data },
+          }
+          await step({ rest: { repos }, paginate: async () => list }, { repo: { owner: 'geek-fun', repo: 'dockit' } }, { warning: console.log })
+          return calls
+        }
+        assert.deepEqual([...await run(false)], [])
+        const calls = await run(true)
+        assert.deepEqual([...calls], ['delete latest.json', 'upload latest.json'])
+        const { platforms, ...rest } = JSON.parse(calls.data)
+        const { platforms: before, ...restBefore } = JSON.parse(original)
+        const built = new Map(files)
+        for (const [key, end] of [['windows-aarch64', '.msi'], ['windows-aarch64-msi', '.msi'], ['windows-aarch64-nsis', '.exe']]) {
+          const { url, signature } = platforms[key]
+          const name = url.split('/').at(-1)
+          assert.ok(name.includes('_arm64') && name.endsWith(end) && built.has(name), url)
+          assert.equal(signature, built.get(name + '.sig').toString())
+          console.log(key, url)
+          delete platforms[key]
+        }
+        assert.deepEqual({ platforms, ...rest }, { platforms: before, ...restBefore })
+        console.log('The other entries are unchanged:', ...Object.keys(before))
+        EOF
+        node test.mjs

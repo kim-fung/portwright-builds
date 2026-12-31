@@ -1,0 +1,314 @@
+diff --git a/.github/workflows/tauri-release.yml b/.github/workflows/tauri-release.yml
+index 743bb77..a5b35d9 100644
+--- a/.github/workflows/tauri-release.yml
++++ b/.github/workflows/tauri-release.yml
+@@ -16,6 +16,8 @@ jobs:
+ 
+   build:
+     needs: quality
++    # A failed Windows Arm64 build must not hold back the release.
++    continue-on-error: ${{ matrix.target == 'aarch64-pc-windows-msvc' }}
+     permissions:
+       contents: write
+       packages: read
+@@ -39,6 +41,10 @@ jobs:
+             os: windows-latest
+             arch: x86_64
+             target: x86_64-pc-windows-msvc
++          - build: windows
++            os: windows-latest
++            arch: aarch64
++            target: aarch64-pc-windows-msvc
+     runs-on: ${{ matrix.os }}
+ 
+     steps:
+@@ -106,6 +112,7 @@ jobs:
+           $ErrorActionPreference = "Stop"
+ 
+           $version = $env:GITHUB_REF_NAME -replace '^v', ''
++          $arch = "${{ matrix.arch == 'aarch64' && 'arm64' || 'x64' }}"
+           $releaseDir = Join-Path "target/${{ matrix.target }}" "release"
+           $exe = Join-Path $releaseDir "markflowy.exe"
+ 
+@@ -116,7 +123,7 @@ jobs:
+           $portableRoot = Join-Path $env:RUNNER_TEMP "MarkFlowy-portable-package"
+           $portableDir = Join-Path $portableRoot "MarkFlowy-portable"
+           $portableOutput = Join-Path $releaseDir "bundle/portable"
+-          $portableZip = Join-Path $portableOutput "MarkFlowy_${version}_x64_portable.zip"
++          $portableZip = Join-Path $portableOutput "MarkFlowy_${version}_${arch}_portable.zip"
+ 
+           Remove-Item -LiteralPath $portableRoot -Recurse -Force -ErrorAction SilentlyContinue
+           New-Item -ItemType Directory -Path $portableDir -Force | Out-Null
+@@ -321,6 +328,14 @@ jobs:
+ 
+           mv "artifacts/x86_64/portable/MarkFlowy_${{ env.version }}_x64_portable.zip" "artifacts/MarkFlowy_v${{ env.version }}_x64_portable.zip"
+ 
++          if [ -f "artifacts/x86_64/nsis/MarkFlowy_${{ env.version }}_arm64-setup.exe" ]; then
++            mv "artifacts/x86_64/msi/MarkFlowy_${{ env.version }}_arm64_en-US.msi" "artifacts/MarkFlowy_v${{ env.version }}_arm64.msi"
++            mv "artifacts/x86_64/msi/MarkFlowy_${{ env.version }}_arm64_en-US.msi.sig" "artifacts/MarkFlowy_v${{ env.version }}_arm64.msi.sig"
++            mv "artifacts/x86_64/nsis/MarkFlowy_${{ env.version }}_arm64-setup.exe" "artifacts/MarkFlowy_v${{ env.version }}_arm64-setup.exe"
++            mv "artifacts/x86_64/nsis/MarkFlowy_${{ env.version }}_arm64-setup.exe.sig" "artifacts/MarkFlowy_v${{ env.version }}_arm64-setup.exe.sig"
++            mv "artifacts/x86_64/portable/MarkFlowy_${{ env.version }}_arm64_portable.zip" "artifacts/MarkFlowy_v${{ env.version }}_arm64_portable.zip"
++          fi
++
+           mv "artifacts/offline-installer/msi/MarkFlowy_${{ env.version }}_x64_en-US.msi" "artifacts/MarkFlowy_v${{ env.version }}_offline_installer_x64.msi"
+           mv "artifacts/offline-installer/msi/MarkFlowy_${{ env.version }}_x64_en-US.msi.sig" "artifacts/MarkFlowy_v${{ env.version }}_offline_installer_x64.msi.sig"
+ 
+diff --git a/README.md b/README.md
+index b9ef5b1..6f74f37 100644
+--- a/README.md
++++ b/README.md
+@@ -94,6 +94,8 @@ Download and run one of the x64 builds:
+ - `MarkFlowy_v<version>_offline_installer_x64-setup.exe` / `.msi` — same, with the WebView2 runtime bundled.
+ - `MarkFlowy_v<version>_x64_portable.zip` — unpack and run, no installation.
+ 
++For Windows on Arm, use `_arm64-setup.exe`, `_arm64.msi` or `_arm64_portable.zip` instead.
++
+ ### macOS
+ 
+ Download `MarkFlowy_v<version>_aarch64.dmg` (Apple silicon) or `MarkFlowy_v<version>_x64.dmg` (Intel).
+diff --git a/README.src.md b/README.src.md
+index 8f67ae3..e39fb65 100644
+--- a/README.src.md
++++ b/README.src.md
+@@ -96,6 +96,8 @@ Download and run one of the x64 builds:<!--en-->
+ - `MarkFlowy_v<version>_offline_installer_x64-setup.exe` / `.msi` — same, with the WebView2 runtime bundled.<!--en-->
+ - `MarkFlowy_v<version>_x64_portable.zip` — unpack and run, no installation.<!--en-->
+ <!--en-->
++For Windows on Arm, use `_arm64-setup.exe`, `_arm64.msi` or `_arm64_portable.zip` instead.<!--en-->
++<!--en-->
+ ### macOS<!--en-->
+ <!--en-->
+ Download `MarkFlowy_v<version>_aarch64.dmg` (Apple silicon) or `MarkFlowy_v<version>_x64.dmg` (Intel).<!--en-->
+@@ -399,6 +401,8 @@ MarkFlowy 是一款本地优先的 Markdown 编辑器。你可以在 **macOS、W
+ - `MarkFlowy_v<version>_offline_installer_x64-setup.exe` / `.msi` — 同上，内置 WebView2 运行时。<!--zh-->
+ - `MarkFlowy_v<version>_x64_portable.zip` — 解压即用，无需安装。<!--zh-->
+ <!--zh-->
++Windows on Arm 设备请改用 `_arm64-setup.exe`、`_arm64.msi` 或 `_arm64_portable.zip`。<!--zh-->
++<!--zh-->
+ ### macOS<!--zh-->
+ <!--zh-->
+ 下载 `MarkFlowy_v<version>_aarch64.dmg`（Apple silicon）或 `MarkFlowy_v<version>_x64.dmg`（Intel）。<!--zh-->
+@@ -582,6 +586,8 @@ x64 ビルドのいずれかをダウンロードして実行します。<!--ja-
+ - `MarkFlowy_v<version>_offline_installer_x64-setup.exe` / `.msi` — 同上、WebView2 ランタイム同梱。<!--ja-->
+ - `MarkFlowy_v<version>_x64_portable.zip` — 展開してそのまま実行、インストール不要。<!--ja-->
+ <!--ja-->
++Windows on Arm では、代わりに `_arm64-setup.exe`、`_arm64.msi`、または `_arm64_portable.zip` を使用してください。<!--ja-->
++<!--ja-->
+ ### macOS<!--ja-->
+ <!--ja-->
+ `MarkFlowy_v<version>_aarch64.dmg`（Apple silicon）または `MarkFlowy_v<version>_x64.dmg`（Intel）をダウンロードします。<!--ja-->
+diff --git a/README_CN.md b/README_CN.md
+index 8580e70..e23cf24 100644
+--- a/README_CN.md
++++ b/README_CN.md
+@@ -95,6 +95,8 @@ MarkFlowy 是一款本地优先的 Markdown 编辑器。你可以在 **macOS、W
+ - `MarkFlowy_v<version>_offline_installer_x64-setup.exe` / `.msi` — 同上，内置 WebView2 运行时。
+ - `MarkFlowy_v<version>_x64_portable.zip` — 解压即用，无需安装。
+ 
++Windows on Arm 设备请改用 `_arm64-setup.exe`、`_arm64.msi` 或 `_arm64_portable.zip`。
++
+ ### macOS
+ 
+ 下载 `MarkFlowy_v<version>_aarch64.dmg`（Apple silicon）或 `MarkFlowy_v<version>_x64.dmg`（Intel）。
+diff --git a/README_JA.md b/README_JA.md
+index ec2f22f..1b3f907 100644
+--- a/README_JA.md
++++ b/README_JA.md
+@@ -94,6 +94,8 @@ x64 ビルドのいずれかをダウンロードして実行します。
+ - `MarkFlowy_v<version>_offline_installer_x64-setup.exe` / `.msi` — 同上、WebView2 ランタイム同梱。
+ - `MarkFlowy_v<version>_x64_portable.zip` — 展開してそのまま実行、インストール不要。
+ 
++Windows on Arm では、代わりに `_arm64-setup.exe`、`_arm64.msi`、または `_arm64_portable.zip` を使用してください。
++
+ ### macOS
+ 
+ `MarkFlowy_v<version>_aarch64.dmg`（Apple silicon）または `MarkFlowy_v<version>_x64.dmg`（Intel）をダウンロードします。
+diff --git a/docs/en/intro.md b/docs/en/intro.md
+index 88dd546..6756032 100644
+--- a/docs/en/intro.md
++++ b/docs/en/intro.md
+@@ -132,6 +132,8 @@ Download and run one of the x64 builds:
+ - `MarkFlowy_v<version>_offline_installer_x64-setup.exe` / `.msi` — same, with the WebView2 runtime bundled.
+ - `MarkFlowy_v<version>_x64_portable.zip` — unpack and run, no installation.
+ 
++For Windows on Arm, use `_arm64-setup.exe`, `_arm64.msi` or `_arm64_portable.zip` instead.
++
+ ### macOS
+ 
+ Download `MarkFlowy_v<version>_aarch64.dmg` (Apple silicon) or `MarkFlowy_v<version>_x64.dmg` (Intel).
+diff --git a/docs/zh/intro.md b/docs/zh/intro.md
+index bb45e71..ff506fa 100644
+--- a/docs/zh/intro.md
++++ b/docs/zh/intro.md
+@@ -132,6 +132,8 @@ MarkFlowy 使用 Tauri 与系统 WebView，安装包大小随平台和安装方
+ - `MarkFlowy_v<version>_offline_installer_x64-setup.exe` / `.msi` — 同上，内置 WebView2 运行时。
+ - `MarkFlowy_v<version>_x64_portable.zip` — 解压即用，无需安装。
+ 
++Windows on Arm 设备请改用 `_arm64-setup.exe`、`_arm64.msi` 或 `_arm64_portable.zip`。
++
+ ### macOS
+ 
+ 下载 `MarkFlowy_v<version>_aarch64.dmg`（Apple silicon）或 `MarkFlowy_v<version>_x64.dmg`（Intel）。
+diff --git a/patches/@tauri-release+cli+0.2.5.patch b/patches/@tauri-release+cli+0.2.5.patch
+index ebbd970..24e8f2d 100644
+--- a/patches/@tauri-release+cli+0.2.5.patch
++++ b/patches/@tauri-release+cli+0.2.5.patch
+@@ -2,7 +2,7 @@ diff --git a/node_modules/@tauri-release/cli/dist/updater.cjs b/node_modules/@ta
+ index 8bc9ce9..7be94da 100644
+ --- a/node_modules/@tauri-release/cli/dist/updater.cjs
+ +++ b/node_modules/@tauri-release/cli/dist/updater.cjs
+-@@ -63,43 +63,38 @@
++@@ -63,43 +63,45 @@
+        "darwin-aarch64": { signature: "", url: "" },
+        "darwin-x86_64": { signature: "", url: "" },
+        "linux-x86_64": { signature: "", url: "" },
+@@ -12,7 +12,10 @@ index 8bc9ce9..7be94da 100644
+ +      "linux-x86_64-rpm": { signature: "", url: "" },
+ +      "windows-x86_64": { signature: "", url: "" },
+ +      "windows-x86_64-msi": { signature: "", url: "" },
+-+      "windows-x86_64-nsis": { signature: "", url: "" }
+++      "windows-x86_64-nsis": { signature: "", url: "" },
+++      "windows-aarch64": { signature: "", url: "" },
+++      "windows-aarch64-msi": { signature: "", url: "" },
+++      "windows-aarch64-nsis": { signature: "", url: "" }
+      }
+    };
+    const setAsset = async (asset, reg, platforms) => {
+@@ -56,6 +59,8 @@ index 8bc9ce9..7be94da 100644
+ +  const promises = assets.map(async (asset) => {
+ +    await setAsset(asset, /_x64\.msi(?:\.sig)?$/, ["win64", "windows-x86_64", "windows-x86_64-msi"]);
+ +    await setAsset(asset, /_x64-setup\.exe(?:\.sig)?$/, ["windows-x86_64-nsis"]);
+++    await setAsset(asset, /_arm64\.msi(?:\.sig)?$/, ["windows-aarch64", "windows-aarch64-msi"]);
+++    await setAsset(asset, /_arm64-setup\.exe(?:\.sig)?$/, ["windows-aarch64-nsis"]);
+ +    await setAsset(asset, /_x64\.app\.tar\.gz(?:\.sig)?$/, ["darwin", "darwin-x86_64"]);
+ +    await setAsset(asset, /_aarch64\.app\.tar\.gz(?:\.sig)?$/, ["darwin-aarch64"]);
+ +    await setAsset(asset, /_amd64\.AppImage(?:\.sig)?$/, ["linux", "linux-x86_64", "linux-x86_64-appimage"]);
+@@ -65,14 +70,16 @@ index 8bc9ce9..7be94da 100644
+ -  await Promise.allSettled(promises);
+ +  await Promise.all(promises);
+ +  for (const [target, { url, signature }] of Object.entries(updateData.platforms)) {
+-+    if (!url || !signature.trim()) {
+++    if (!url && !signature && target.startsWith("windows-aarch64")) {
+++      delete updateData.platforms[target];
+++    } else if (!url || !signature.trim()) {
+ +      throw new Error(`Missing updater asset or signature for ${target}`);
+ +    }
+ +  }
+    fs.writeFileSync(filename, JSON.stringify(updateData, null, 2));
+    console.log(utils.$.green("[\u2728 updater]"), utils.$.green(utils.relativePath(filename)), "\n");
+    console.log(utils.$.yellow("*".repeat(20)));
+-@@ -110,13 +105,16 @@
++@@ -110,13 +112,16 @@
+    console.log(utils.$.yellow("*".repeat(20)));
+  }
+  async function getSignature(url) {
+@@ -116,7 +123,7 @@ index 883f7fa..f7ad46b 100644
+  
+  async function updater() {
+    const argv = $argv();
+-@@ -61,43 +61,38 @@
++@@ -61,43 +61,45 @@
+        "darwin-aarch64": { signature: "", url: "" },
+        "darwin-x86_64": { signature: "", url: "" },
+        "linux-x86_64": { signature: "", url: "" },
+@@ -126,7 +133,10 @@ index 883f7fa..f7ad46b 100644
+ +      "linux-x86_64-rpm": { signature: "", url: "" },
+ +      "windows-x86_64": { signature: "", url: "" },
+ +      "windows-x86_64-msi": { signature: "", url: "" },
+-+      "windows-x86_64-nsis": { signature: "", url: "" }
+++      "windows-x86_64-nsis": { signature: "", url: "" },
+++      "windows-aarch64": { signature: "", url: "" },
+++      "windows-aarch64-msi": { signature: "", url: "" },
+++      "windows-aarch64-nsis": { signature: "", url: "" }
+      }
+    };
+    const setAsset = async (asset, reg, platforms) => {
+@@ -170,6 +180,8 @@ index 883f7fa..f7ad46b 100644
+ +  const promises = assets.map(async (asset) => {
+ +    await setAsset(asset, /_x64\.msi(?:\.sig)?$/, ["win64", "windows-x86_64", "windows-x86_64-msi"]);
+ +    await setAsset(asset, /_x64-setup\.exe(?:\.sig)?$/, ["windows-x86_64-nsis"]);
+++    await setAsset(asset, /_arm64\.msi(?:\.sig)?$/, ["windows-aarch64", "windows-aarch64-msi"]);
+++    await setAsset(asset, /_arm64-setup\.exe(?:\.sig)?$/, ["windows-aarch64-nsis"]);
+ +    await setAsset(asset, /_x64\.app\.tar\.gz(?:\.sig)?$/, ["darwin", "darwin-x86_64"]);
+ +    await setAsset(asset, /_aarch64\.app\.tar\.gz(?:\.sig)?$/, ["darwin-aarch64"]);
+ +    await setAsset(asset, /_amd64\.AppImage(?:\.sig)?$/, ["linux", "linux-x86_64", "linux-x86_64-appimage"]);
+@@ -179,14 +191,16 @@ index 883f7fa..f7ad46b 100644
+ -  await Promise.allSettled(promises);
+ +  await Promise.all(promises);
+ +  for (const [target, { url, signature }] of Object.entries(updateData.platforms)) {
+-+    if (!url || !signature.trim()) {
+++    if (!url && !signature && target.startsWith("windows-aarch64")) {
+++      delete updateData.platforms[target];
+++    } else if (!url || !signature.trim()) {
+ +      throw new Error(`Missing updater asset or signature for ${target}`);
+ +    }
+ +  }
+    fs.writeFileSync(filename, JSON.stringify(updateData, null, 2));
+    console.log($.green("[\u2728 updater]"), $.green(relativePath(filename)), "\n");
+    console.log($.yellow("*".repeat(20)));
+-@@ -108,13 +103,16 @@
++@@ -108,13 +110,16 @@
+    console.log($.yellow("*".repeat(20)));
+  }
+  async function getSignature(url) {
+diff --git a/scripts/release-workflows.test.mjs b/scripts/release-workflows.test.mjs
+index 5ed15db..199eeb0 100644
+--- a/scripts/release-workflows.test.mjs
++++ b/scripts/release-workflows.test.mjs
+@@ -304,6 +304,20 @@ test('all release packages retain matching signatures through collection and pub
+         ['portable/MarkFlowy_1.2.3_x64_portable.zip', 'MarkFlowy_v1.2.3_x64_portable.zip'],
+       ],
+     },
++    {
++      build: 'windows',
++      arch: 'aarch64',
++      job: 'build',
++      uploadIf: "matrix.os == 'windows-latest'",
++      download: 'Download x86_64 artifacts',
++      fixtures: [
++        ...withSignatures([
++          ['msi/MarkFlowy_1.2.3_arm64_en-US.msi', 'MarkFlowy_v1.2.3_arm64.msi'],
++          ['nsis/MarkFlowy_1.2.3_arm64-setup.exe', 'MarkFlowy_v1.2.3_arm64-setup.exe'],
++        ]),
++        ['portable/MarkFlowy_1.2.3_arm64_portable.zip', 'MarkFlowy_v1.2.3_arm64_portable.zip'],
++      ],
++    },
+     {
+       build: 'windows-offline-installer',
+       arch: 'x86_64',
+diff --git a/scripts/tauri-updater.test.mjs b/scripts/tauri-updater.test.mjs
+index 00c3919..e9d21ce 100644
+--- a/scripts/tauri-updater.test.mjs
++++ b/scripts/tauri-updater.test.mjs
+@@ -148,10 +148,28 @@ for (const format of ['mjs', 'cjs']) {
+     }
+   })
+ 
++  test(`${format}: Windows Arm64 gets its own targets, and only with complete signatures`, async () => {
++    const msi = 'MarkFlowy_v1.2.0_arm64.msi'
++    const nsis = 'MarkFlowy_v1.2.0_arm64-setup.exe'
++    const arm64 = [msi, `${msi}.sig`, nsis, `${nsis}.sig`].map(asset)
++    const { run, writes } = await updaterHarness(format, [...assets, ...arm64])
++    await run()
++    const { platforms } = writes[0].data
++    for (const [target, name] of [
++      ['windows-aarch64', msi],
++      ['windows-aarch64-msi', msi],
++      ['windows-aarch64-nsis', nsis],
++      ['windows-x86_64', packages.windows],
++      ['windows-x86_64-nsis', packages.nsis],
++    ]) {
++      assert.deepEqual(platforms[target], { url: releaseUrl + name, signature: signature(name) })
++    }
++    const unsigned = await updaterHarness(format, [...assets, asset(msi)])
++    await assert.rejects(unsigned.run, /Missing updater asset or signature/)
++  })
++
+   test(`${format}: unrelated architectures and sidecar files cannot replace update assets`, async () => {
+     const unrelated = [
+-      'MarkFlowy_v1.2.0_arm64.msi',
+-      'MarkFlowy_v1.2.0_arm64-setup.exe',
+       'MarkFlowy_v1.2.0_i686.msi',
+       'MarkFlowy_v1.2.0_arm64.deb',
+       'MarkFlowy_v1.2.0_arm64.AppImage',
