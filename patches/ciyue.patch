@@ -246,6 +246,32 @@ index 894ad723..d037c3a6 100644
 +            ciyue-installer*.exe
 +            ciyue-windows*.zip
            if-no-files-found: error
+diff --git a/docs/download.md b/docs/download.md
+index e177f536..9221382b 100644
+--- a/docs/download.md
++++ b/docs/download.md
+@@ -24,7 +24,7 @@ Tip: [Obtainium](https://obtainium.imranr.dev/) tracks GitHub releases directly,
+ 
+ ### Windows
+ 
+-Download the installer (`ciyue-installer.exe`) or portable ZIP from the [latest release](https://github.com/mumu-lhl/Ciyue/releases/latest).
++Download the installer (`ciyue-installer.exe`) or portable ZIP from the [latest release](https://github.com/mumu-lhl/Ciyue/releases/latest). On an Arm64 PC, choose the files ending in `-arm64`.
+ 
+ ### Linux
+ 
+diff --git a/docs/zh/download.md b/docs/zh/download.md
+index bbed65b0..4c58039f 100644
+--- a/docs/zh/download.md
++++ b/docs/zh/download.md
+@@ -24,7 +24,7 @@
+ 
+ ### Windows
+ 
+-从 [latest release](https://github.com/mumu-lhl/Ciyue/releases/latest) 下载安装包（`ciyue-installer.exe`）或绿色版 ZIP。
++从 [latest release](https://github.com/mumu-lhl/Ciyue/releases/latest) 下载安装包（`ciyue-installer.exe`）或绿色版 ZIP。Arm64 电脑请选择以 `-arm64` 结尾的文件。
+ 
+ ### Linux
+ 
 diff --git a/inno_setup.iss b/inno_setup.iss
 index 20165ace..1b5ea7d7 100644
 --- a/inno_setup.iss

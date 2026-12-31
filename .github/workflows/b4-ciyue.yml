@@ -217,12 +217,27 @@ jobs:
     - name: Unit tests
       if: ${{ !cancelled() }}
       shell: pwsh
-      run: |-
-        flutter test test/services/updater_test.dart test/services/desktop_update_recovery_test.dart
+      run: |
+        Set-Content test/pw_arch_test.dart @'
+        import "dart:ffi";
+        import "package:ciyue/services/updater.dart";
+        import "package:flutter_test/flutter_test.dart";
+        void main() => test("the built-in updater is only used by the x64 app", () {
+          print("${Abi.current()} ${Updater.supportsDesktopUpdates}");
+          expect(Updater.supportsDesktopUpdates, Abi.current() == Abi.windowsX64);
+        });
+        '@
+        flutter test test/pw_arch_test.dart test/services/updater_test.dart test/services/desktop_update_recovery_test.dart
+        if ($LASTEXITCODE) { exit 1 }
+        flutter test test/database
         if ($LASTEXITCODE) { exit 1 }
         flutter analyze lib/services/updater.dart
         if ($LASTEXITCODE) { exit 1 }
         dart format --output=none --set-exit-if-changed lib/services/updater.dart
+        if ($LASTEXITCODE) { exit 1 }
+        cd packages/hunspell_ffi
+        flutter test test/hunspell_ffi_test.dart
+        if ($LASTEXITCODE) { exit 1 }
     - uses: ./pw/start-test
       if: ${{ !cancelled() }}
       with:
@@ -436,6 +451,21 @@ jobs:
         python -m portwright inspect ciyue-installer.exe
         python -m portwright inspect ciyue-windows.zip
         exit 0
+    - name: Unit tests
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |
+        Set-Content test/pw_arch_test.dart @'
+        import "dart:ffi";
+        import "package:ciyue/services/updater.dart";
+        import "package:flutter_test/flutter_test.dart";
+        void main() => test("the built-in updater is only used by the x64 app", () {
+          print("${Abi.current()} ${Updater.supportsDesktopUpdates}");
+          expect(Updater.supportsDesktopUpdates, Abi.current() == Abi.windowsX64);
+        });
+        '@
+        flutter test test/pw_arch_test.dart test/services/updater_test.dart test/services/desktop_update_recovery_test.dart
+        if ($LASTEXITCODE) { exit 1 }
     - uses: ./pw/start-test
       if: ${{ !cancelled() }}
       with:
@@ -449,3 +479,30 @@ jobs:
           Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Select-Object -First 3 Id, Path
           Get-ChildItem $env:APPDATA -Recurse -File -ErrorAction SilentlyContinue | Where-Object FullName -Match 'ciyue' | Select-Object -First 40 FullName, Length
         artifact: ciyue-start-x64
+  notes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: mumu-lhl/Ciyue
+        ref: 137de906c467d5da8bf534415661a7726db639fc
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      run: git apply --verbose pw/patches/ciyue.patch
+    - name: Release notes with and without the Arm64 files
+      shell: bash
+      env:
+        RELEASE_ASSET_BASE: https://example.invalid
+      run: |-
+        set -euo pipefail
+        python3 -c "import yaml; open('step.sh', 'w').write(next(s['run'] for s in yaml.safe_load(open('.github/workflows/release.yml'))['jobs']['release']['steps'] if s.get('name') == 'Add release artifact links'))"
+        echo "NOTES" > RELEASE_NOTES.md; bash -e step.sh; sed -n '/### Windows/,/### Linux/p' RELEASE_NOTES.md | tee without.txt
+        mkdir Windows-arm64; touch Windows-arm64/ciyue-installer-arm64.exe
+        echo "NOTES" > RELEASE_NOTES.md; bash -e step.sh; sed -n '/### Windows/,/### Linux/p' RELEASE_NOTES.md | tee with.txt
+        if grep -q arm64 without.txt; then exit 1; fi
+        test "$(grep -c '^| .*arm64' with.txt)" = 2
