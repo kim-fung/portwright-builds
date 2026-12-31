@@ -1,0 +1,451 @@
+# Builds Ciyue from a pinned commit with the change in patches/, using the steps of its release workflow, then installs and starts it. Publishes nothing.
+name: b4-ciyue
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b4-ciyue.yml
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: mumu-lhl/Ciyue
+        ref: 137de906c467d5da8bf534415661a7726db639fc
+        submodules: recursive
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: pwsh
+      run: |-
+        git apply --verbose pw/patches/ciyue.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+    - uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: 21
+    - name: Detect JDK version
+      id: jdk
+      shell: pwsh
+      run: |
+        # FindJNI records the absolute path of jvm.lib in CMakeCache.txt, so
+        # the build cache is keyed on the JDK as well. Without that a new JDK
+        # release reuses a cache that links against a path which no longer
+        # exists (LNK1181: cannot open input file '...\lib\jvm.lib').
+        $line = (& "$env:JAVA_HOME\bin\java.exe" -version 2>&1 | Select-Object -First 1).ToString()
+        $version = ($line -split '"')[1]
+        if ([string]::IsNullOrWhiteSpace($version)) {
+          throw "Could not read the JDK version from: $line"
+        }
+        Write-Host "Using JDK $version at $env:JAVA_HOME"
+        "version=$version" >> $env:GITHUB_OUTPUT
+    - name: Provide unzip for the Flutter action
+      shell: pwsh
+      run: |
+        if (Get-Command unzip -ErrorAction SilentlyContinue) {
+          Write-Host "unzip is already available"
+        } else {
+          choco install unzip -y --no-progress
+        }
+        if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
+          throw "unzip is still missing; subosito/flutter-action cannot extract its SDK"
+        }
+    - name: Set up Flutter for Arm64
+      shell: pwsh
+      run: |
+        git clone --depth 1 --branch "3.50.3" https://github.com/flutter/flutter.git "$env:RUNNER_TEMP\flutter"
+        "$env:RUNNER_TEMP\flutter\bin" >> $env:GITHUB_PATH
+    - name: Install dependencies
+      run: flutter pub get
+    - name: Build Windows
+      shell: pwsh
+      run: |
+        $extraArgs = @()
+        if ("false" -eq "true") {
+          $extraArgs += "--dart-define=DEV=true"
+        }
+        if ("false" -eq "true") {
+          $hash = git rev-parse --short HEAD
+          $timestamp = [int64](((Get-Date).ToUniversalTime()) - (Get-Date "1970-01-01")).TotalSeconds
+          $extraArgs += "--dart-define=GIT_COMMIT_HASH=$hash"
+          $extraArgs += "--dart-define=BUILD_TIMESTAMP=$timestamp"
+        }
+
+        # The MSVC 14.51 STL1011 opt-out for <experimental/coroutine> lives in
+        # windows/CMakeLists.txt, so local builds get the same treatment.
+
+        # CMake otherwise leaves the Visual Studio build at its default
+        # parallelism, which makes the native Windows build unnecessarily
+        # slow on hosted runners.
+        $env:CMAKE_BUILD_PARALLEL_LEVEL = [Environment]::ProcessorCount
+        Write-Host "Using CMake build parallelism: $env:CMAKE_BUILD_PARALLEL_LEVEL"
+
+        flutter build windows @extraArgs
+    - name: Normalize Flutter Windows bundle path
+      shell: pwsh
+      run: |
+        $legacyReleaseDir = "build/windows/arm64/runner/Release"
+        $legacyReleasePath = [System.IO.Path]::GetFullPath($legacyReleaseDir)
+        $releaseDir = Get-ChildItem -Path "build/windows/arm64" -Directory -Recurse |
+          Where-Object {
+            $_.FullName -match '[\\/]runner[\\/]Release$' -and
+            [System.IO.Path]::GetFullPath($_.FullName) -ne $legacyReleasePath
+          } |
+          Select-Object -First 1
+
+        if (-not $releaseDir) {
+          if (Test-Path $legacyReleaseDir) {
+            exit 0
+          }
+          throw "Could not locate the Flutter Windows release bundle"
+        }
+
+        # Keep Flutter's canonical CMake output in the cache. The copied
+        # legacy path is only used by artifact packaging.
+        if (Test-Path $legacyReleaseDir) {
+          Remove-Item -Recurse -Force $legacyReleaseDir
+        }
+        New-Item -ItemType Directory -Force -Path $legacyReleaseDir | Out-Null
+        Copy-Item -Path (Join-Path $releaseDir.FullName "*") -Destination $legacyReleaseDir -Recurse -Force
+    - name: Copy DLLs
+      shell: pwsh
+      run: |
+        # Do not hard-code the Visual Studio year or MSVC redist version.
+        # windows-latest is moving to windows-2025-vs2026, and that image may
+        # omit the older VS2022 redist directory that this workflow used to copy
+        # from. Prefer redist CRT directories when present, but fall back to the
+        # runner's installed x64 CRT DLLs so CI artifacts can still be uploaded.
+        $releaseDir = "build/windows/arm64/runner/Release"
+        $dllNames = @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")
+
+        $visualStudioRoots = @()
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe"
+        if (Test-Path $vswhere) {
+          $visualStudioRoots += & $vswhere -all -products * -property installationPath
+        }
+        $visualStudioRoots += @(
+          "C:\Program Files\Microsoft Visual Studio\2026\Enterprise",
+          "C:\Program Files\Microsoft Visual Studio\2026\BuildTools",
+          "C:\Program Files\Microsoft Visual Studio\2022\Enterprise",
+          "C:\Program Files\Microsoft Visual Studio\2022\BuildTools"
+        )
+
+        $candidateDirs = @()
+        foreach ($vsRoot in ($visualStudioRoots | Where-Object { $_ } | Select-Object -Unique)) {
+          $redistRoot = Join-Path $vsRoot "VC/Redist/MSVC"
+          if (Test-Path $redistRoot) {
+            $candidateDirs += Get-ChildItem $redistRoot -Directory |
+              Sort-Object Name -Descending |
+              ForEach-Object { Get-ChildItem (Join-Path $_.FullName "arm64") -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue }
+          }
+        }
+        $candidateDirs += Join-Path $env:SystemRoot "System32"
+
+        foreach ($dll in $dllNames) {
+          $source = $null
+          foreach ($dir in $candidateDirs) {
+            $path = Join-Path $dir $dll
+            if (Test-Path $path) {
+              $source = $path
+              break
+            }
+          }
+          if (-not $source) {
+            $source = Get-ChildItem -Path "C:\Program Files\Microsoft Visual Studio",(Join-Path $env:SystemRoot "System32") -Filter $dll -Recurse -ErrorAction SilentlyContinue |
+              Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $source) {
+            throw "Missing required MSVC CRT DLL: $dll"
+          }
+          Write-Host "Copying $dll from $source"
+          Copy-Item $source $releaseDir
+        }
+    - name: Install Inno Setup
+      run: choco install innosetup -y
+    - name: Compression
+      run: Compress-Archive -Path build/windows/arm64/runner/Release/* -DestinationPath ciyue-windows.zip
+    - name: Build exe
+      shell: pwsh
+      run: |
+        # The installer version comes from pubspec.yaml. The +build suffix is
+        # Flutter's build number, so it is not part of the app version.
+        $versionMatch = Select-String -Path pubspec.yaml -Pattern '^version:\s*([^\s+]+)(?:\+\d+)?\s*$' |
+          Select-Object -First 1
+        if (-not $versionMatch) {
+          throw "Could not read the app version from pubspec.yaml"
+        }
+        $appVersion = $versionMatch.Matches[0].Groups[1].Value
+        if ($appVersion -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') {
+          throw "Unexpected version format in pubspec.yaml: '$appVersion'"
+        }
+
+        Write-Host "Building installer for Ciyue $appVersion"
+        & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$appVersion" "/DArch=arm64" inno_setup.iss
+        if ($LASTEXITCODE -ne 0) {
+          throw "ISCC.exe failed with exit code $LASTEXITCODE"
+        }
+    - name: Rename Arm64 release artifacts
+      shell: pwsh
+      run: |
+        Rename-Item ciyue-installer.exe ciyue-installer-arm64.exe
+        Rename-Item ciyue-windows.zip ciyue-windows-arm64.zip
+    - name: Upload release artifacts
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ciyue-arm64
+        path: |
+          ciyue-installer*.exe
+          ciyue-windows*.zip
+        if-no-files-found: error
+        retention-days: 5
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect ciyue-installer-arm64.exe
+        python -m portwright inspect ciyue-windows-arm64.zip
+        exit 0
+    - name: Unit tests
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        flutter test test/services/updater_test.dart test/services/desktop_update_recovery_test.dart
+        if ($LASTEXITCODE) { exit 1 }
+        flutter analyze lib/services/updater.dart
+        if ($LASTEXITCODE) { exit 1 }
+        dart format --output=none --set-exit-if-changed lib/services/updater.dart
+    - uses: ./pw/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: ciyue-installer-arm64.exe
+        main: ciyue.exe
+        window: 'true'
+        seconds: '45'
+        expect: arm64
+        script: |-
+          Get-Process ciyue | ForEach-Object { $_.Modules } | Where-Object FileName -Like '*Ciyue*' | ForEach-Object { $_.ModuleName } | Sort-Object -Unique
+          Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Select-Object -First 3 Id, Path
+          Get-ChildItem $env:APPDATA -Recurse -File -ErrorAction SilentlyContinue | Where-Object FullName -Match 'ciyue' | Select-Object -First 40 FullName, Length
+        artifact: ciyue-start-arm64
+  x64:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: mumu-lhl/Ciyue
+        ref: 137de906c467d5da8bf534415661a7726db639fc
+        submodules: recursive
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: pwsh
+      run: |-
+        git apply --verbose pw/patches/ciyue.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+    - uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: 21
+    - name: Detect JDK version
+      id: jdk
+      shell: pwsh
+      run: |
+        # FindJNI records the absolute path of jvm.lib in CMakeCache.txt, so
+        # the build cache is keyed on the JDK as well. Without that a new JDK
+        # release reuses a cache that links against a path which no longer
+        # exists (LNK1181: cannot open input file '...\lib\jvm.lib').
+        $line = (& "$env:JAVA_HOME\bin\java.exe" -version 2>&1 | Select-Object -First 1).ToString()
+        $version = ($line -split '"')[1]
+        if ([string]::IsNullOrWhiteSpace($version)) {
+          throw "Could not read the JDK version from: $line"
+        }
+        Write-Host "Using JDK $version at $env:JAVA_HOME"
+        "version=$version" >> $env:GITHUB_OUTPUT
+    - name: Provide unzip for the Flutter action
+      shell: pwsh
+      run: |
+        if (Get-Command unzip -ErrorAction SilentlyContinue) {
+          Write-Host "unzip is already available"
+        } else {
+          choco install unzip -y --no-progress
+        }
+        if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
+          throw "unzip is still missing; subosito/flutter-action cannot extract its SDK"
+        }
+    - uses: subosito/flutter-action@v2
+      with:
+        flutter-version: 3.50.3
+        cache: true
+    - name: Install dependencies
+      run: flutter pub get
+    - name: Build Windows
+      shell: pwsh
+      run: |
+        $extraArgs = @()
+        if ("false" -eq "true") {
+          $extraArgs += "--dart-define=DEV=true"
+        }
+        if ("false" -eq "true") {
+          $hash = git rev-parse --short HEAD
+          $timestamp = [int64](((Get-Date).ToUniversalTime()) - (Get-Date "1970-01-01")).TotalSeconds
+          $extraArgs += "--dart-define=GIT_COMMIT_HASH=$hash"
+          $extraArgs += "--dart-define=BUILD_TIMESTAMP=$timestamp"
+        }
+
+        # The MSVC 14.51 STL1011 opt-out for <experimental/coroutine> lives in
+        # windows/CMakeLists.txt, so local builds get the same treatment.
+
+        # CMake otherwise leaves the Visual Studio build at its default
+        # parallelism, which makes the native Windows build unnecessarily
+        # slow on hosted runners.
+        $env:CMAKE_BUILD_PARALLEL_LEVEL = [Environment]::ProcessorCount
+        Write-Host "Using CMake build parallelism: $env:CMAKE_BUILD_PARALLEL_LEVEL"
+
+        flutter build windows @extraArgs
+    - name: Normalize Flutter Windows bundle path
+      shell: pwsh
+      run: |
+        $legacyReleaseDir = "build/windows/x64/runner/Release"
+        $legacyReleasePath = [System.IO.Path]::GetFullPath($legacyReleaseDir)
+        $releaseDir = Get-ChildItem -Path "build/windows/x64" -Directory -Recurse |
+          Where-Object {
+            $_.FullName -match '[\\/]runner[\\/]Release$' -and
+            [System.IO.Path]::GetFullPath($_.FullName) -ne $legacyReleasePath
+          } |
+          Select-Object -First 1
+
+        if (-not $releaseDir) {
+          if (Test-Path $legacyReleaseDir) {
+            exit 0
+          }
+          throw "Could not locate the Flutter Windows release bundle"
+        }
+
+        # Keep Flutter's canonical CMake output in the cache. The copied
+        # legacy path is only used by artifact packaging.
+        if (Test-Path $legacyReleaseDir) {
+          Remove-Item -Recurse -Force $legacyReleaseDir
+        }
+        New-Item -ItemType Directory -Force -Path $legacyReleaseDir | Out-Null
+        Copy-Item -Path (Join-Path $releaseDir.FullName "*") -Destination $legacyReleaseDir -Recurse -Force
+    - name: Copy DLLs
+      shell: pwsh
+      run: |
+        # Do not hard-code the Visual Studio year or MSVC redist version.
+        # windows-latest is moving to windows-2025-vs2026, and that image may
+        # omit the older VS2022 redist directory that this workflow used to copy
+        # from. Prefer redist CRT directories when present, but fall back to the
+        # runner's installed x64 CRT DLLs so CI artifacts can still be uploaded.
+        $releaseDir = "build/windows/x64/runner/Release"
+        $dllNames = @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")
+
+        $visualStudioRoots = @()
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe"
+        if (Test-Path $vswhere) {
+          $visualStudioRoots += & $vswhere -all -products * -property installationPath
+        }
+        $visualStudioRoots += @(
+          "C:\Program Files\Microsoft Visual Studio\2026\Enterprise",
+          "C:\Program Files\Microsoft Visual Studio\2026\BuildTools",
+          "C:\Program Files\Microsoft Visual Studio\2022\Enterprise",
+          "C:\Program Files\Microsoft Visual Studio\2022\BuildTools"
+        )
+
+        $candidateDirs = @()
+        foreach ($vsRoot in ($visualStudioRoots | Where-Object { $_ } | Select-Object -Unique)) {
+          $redistRoot = Join-Path $vsRoot "VC/Redist/MSVC"
+          if (Test-Path $redistRoot) {
+            $candidateDirs += Get-ChildItem $redistRoot -Directory |
+              Sort-Object Name -Descending |
+              ForEach-Object { Get-ChildItem (Join-Path $_.FullName "x64") -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue }
+          }
+        }
+        $candidateDirs += Join-Path $env:SystemRoot "System32"
+
+        foreach ($dll in $dllNames) {
+          $source = $null
+          foreach ($dir in $candidateDirs) {
+            $path = Join-Path $dir $dll
+            if (Test-Path $path) {
+              $source = $path
+              break
+            }
+          }
+          if (-not $source) {
+            $source = Get-ChildItem -Path "C:\Program Files\Microsoft Visual Studio",(Join-Path $env:SystemRoot "System32") -Filter $dll -Recurse -ErrorAction SilentlyContinue |
+              Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $source) {
+            throw "Missing required MSVC CRT DLL: $dll"
+          }
+          Write-Host "Copying $dll from $source"
+          Copy-Item $source $releaseDir
+        }
+    - name: Install Inno Setup
+      run: choco install innosetup -y
+    - name: Compression
+      run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath ciyue-windows.zip
+    - name: Build exe
+      shell: pwsh
+      run: |
+        # The installer version comes from pubspec.yaml. The +build suffix is
+        # Flutter's build number, so it is not part of the app version.
+        $versionMatch = Select-String -Path pubspec.yaml -Pattern '^version:\s*([^\s+]+)(?:\+\d+)?\s*$' |
+          Select-Object -First 1
+        if (-not $versionMatch) {
+          throw "Could not read the app version from pubspec.yaml"
+        }
+        $appVersion = $versionMatch.Matches[0].Groups[1].Value
+        if ($appVersion -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') {
+          throw "Unexpected version format in pubspec.yaml: '$appVersion'"
+        }
+
+        Write-Host "Building installer for Ciyue $appVersion"
+        & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$appVersion" "/DArch=x64" inno_setup.iss
+        if ($LASTEXITCODE -ne 0) {
+          throw "ISCC.exe failed with exit code $LASTEXITCODE"
+        }
+    - name: Upload release artifacts
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ciyue-x64
+        path: |
+          ciyue-installer*.exe
+          ciyue-windows*.zip
+        if-no-files-found: error
+        retention-days: 5
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect ciyue-installer.exe
+        python -m portwright inspect ciyue-windows.zip
+        exit 0
+    - uses: ./pw/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: ciyue-installer.exe
+        main: ciyue.exe
+        window: 'true'
+        seconds: '45'
+        expect: x64
+        script: |-
+          Get-Process ciyue | ForEach-Object { $_.Modules } | Where-Object FileName -Like '*Ciyue*' | ForEach-Object { $_.ModuleName } | Sort-Object -Unique
+          Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Select-Object -First 3 Id, Path
+          Get-ChildItem $env:APPDATA -Recurse -File -ErrorAction SilentlyContinue | Where-Object FullName -Match 'ciyue' | Select-Object -First 40 FullName, Length
+        artifact: ciyue-start-x64

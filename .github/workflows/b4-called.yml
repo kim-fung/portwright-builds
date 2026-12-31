@@ -1,0 +1,16 @@
+# Called by b4-needs.yml.
+name: b4-called
+'on':
+  workflow_call:
+    inputs:
+      arch:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    continue-on-error: ${{ inputs.arch == 'arm64' }}
+    steps:
+    - run: test "${{ inputs.arch }}" = x64

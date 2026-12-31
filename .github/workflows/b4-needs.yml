@@ -1,0 +1,23 @@
+# Checks that a failed Arm64 job in a called workflow doesn't stop the jobs that need it. The Arm64 job here fails on purpose.
+name: b4-needs
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b4-needs.yml
+permissions:
+  contents: read
+jobs:
+  x64:
+    uses: ./.github/workflows/b4-called.yml
+    with:
+      arch: x64
+  arm64:
+    uses: ./.github/workflows/b4-called.yml
+    with:
+      arch: arm64
+  release:
+    needs: [x64, arm64]
+    runs-on: ubuntu-22.04
+    steps:
+    - run: echo "x64 ${{ needs.x64.result }}, arm64 ${{ needs.arm64.result }}"

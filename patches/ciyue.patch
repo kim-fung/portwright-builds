@@ -1,0 +1,301 @@
+diff --git a/.github/workflows/nightly.yml b/.github/workflows/nightly.yml
+index c7e5cf0a..27671666 100644
+--- a/.github/workflows/nightly.yml
++++ b/.github/workflows/nightly.yml
+@@ -74,6 +74,18 @@ jobs:
+       enable_build_cache: true
+       package_release_artifacts: true
+ 
++  build-windows-arm64:
++    needs: check-activity
++    if: needs.check-activity.outputs.should_run == 'true'
++    uses: ./.github/workflows/windows-build.yml
++    with:
++      flutter_version: 3.50.3
++      workflow_profile: nightly
++      arch: arm64
++      include_metadata_defines: true
++      artifact_name: Windows-arm64
++      package_release_artifacts: true
++
+   build-linux:
+     needs: check-activity
+     if: needs.check-activity.outputs.should_run == 'true'
+@@ -117,6 +129,7 @@ jobs:
+         build-android,
+         build-android-full,
+         build-windows,
++        build-windows-arm64,
+         build-linux,
+         build-macos,
+         build-flatpak,
+@@ -160,7 +173,7 @@ jobs:
+ 
+       - uses: ncipollo/release-action@v1
+         with:
+-          artifacts: "APK/ciyue-*-release.apk,APK-FULL/ciyue-*-full.apk,Windows/*,Linux/*,macOS/*,Flatpak/ciyue-x86_64.flatpak,Extension/*"
++          artifacts: "APK/ciyue-*-release.apk,APK-FULL/ciyue-*-full.apk,Windows/*,Windows-arm64/*,Linux/*,macOS/*,Flatpak/ciyue-x86_64.flatpak,Extension/*"
+           tag: "nightly"
+           name: "Nightly Build"
+           body: ${{ steps.release_body.outputs.body }}
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 8aaa6a35..f9e73ede 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -45,6 +45,18 @@ jobs:
+       # releases. Test-signed artifacts are never wired into this workflow.
+       signpath_signing_policy: ${{ vars.SIGNPATH_RELEASE_ENABLED == 'true' && 'release-signing' || '' }}
+ 
++  build-windows-arm64:
++    uses: ./.github/workflows/windows-build.yml
++    secrets:
++      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
++    with:
++      flutter_version: 3.50.3
++      workflow_profile: release
++      arch: arm64
++      artifact_name: Windows-arm64
++      package_release_artifacts: true
++      signpath_signing_policy: ${{ vars.SIGNPATH_RELEASE_ENABLED == 'true' && 'release-signing' || '' }}
++
+   build-linux:
+     uses: ./.github/workflows/linux-build.yml
+     with:
+@@ -75,7 +87,7 @@ jobs:
+     name: Release
+     if: github.ref_name != 'nightly'
+     runs-on: ubuntu-latest
+-    needs: [build-android, build-android-full, build-windows, build-linux, build-macos, build-flatpak, build-extension]
++    needs: [build-android, build-android-full, build-windows, build-windows-arm64, build-linux, build-macos, build-flatpak, build-extension]
+     steps:
+       - name: Checkout
+         uses: actions/checkout@v7
+@@ -329,6 +341,13 @@ jobs:
+             macos_launch_note=""
+           fi
+ 
++          # The Arm64 build may fail without stopping the release.
++          windows_arm64_rows=""
++          if [[ -f Windows-arm64/ciyue-installer-arm64.exe ]]; then
++            windows_arm64_rows="| Installer (Arm64) | [ciyue-installer-arm64.exe](${RELEASE_ASSET_BASE}/ciyue-installer-arm64.exe) |
++          | Portable bundle (Arm64) | [ciyue-windows-arm64.zip](${RELEASE_ASSET_BASE}/ciyue-windows-arm64.zip) |"
++          fi
++
+           {
+             cat <<EOF
+           ## Downloads
+@@ -350,6 +369,7 @@ jobs:
+           | --- | --- |
+           | Installer | [ciyue-installer.exe](${RELEASE_ASSET_BASE}/ciyue-installer.exe) |
+           | Portable bundle | [ciyue-windows.zip](${RELEASE_ASSET_BASE}/ciyue-windows.zip) |
++          ${windows_arm64_rows}
+ 
+           ### Linux
+ 
+@@ -388,7 +408,7 @@ jobs:
+ 
+       - uses: ncipollo/release-action@v1
+         with:
+-          artifacts: "APK/ciyue-*-release.apk,APK-FULL/ciyue-*-full.apk,Windows/*,Linux/*,macOS/*,Flatpak/ciyue-x86_64.flatpak,Extension/*"
++          artifacts: "APK/ciyue-*-release.apk,APK-FULL/ciyue-*-full.apk,Windows/*,Windows-arm64/*,Linux/*,macOS/*,Flatpak/ciyue-x86_64.flatpak,Extension/*"
+           tag: ${{ github.ref_name }}
+           bodyFile: RELEASE_NOTES.md
+           generateReleaseNotes: false
+diff --git a/.github/workflows/windows-build.yml b/.github/workflows/windows-build.yml
+index 894ad723..d037c3a6 100644
+--- a/.github/workflows/windows-build.yml
++++ b/.github/workflows/windows-build.yml
+@@ -10,6 +10,10 @@ on:
+         required: false
+         type: string
+         default: "ci"
++      arch:
++        required: false
++        type: string
++        default: "x64"
+       artifact_name:
+         required: false
+         type: string
+@@ -41,7 +45,9 @@ on:
+ jobs:
+   build-windows:
+     name: Build Windows (${{ inputs.workflow_profile }})
+-    runs-on: windows-latest
++    runs-on: ${{ inputs.arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
++    # A failed Arm64 build must not hold back a release.
++    continue-on-error: ${{ inputs.arch == 'arm64' }}
+     steps:
+       - uses: actions/checkout@v7
+         with:
+@@ -114,10 +120,20 @@ jobs:
+           }
+ 
+       - uses: subosito/flutter-action@v2
++        if: ${{ inputs.arch == 'x64' }}
+         with:
+           flutter-version: ${{ inputs.flutter_version }}
+           cache: true
+ 
++      # Flutter has no SDK download for Windows Arm64. A clone fetches the Arm64
++      # Dart SDK and engine by itself.
++      - name: Set up Flutter for Arm64
++        if: ${{ inputs.arch == 'arm64' }}
++        shell: pwsh
++        run: |
++          git clone --depth 1 --branch "${{ inputs.flutter_version }}" https://github.com/flutter/flutter.git "$env:RUNNER_TEMP\flutter"
++          "$env:RUNNER_TEMP\flutter\bin" >> $env:GITHUB_PATH
++
+       - name: Install dependencies
+         run: flutter pub get
+ 
+@@ -216,9 +232,9 @@ jobs:
+       - name: Normalize Flutter Windows bundle path
+         shell: pwsh
+         run: |
+-          $legacyReleaseDir = "build/windows/x64/runner/Release"
++          $legacyReleaseDir = "build/windows/${{ inputs.arch }}/runner/Release"
+           $legacyReleasePath = [System.IO.Path]::GetFullPath($legacyReleaseDir)
+-          $releaseDir = Get-ChildItem -Path "build/windows/x64" -Directory -Recurse |
++          $releaseDir = Get-ChildItem -Path "build/windows/${{ inputs.arch }}" -Directory -Recurse |
+             Where-Object {
+               $_.FullName -match '[\\/]runner[\\/]Release$' -and
+               [System.IO.Path]::GetFullPath($_.FullName) -ne $legacyReleasePath
+@@ -248,7 +264,7 @@ jobs:
+           # omit the older VS2022 redist directory that this workflow used to copy
+           # from. Prefer redist CRT directories when present, but fall back to the
+           # runner's installed x64 CRT DLLs so CI artifacts can still be uploaded.
+-          $releaseDir = "build/windows/x64/runner/Release"
++          $releaseDir = "build/windows/${{ inputs.arch }}/runner/Release"
+           $dllNames = @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")
+ 
+           $visualStudioRoots = @()
+@@ -269,7 +285,7 @@ jobs:
+             if (Test-Path $redistRoot) {
+               $candidateDirs += Get-ChildItem $redistRoot -Directory |
+                 Sort-Object Name -Descending |
+-                ForEach-Object { Get-ChildItem (Join-Path $_.FullName "x64") -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue }
++                ForEach-Object { Get-ChildItem (Join-Path $_.FullName "${{ inputs.arch }}") -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue }
+             }
+           }
+           $candidateDirs += Join-Path $env:SystemRoot "System32"
+@@ -300,7 +316,7 @@ jobs:
+         uses: actions/upload-artifact@v7
+         with:
+           name: ${{ inputs.artifact_name }}-unsigned-app
+-          path: build/windows/x64/runner/Release/ciyue.exe
++          path: build/windows/${{ inputs.arch }}/runner/Release/ciyue.exe
+           if-no-files-found: error
+           retention-days: 1
+ 
+@@ -342,7 +358,7 @@ jobs:
+             throw "Signed ciyue.exe failed release signature validation (Status: $($signature.Status), Message: $($signature.StatusMessage))"
+           }
+ 
+-          Copy-Item -Path $signed.FullName -Destination "build/windows/x64/runner/Release/ciyue.exe" -Force
++          Copy-Item -Path $signed.FullName -Destination "build/windows/${{ inputs.arch }}/runner/Release/ciyue.exe" -Force
+           Write-Host "Installed signed ciyue.exe (Status: $($signature.Status), Signer: $($signature.SignerCertificate.Subject))"
+ 
+       - name: Upload runtime bundle
+@@ -350,7 +366,7 @@ jobs:
+         uses: actions/upload-artifact@v7
+         with:
+           name: ${{ inputs.artifact_name }}
+-          path: build/windows/x64/runner/Release/
++          path: build/windows/${{ inputs.arch }}/runner/Release/
+           if-no-files-found: error
+ 
+       - name: Install Inno Setup
+@@ -359,7 +375,7 @@ jobs:
+ 
+       - name: Compression
+         if: ${{ inputs.package_release_artifacts }}
+-        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath ciyue-windows.zip
++        run: Compress-Archive -Path build/windows/${{ inputs.arch }}/runner/Release/* -DestinationPath ciyue-windows.zip
+ 
+       - name: Build exe
+         if: ${{ inputs.package_release_artifacts }}
+@@ -378,7 +394,7 @@ jobs:
+           }
+ 
+           Write-Host "Building installer for Ciyue $appVersion"
+-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$appVersion" inno_setup.iss
++          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$appVersion" "/DArch=${{ inputs.arch }}" inno_setup.iss
+           if ($LASTEXITCODE -ne 0) {
+             throw "ISCC.exe failed with exit code $LASTEXITCODE"
+           }
+@@ -434,12 +450,20 @@ jobs:
+           Copy-Item -Path $signed.FullName -Destination "ciyue-installer.exe" -Force
+           Write-Host "Installed signed ciyue-installer.exe (Status: $($signature.Status), Signer: $($signature.SignerCertificate.Subject))"
+ 
++      # Signing expects the usual file names, so the Arm64 files are renamed last.
++      - name: Rename Arm64 release artifacts
++        if: ${{ inputs.package_release_artifacts && inputs.arch == 'arm64' }}
++        shell: pwsh
++        run: |
++          Rename-Item ciyue-installer.exe ciyue-installer-arm64.exe
++          Rename-Item ciyue-windows.zip ciyue-windows-arm64.zip
++
+       - name: Upload release artifacts
+         if: ${{ inputs.package_release_artifacts }}
+         uses: actions/upload-artifact@v7
+         with:
+           name: ${{ inputs.artifact_name }}
+           path: |
+-            ciyue-installer.exe
+-            ciyue-windows.zip
++            ciyue-installer*.exe
++            ciyue-windows*.zip
+           if-no-files-found: error
+diff --git a/inno_setup.iss b/inno_setup.iss
+index 20165ace..1b5ea7d7 100644
+--- a/inno_setup.iss
++++ b/inno_setup.iss
+@@ -7,6 +7,10 @@
+   #error MyAppVersion is undefined. Pass the app version from pubspec.yaml via ISCC.exe /DMyAppVersion=<version>
+ #endif
+ 
++#ifndef Arch
++  #define Arch "x64"
++#endif
++
+ [Setup]
+ AppName=Ciyue
+ AppVersion={#MyAppVersion}
+@@ -18,9 +22,12 @@ OutputBaseFilename=ciyue-installer
+ Compression=lzma
+ SolidCompression=yes
+ LicenseFile=LICENSE
++#if Arch == "arm64"
++ArchitecturesAllowed=arm64
++#endif
+ 
+ [Files]
+-Source: "build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
++Source: "build\windows\{#Arch}\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+ 
+ [Icons]
+ Name: "{group}\Ciyue"; Filename: "{app}\Ciyue.exe"
+diff --git a/lib/services/updater.dart b/lib/services/updater.dart
+index 99dfd8e3..7d590d91 100644
+--- a/lib/services/updater.dart
++++ b/lib/services/updater.dart
+@@ -1,4 +1,5 @@
+ import "dart:async";
++import "dart:ffi" show Abi;
+ import "dart:io";
+ 
+ import "package:ciyue/core/app_globals.dart";
+@@ -37,9 +38,11 @@ class Updater {
+   ///
+   /// macOS is excluded for now: the signed update feed and release packaging
+   /// do not produce macOS entries yet, so macOS clients fall back to the
+-  /// legacy GitHub Releases check below.
++  /// legacy GitHub Releases check below. So does Windows on Arm64, because the
++  /// feed has no architectures and would replace the app with the x64 one.
+   static bool get supportsDesktopUpdates =>
+-      Platform.isWindows || Platform.isLinux;
++      Platform.isWindows && Abi.current() != Abi.windowsArm64 ||
++      Platform.isLinux;
+ 
+   /// Public feed URL used by the desktop updater.
+   static Uri get appArchiveUrl {
