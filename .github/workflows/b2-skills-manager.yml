@@ -1,0 +1,129 @@
+# Builds skills-manager for Arm64 from a pinned commit with the changes in patches/, then installs and starts it. Publishes nothing.
+name: b2-skills-manager
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b2-skills-manager.yml
+permissions:
+  contents: read
+jobs:
+  skills-manager:
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: xingkongliang/skills-manager
+        ref: 28c9f62effb865aeb22849f6d199db50769eb0c8
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: pwsh
+      working-directory: app
+      run: |-
+        git apply --verbose ../tools/patches/skills-manager.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 22
+    - name: Build
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        rustup toolchain install stable
+        rustup default stable
+        rustup target add aarch64-pc-windows-msvc
+        npm ci
+        cargo build --release --manifest-path src-tauri/Cargo.toml --bin skills-manager-cli --target aarch64-pc-windows-msvc
+        Set-Content nokey.json '{"bundle":{"createUpdaterArtifacts":false}}'
+        node node_modules/@tauri-apps/cli/tauri.js build --target aarch64-pc-windows-msvc --config nokey.json
+        Get-ChildItem src-tauri/target/aarch64-pc-windows-msvc/release/bundle -Recurse -File
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        $out = 'app/src-tauri/target/aarch64-pc-windows-msvc/release'
+        Get-ChildItem $out/bundle/nsis/*_arm64-setup.exe, $out/bundle/msi/*_arm64_en-US.msi, $out/skills-manager-cli.exe | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: skills-manager-build
+        path: |
+          app/src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis/*_arm64-setup.exe
+          app/src-tauri/target/aarch64-pc-windows-msvc/release/bundle/msi/*_arm64_en-US.msi
+        retention-days: 5
+        if-no-files-found: error
+    - uses: ./tools/start-test
+      with:
+        path: app/src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis/*_arm64-setup.exe
+        main: skills-manager.exe
+        window: 'true'
+        seconds: '30'
+        artifact: skills-manager-start
+    - uses: ./tools/start-test
+      with:
+        path: app/src-tauri/target/aarch64-pc-windows-msvc/release/skills-manager-cli.exe
+        main: skills-manager-cli.exe
+        window: 'false'
+        arguments: --version
+        seconds: '10'
+        artifact: skills-manager-cli-start
+  # Runs the new release step on the latest.json of v1.51.0, with a stand-in for gh that uploads nothing.
+  latest-json:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: xingkongliang/skills-manager
+        ref: 28c9f62effb865aeb22849f6d199db50769eb0c8
+        persist-credentials: false
+        path: app
+    - name: Add the Arm64 entries to a real latest.json
+      shell: bash
+      run: |-
+        set -euo pipefail
+        git -C app apply --verbose ../tools/patches/skills-manager.patch
+        mkdir -p stub with without
+        printf '#!/bin/bash\nif [ "$2" = upload ]; then cp latest.json uploaded.json; fi\n' > stub/gh
+        chmod +x stub/gh
+        export PATH="$PWD/stub:$PATH" GH_REPO=xingkongliang/skills-manager TAG=v1.51.0
+        python3 -c "import yaml" || pip3 install --break-system-packages pyyaml
+        python3 - <<'EOF'
+        import yaml
+        job = yaml.safe_load(open('app/.github/workflows/release.yml', encoding='utf-8'))['jobs']['verify-updater-assets']
+        open('step.sh', 'w').write(next(s['run'] for s in job['steps'] if s['name'] == 'Add Windows Arm64 to latest.json'))
+        EOF
+        curl -fsSL "https://github.com/$GH_REPO/releases/download/$TAG/latest.json" -o original.json
+        cp original.json with/latest.json
+        cp original.json without/latest.json
+        printf 'nsis-signature' > with/skills-manager_1.51.0_arm64-setup.exe.sig
+        printf 'msi-signature' > with/skills-manager_1.51.0_arm64_en-US.msi.sig
+        (cd with && bash -e ../step.sh)
+        (cd without && bash -e ../step.sh)
+        test ! -e without/uploaded.json
+        python3 - <<'EOF'
+        import json
+        old, new = json.load(open('original.json')), json.load(open('with/uploaded.json'))
+        base = 'https://github.com/xingkongliang/skills-manager/releases/download/v1.51.0/skills-manager_1.51.0_arm64'
+        nsis = {'signature': 'nsis-signature', 'url': base + '-setup.exe'}
+        msi = {'signature': 'msi-signature', 'url': base + '_en-US.msi'}
+        old['platforms'].update({'windows-aarch64-nsis': nsis, 'windows-aarch64-msi': msi, 'windows-aarch64': msi})
+        assert new == old, new['platforms']
+        print('\n'.join(f'{k} {v["url"]}' for k, v in new['platforms'].items()))
+        EOF

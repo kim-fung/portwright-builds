@@ -1,0 +1,103 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 118dbd9..4f4b6a3 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -401,10 +401,20 @@ jobs:
+           if-no-files-found: error
+ 
+   build_windows:
+-    name: windows (x64)
+-    runs-on: windows-latest
++    name: windows (${{ matrix.arch }})
++    runs-on: ${{ matrix.platform }}
+     environment: release
+     needs: preflight
++    # A failed Arm64 build must not hold back the release.
++    continue-on-error: ${{ matrix.arch == 'arm64' }}
++    strategy:
++      fail-fast: false
++      matrix:
++        include:
++          - platform: windows-latest
++            arch: x64
++          - platform: windows-11-arm
++            arch: arm64
+     steps:
+       - uses: actions/checkout@v4
+ 
+@@ -425,7 +435,7 @@ jobs:
+         with:
+           workspaces: './src-tauri -> target'
+           cache-bin: false
+-          shared-key: v1-win-x64-rust
++          shared-key: v1-win-${{ matrix.arch }}-rust
+           cache-on-failure: true
+ 
+       - name: Install dependencies
+@@ -548,7 +558,7 @@ jobs:
+       - name: Upload Windows installer
+         uses: actions/upload-artifact@v4
+         with:
+-          name: windows-x64
++          name: windows-${{ matrix.arch }}
+           path: |
+             src-tauri/target/release/bundle/nsis/*.exe
+             src-tauri/target/release/bundle/nsis/*.exe.sig
+@@ -587,11 +597,12 @@ jobs:
+           name: rpm-x86_64
+           path: release-artifacts
+ 
+-      - name: Download Windows installer
++      - name: Download Windows installers
+         uses: actions/download-artifact@v4
+         with:
+-          name: windows-x64
++          pattern: windows-*
+           path: release-artifacts
++          merge-multiple: true
+ 
+       # latest.json schema is the Tauri v2 updater manifest — the same shape
+       # the 0.9.x clients already poll, keyed by platform triple.
+@@ -706,13 +717,14 @@ jobs:
+ 
+           nsis_exes = [f for f in artifacts_dir.rglob("*-setup.exe") if not f.name.endswith(".sig")]
+           for nsis_exe in nsis_exes:
++            # The x64 installer is named "x64", which detect_arch doesn't know.
++            arch = detect_arch(nsis_exe.name) or "x86_64"
+             sig_path = Path(str(nsis_exe) + ".sig")
+             if sig_path.exists():
+-              platforms["windows-x86_64"] = {
++              platforms[f"windows-{arch}"] = {
+                 "url": f"https://github.com/zhukunpenglinyutong/desktop-cc-gui/releases/download/v${VERSION}/{asset_name(nsis_exe.name)}",
+                 "signature": sig_path.read_text().strip(),
+               }
+-              break
+ 
+           payload = {
+             "version": "${VERSION}",
+diff --git a/README.md b/README.md
+index 59d6efd..fa44b28 100644
+--- a/README.md
++++ b/README.md
+@@ -31,7 +31,7 @@ Download CC GUI from [GitHub Releases][download] or the [AtomGit mirror][mirror]
+ | Platform | Installer |
+ | --- | --- |
+ | macOS | `_aarch64.dmg` for Apple silicon, `_x86_64.dmg` for Intel |
+-| Windows x64 | `-setup.exe` |
++| Windows | `_x64-setup.exe`, or `_arm64-setup.exe` for Windows on Arm |
+ | Linux x86_64 | `.AppImage` or `.rpm` (requires rpm 4.14 or later) |
+ 
+ 1. **Connect an engine.** Install a [supported CLI](#supported-engines). Sign in through the CLI or configure a supported provider under **Settings → CLI Management**.
+diff --git a/README.zh-CN.md b/README.zh-CN.md
+index 76c73bb..a3059de 100644
+--- a/README.zh-CN.md
++++ b/README.zh-CN.md
+@@ -31,7 +31,7 @@
+ | 系统 | 选择安装包 |
+ | --- | --- |
+ | macOS | Apple 芯片选 `_aarch64.dmg`，Intel 芯片选 `_x86_64.dmg` |
+-| Windows x64 | `-setup.exe` 安装程序 |
++| Windows | x64 选 `_x64-setup.exe`，Arm64 选 `_arm64-setup.exe` |
+ | Linux x86_64 | `.AppImage` 或 `.rpm`（需要 rpm 4.14 及以上） |
+ 
+ 1. **连接引擎。** 安装一个[支持的 CLI](#支持的引擎)，按它的说明登录，或在 **设置 → CLI 管理** 中配置可用的供应商渠道。

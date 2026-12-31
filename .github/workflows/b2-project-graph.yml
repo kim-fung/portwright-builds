@@ -1,0 +1,89 @@
+# Builds project-graph for Arm64 from a pinned commit with the changes in patches/, then installs and starts it. Publishes nothing.
+name: b2-project-graph
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b2-project-graph.yml
+permissions:
+  contents: read
+jobs:
+  project-graph:
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: graphif/project-graph
+        ref: f42560719c192e3aad6a50033da7743826350e62
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: pwsh
+      working-directory: app
+      run: |-
+        git apply --verbose ../tools/patches/project-graph.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+    - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+      with:
+        package_json_file: app/package.json
+        run_install: false
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 26
+    - name: Build
+      shell: pwsh
+      working-directory: app
+      env:
+        RUSTFLAGS: -C target-feature=+crt-static
+        NX_DAEMON: 'false'
+        NX_ISOLATE_PLUGINS: 'false'
+        NX_PLUGIN_NO_TIMEOUTS: 'true'
+        NX_SKIP_LOG_GROUPING: 'true'
+        CI: 'true'
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        rustup toolchain install stable
+        rustup default stable
+        pnpm install --no-frozen-lockfile
+        Set-Content app/.env ''
+        Set-Content nokey.json '{"bundle":{"createUpdaterArtifacts":false}}'
+        $env:TAURI_BUILD_ARGS = "--config $((Resolve-Path nokey.json).Path)"
+        pnpm run build:ci
+        Get-ChildItem app/src-tauri/target/release/bundle -Recurse -File
+    - name: Zip the installer like the release does
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'
+        $installer = Get-Item .\app\src-tauri/target/release/bundle/nsis\*_arm64-setup.exe
+        Compress-Archive -LiteralPath $installer.FullName -DestinationPath "$($installer.BaseName).zip"
+        Expand-Archive "$($installer.BaseName).zip" unzipped
+        if ((Get-FileHash unzipped/*.exe).Hash -ne (Get-FileHash $installer.FullName).Hash) { throw 'The installer in the ZIP is different' }
+        Get-Item *.zip
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        Get-ChildItem app/app/src-tauri/target/release/bundle/nsis/*_arm64-setup.exe | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: project-graph-build
+        path: app/*_arm64-setup.zip
+        retention-days: 5
+        if-no-files-found: error
+    - uses: ./tools/start-test
+      with:
+        path: app/app/src-tauri/target/release/bundle/nsis/*_arm64-setup.exe
+        main: project-graph.exe
+        window: 'true'
+        seconds: '30'
+        artifact: project-graph-start
