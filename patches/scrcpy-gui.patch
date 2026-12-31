@@ -34,14 +34,14 @@ index 1f8fde6..a1b06de 100644
          run: |
            $version = (Get-Content package.json | ConvertFrom-Json).version
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index 68326f5..283e170 100644
+index 68326f5..35bd409 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
 @@ -6,6 +6,7 @@
  
  - Add Korean (`ko-KR`) interface language, including system-locale detection on first launch, persisted language selection, and a localized tray menu.
  - Add in-app checks and updates for the latest stable official scrcpy bundle and its included adb, with platform-specific downloads, SHA-256 verification, persistent runtime selection, and a switch back to the original bundled version (#236, thanks @lorypelli).
-+- Add native Windows Arm64 installer and portable builds. The bundled scrcpy 4.1 runtime is x64 and runs through emulation; the in-app runtime update installs the official Arm64 bundle.
++- Add native Windows Arm64 installer and portable builds. The bundled scrcpy 4.1 runtime is x64 and runs through emulation; the in-app runtime update installs the official Arm64 scrcpy.
  
  ## 2.5.0
  
@@ -111,3 +111,27 @@ index 25485b7..4b0ce88 100644
 +    await rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 })
    }
  }
+diff --git a/src/main/runtimeUpdater.ts b/src/main/runtimeUpdater.ts
+index c82289d..3b641b1 100644
+--- a/src/main/runtimeUpdater.ts
++++ b/src/main/runtimeUpdater.ts
+@@ -150,8 +150,9 @@ export class RuntimeUpdater {
+         const details = await executeCommand('tar', ['-tvf', archivePath], 30_000)
+         validateArchiveListing(names.stdout, details.stdout, root)
+         await executeCommand('tar', ['-xf', archivePath, '-C', extracted, '--strip-components=1'], 60_000)
+-        await this.verify(extracted, release.version)
++        // Move first: Windows on Arm can keep emulated programs such as adb.exe locked after verification runs them.
+         await rename(extracted, destination)
++        await this.verify(destination, release.version)
+         // Recheck after the download: a session may have started in the meantime.
+         this.canActivate()
+         await writeFile(join(staging, 'active'), `${id}\n`)
+@@ -160,7 +161,7 @@ export class RuntimeUpdater {
+         activated = true
+         this.release = undefined
+       } finally {
+-        if (!activated) await rm(destination, { recursive: true, force: true })
++        if (!activated) await rm(destination, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 })
+         await rm(staging, { recursive: true, force: true })
+       }
+     })
