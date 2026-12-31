@@ -1,0 +1,43 @@
+# Installs and starts the apps on Portwright's status page, to check its answers.
+name: apps-more-again
+'on':
+  workflow_dispatch:
+  push:
+    paths:
+    - .github/workflows/apps-more-again.yml
+permissions:
+  contents: read
+jobs:
+  start:
+    name: ${{ matrix.app }}
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 18
+      matrix:
+        include:
+        - { app: 'eSearch', main: '', window: 'false', url: 'https://github.com/xushengfeng/eSearch/releases/download/15.8.0/eSearch-15.8.0-win32-arm64.exe' }
+        - { app: 'EcoPaste', main: '', window: 'true', url: 'https://github.com/ayangweb/EcoPaste/releases/download/v2.4.2/ecopaste-2.4.2-windows-arm64.exe' }
+        - { app: 'VNote', main: 'vnote.exe', window: 'true', url: 'https://github.com/vnotex/vnote/releases/download/v4.22.0/VNote-4.22.0-win64-arm64.zip' }
+        - { app: 'Zeal', main: '', window: 'true', url: 'https://github.com/zealdocs/zeal/releases/download/v0.9.2/zeal-0.9.2-portable-windows-arm64.zip' }
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        persist-credentials: false
+    - name: Download
+      shell: pwsh
+      env:
+        URL: ${{ matrix.url }}
+      run: |
+        $null = New-Item -ItemType Directory dist
+        $file = Join-Path dist ([uri]::UnescapeDataString((Split-Path $env:URL -Leaf)))
+        curl.exe -sfL --retry 5 $env:URL -o $file
+        if ($LASTEXITCODE) { exit 1 }
+        "SHA-256: $((Get-FileHash $file).Hash.ToLower())"
+    - uses: ./start-test
+      with:
+        path: dist/*
+        main: ${{ matrix.main }}
+        window: ${{ matrix.window }}
+        artifact: ${{ matrix.app }}
