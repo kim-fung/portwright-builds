@@ -1,0 +1,177 @@
+# Checks the `if:` line in the change for jadx, taken from its release workflow. Jobs fail or are cancelled on purpose; only the Check jobs must pass. Publishes nothing.
+name: jadx release jobs with a failing Arm64 build
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-jadx-timeout.yml
+permissions:
+  contents: read
+jobs:
+  arm-step-limit-build-release-win-bundle:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-step-limit-build-release-win-arm64-bundle:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+    - timeout-minutes: 1
+      run: sleep 600
+  arm-step-limit-build-release-mac-bundle:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-step-limit-release:
+    needs:
+    - arm-step-limit-build-release-win-bundle
+    - arm-step-limit-build-release-win-arm64-bundle
+    - arm-step-limit-build-release-mac-bundle
+    if: ${{ !cancelled() && needs.arm-step-limit-build-release-win-bundle.result == 'success' && needs.arm-step-limit-build-release-mac-bundle.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-step-limit-check:
+    name: Check arm-step-limit
+    if: always()
+    needs:
+    - arm-step-limit-build-release-win-arm64-bundle
+    - arm-step-limit-build-release-win-bundle
+    - arm-step-limit-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        WANT: success
+      run: |-
+        echo "$NEEDS"
+        for j in arm-step-limit-release; do
+          got=$(jq -r --arg j "$j" '.[$j].result' <<< "$NEEDS"); echo "$j: $got. Expected: $WANT."
+          if [ "$WANT" = success ]; then [ "$got" = success ]; else [ "$got" != success ]; fi || exit 1
+        done
+  arm-cancelled-build-release-win-bundle:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-cancelled-build-release-win-arm64-bundle:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 1
+    steps:
+    - run: sleep 600
+  arm-cancelled-build-release-mac-bundle:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-cancelled-release:
+    needs:
+    - arm-cancelled-build-release-win-bundle
+    - arm-cancelled-build-release-win-arm64-bundle
+    - arm-cancelled-build-release-mac-bundle
+    if: ${{ !cancelled() && needs.arm-cancelled-build-release-win-bundle.result == 'success' && needs.arm-cancelled-build-release-mac-bundle.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-cancelled-check:
+    name: Check arm-cancelled
+    if: always()
+    needs:
+    - arm-cancelled-build-release-win-arm64-bundle
+    - arm-cancelled-build-release-win-bundle
+    - arm-cancelled-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        WANT: success
+      run: |-
+        echo "$NEEDS"
+        for j in arm-cancelled-release; do
+          got=$(jq -r --arg j "$j" '.[$j].result' <<< "$NEEDS"); echo "$j: $got. Expected: $WANT."
+          if [ "$WANT" = success ]; then [ "$got" = success ]; else [ "$got" != success ]; fi || exit 1
+        done
+  x64-failed-build-release-win-bundle:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: exit 1
+  x64-failed-build-release-win-arm64-bundle:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+    - run: echo ok
+  x64-failed-build-release-mac-bundle:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  x64-failed-release:
+    needs:
+    - x64-failed-build-release-win-bundle
+    - x64-failed-build-release-win-arm64-bundle
+    - x64-failed-build-release-mac-bundle
+    if: ${{ !cancelled() && needs.x64-failed-build-release-win-bundle.result == 'success' && needs.x64-failed-build-release-mac-bundle.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  x64-failed-check:
+    name: Check x64-failed
+    if: always()
+    needs:
+    - x64-failed-build-release-win-arm64-bundle
+    - x64-failed-build-release-win-bundle
+    - x64-failed-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        WANT: not success
+      run: |-
+        echo "$NEEDS"
+        for j in x64-failed-release; do
+          got=$(jq -r --arg j "$j" '.[$j].result' <<< "$NEEDS"); echo "$j: $got. Expected: $WANT."
+          if [ "$WANT" = success ]; then [ "$got" = success ]; else [ "$got" != success ]; fi || exit 1
+        done
+  x64-cancelled-build-release-win-bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+    - run: sleep 600
+  x64-cancelled-build-release-win-arm64-bundle:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+    - run: echo ok
+  x64-cancelled-build-release-mac-bundle:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  x64-cancelled-release:
+    needs:
+    - x64-cancelled-build-release-win-bundle
+    - x64-cancelled-build-release-win-arm64-bundle
+    - x64-cancelled-build-release-mac-bundle
+    if: ${{ !cancelled() && needs.x64-cancelled-build-release-win-bundle.result == 'success' && needs.x64-cancelled-build-release-mac-bundle.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  x64-cancelled-check:
+    name: Check x64-cancelled
+    if: always()
+    needs:
+    - x64-cancelled-build-release-win-arm64-bundle
+    - x64-cancelled-build-release-win-bundle
+    - x64-cancelled-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        WANT: not success
+      run: |-
+        echo "$NEEDS"
+        for j in x64-cancelled-release; do
+          got=$(jq -r --arg j "$j" '.[$j].result' <<< "$NEEDS"); echo "$j: $got. Expected: $WANT."
+          if [ "$WANT" = success ]; then [ "$got" = success ]; else [ "$got" != success ]; fi || exit 1
+        done

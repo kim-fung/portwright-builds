@@ -1,0 +1,199 @@
+# Builds jadx from a pinned commit with the change in patches/, with the steps of its release workflow. Decompiles the same files with the x64 and the Arm64 bundle and compares the results, opens an APK in the window, and tries the graph library. Publishes nothing.
+name: jadx on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-jadx.yml
+permissions:
+  contents: read
+env:
+  JADX_VERSION: 1.5.8
+jobs:
+  build:
+    name: build (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - {arch: arm64, os: windows-11-arm, suffix: -arm64, exe: jadx-gui.exe, jars: app, java: runtime}
+        - {arch: x64, os: windows-latest, suffix: '', exe: jadx-gui-1.5.8.exe, jars: lib, java: jre}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: skylot/jadx
+        ref: 80b9fb0df544cb097592391f71400121b3bfe927
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/jadx.patch
+        git diff --stat
+    - name: Set up JDK (Arm64)
+      if: matrix.arch == 'arm64'
+      uses: actions/setup-java@v6
+      with:
+        distribution: microsoft
+        java-version: 25
+    - name: Set up JDK (x64)
+      if: matrix.arch == 'x64'
+      uses: oracle-actions/setup-java@v1
+      with:
+        release: 25
+    - name: Build JRE bundle (x64, step of the project)
+      if: matrix.arch == 'x64'
+      timeout-minutes: 30
+      run: |
+        ./gradlew dist -PbundleJRE=true -PjadxBundleType=win-jre
+        Copy-Item build/distWinWithJre/jadx-gui-$env:JADX_VERSION-with-jre-win.zip .
+    - name: Build JRE bundle
+      if: matrix.arch == 'arm64'
+      timeout-minutes: 30
+      run: ./gradlew :jadx-gui:jpackageImage -PjadxBundleType=win-jre
+    - name: Pack JRE bundle
+      if: matrix.arch == 'arm64'
+      run: Compress-Archive jadx-gui/build/jpackage/jadx-gui/* "jadx-gui-$env:JADX_VERSION-with-jre-win-arm64.zip"
+    - uses: actions/upload-artifact@v7
+      with:
+        name: jadx-gui-${{ env.JADX_VERSION }}-with-jre-win${{ matrix.suffix }}.zip
+        path: jadx-gui-*-with-jre-win*.zip
+        if-no-files-found: error
+        retention-days: 1
+    - name: Build it again with the version of an unstable build
+      if: matrix.arch == 'arm64'
+      timeout-minutes: 30
+      run: |
+        $env:JADX_VERSION = 'r2700.80b9fb0'
+        ./gradlew :jadx-gui:jpackageImage -PjadxBundleType=win-jre
+        if ($LASTEXITCODE) { exit 1 }
+        Compress-Archive jadx-gui/build/jpackage/jadx-gui/* "$env:RUNNER_TEMP/jadx-gui-$env:JADX_VERSION-with-jre-win-arm64.zip"
+        Get-ChildItem $env:RUNNER_TEMP/jadx-gui-*.zip | Format-Table Name, Length
+        Get-ChildItem jadx-gui/build/jpackage/jadx-gui/app | Format-Table Name, Length
+    - name: Inspect
+      run: |-
+        $ErrorActionPreference = 'Stop'
+        $zip = (Get-Item jadx-gui-*-with-jre-win${{ matrix.suffix }}.zip).FullName
+        Expand-Archive $zip C:\bundle
+        Get-ChildItem C:\bundle, C:\bundle\${{ matrix.jars }} | Format-Table Name, Length
+        "ZIP: $([math]::Round((Get-Item $zip).Length / 1MB)) MB"
+        Get-Content C:\bundle\${{ matrix.java }}\release
+        New-Item -ItemType Directory C:\sample | Out-Null
+        Copy-Item jadx-cli\src\test\resources\samples\small.apk, jadx-cli\src\test\resources\samples\hello.dex C:\sample
+        Copy-Item (Get-ChildItem jadx-core\build\libs\jadx-core-*.jar | Where-Object Name -notmatch 'sources|javadoc|test' | Select-Object -First 1) C:\sample\jadx-core.jar
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect $zip
+        exit 0
+    - name: Decompile with the Java and the files of the bundle
+      timeout-minutes: 20
+      run: |-
+        $java = 'C:\bundle\${{ matrix.java }}\bin\java.exe'
+        if (-not (Test-Path $java)) { "No java.exe in the bundle, using JAVA_HOME"; $java = "$env:JAVA_HOME\bin\java.exe" }
+        & $java -XshowSettings:properties -version 2>&1 | Select-String 'os.arch|java.vendor =|java.version ='
+        foreach ($f in 'small.apk', 'hello.dex', 'jadx-core.jar') {
+          $t = Get-Date
+          & $java -cp "C:\bundle\${{ matrix.jars }}\*" jadx.cli.JadxCLI -d "out\$f" "C:\sample\$f" 2>&1 | Select-Object -Last 4
+          "${f}: exit code $LASTEXITCODE, $([int]((Get-Date) - $t).TotalSeconds) s, $(@(Get-ChildItem "out\$f" -Recurse -File).Count) files"
+        }
+        if (@(Get-ChildItem out\jadx-core.jar -Recurse -File).Count -lt 500) { throw 'Too few files' }
+        exit 0
+    - uses: actions/upload-artifact@v7
+      with:
+        name: jadx-decompiled-${{ matrix.arch }}
+        path: out
+        retention-days: 1
+    - name: Draw a graph with the library of the app
+      run: |-
+        Set-Content Graph.java @"
+        import guru.nidi.graphviz.engine.*;
+        public class Graph { public static void main(String[] a) { try { String s = Graphviz.fromString("digraph { A -> B }").width(600).render(Format.SVG).toString(); System.out.println(s.contains("<svg") ? "GRAPH: drawn" : "GRAPH: empty"); } catch (Throwable e) { System.out.println("GRAPH: failed, " + e); } System.exit(0); } }
+        "@
+        '## Without Graphviz'; & "$env:JAVA_HOME\bin\java.exe" -cp "C:\bundle\${{ matrix.jars }}\*" Graph.java 2>&1 | Select-String 'GRAPH|engine'
+        if ('${{ matrix.arch }}' -eq 'arm64') {
+          choco install graphviz -y --no-progress | Select-Object -Last 4
+          $dot = (Get-ChildItem 'C:\Program Files\Graphviz*\bin\dot.exe' | Select-Object -First 1).FullName; "dot: $dot"
+          $env:PATH += ";$(Split-Path $dot)"
+          '## With Graphviz'; & "$env:JAVA_HOME\bin\java.exe" -cp "C:\bundle\${{ matrix.jars }}\*" Graph.java 2>&1 | Select-String 'GRAPH|engine'
+        }
+        exit 0
+    - name: Open an APK in the window
+      uses: ./pw/start-test
+      with:
+        path: jadx-gui-1.5.8-with-jre-win${{ matrix.suffix }}.zip
+        main: ${{ matrix.exe }}
+        window: 'true'
+        seconds: '45'
+        expect: ${{ matrix.arch == 'arm64' && 'arm64' || 'x86' }}
+        arguments: --select-class io.github.skylot.android.smallapp.MainActivity C:\sample\small.apk
+        script: |-
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Get-Process | Where-Object MainWindowTitle | Format-Table Id, ProcessName, MainWindowTitle
+          Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'jadx|java' } | Format-List Name, CommandLine
+          $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $pic = [Drawing.Bitmap]::new($b.Width, $b.Height); [Drawing.Graphics]::FromImage($pic).CopyFromScreen(0, 0, 0, 0, $pic.Size); $pic.Save("$env:RESULTS\apk.png")
+          Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA -Directory -Filter '*jadx*' -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object FullName
+        artifact: jadx-start-${{ matrix.arch }}
+  tests:
+    name: Unit tests (arm64)
+    runs-on: windows-11-arm
+    timeout-minutes: 50
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: skylot/jadx
+        ref: 80b9fb0df544cb097592391f71400121b3bfe927
+        persist-credentials: false
+    - uses: actions/setup-java@v6
+      with:
+        distribution: microsoft
+        java-version: 25
+    - run: ./gradlew test --continue
+  compare:
+    name: Compare x64 and Arm64
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+    - uses: actions/download-artifact@v8
+      with:
+        pattern: jadx-decompiled-*
+    - run: |-
+        for a in x64 arm64; do (cd jadx-decompiled-$a; find . -type f | wc -l; find . -type f -print0 | sort -z | xargs -0 sha256sum > ../$a.txt); done
+        if cmp x64.txt arm64.txt; then echo 'The decompiled files are the same.'; else diff -r jadx-decompiled-x64 jadx-decompiled-arm64 | head -60; exit 1; fi
+    # The two cases of the new download step in release.yml
+    - name: Download Windows ARM64 JRE bundle
+      uses: actions/download-artifact@v8
+      with:
+        pattern: jadx-gui-${{ env.JADX_VERSION }}-with-jre-win-arm64.zip
+        merge-multiple: true
+        path: build
+    - name: The same when it is missing
+      uses: actions/download-artifact@v8
+      with:
+        pattern: jadx-gui-0.0.0-with-jre-win-arm64.zip
+        merge-multiple: true
+        path: missing
+    - run: ls -l build/jadx-*.zip; ls missing || true
+  graph-macos:
+    name: Graph library on macOS
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: 25
+    - env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        gh release download v1.5.7 -R skylot/jadx -p jadx-1.5.7.zip; unzip -q jadx-1.5.7.zip
+        cat > Graph.java <<'EOF'
+        import guru.nidi.graphviz.engine.*;
+        public class Graph { public static void main(String[] a) { try { String s = Graphviz.fromString("digraph { A -> B }").width(600).render(Format.SVG).toString(); System.out.println(s.contains("<svg") ? "GRAPH: drawn" : "GRAPH: empty"); } catch (Throwable e) { System.out.println("GRAPH: failed, " + e); } System.exit(0); } }
+        EOF
+        which dot || echo 'No Graphviz installed'
+        java -cp 'lib/*' Graph.java 2>&1 | grep -i 'GRAPH:\|engine' | head -20
