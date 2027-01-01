@@ -190,6 +190,8 @@ jobs:
         Expand-Archive $newest C:\world
         $world = @(Get-ChildItem C:\world -Recurse -Filter *.wld)[0]; "$newest -> $($world.Name), $($world.Length) bytes"
         Copy-Item $world.FullName C:\test.wld
+        # Without this folder TEdit asks for the game first. The game itself isn't here, so the map has colors and no textures.
+        New-Item -ItemType Directory -Force 'C:\Program Files (x86)\Steam\steamapps\common\terraria\Content' | Out-Null
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
         name: wpf
