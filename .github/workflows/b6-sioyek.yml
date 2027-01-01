@@ -75,7 +75,19 @@ jobs:
         Start-Sleep 30
         $app.Refresh()
         if ($app.HasExited) { "Ended by itself: yes, code $($app.ExitCode) (0x$('{0:X8}' -f $app.ExitCode))" } else { "Ended by itself: no. Window: '$($app.MainWindowTitle)', responding: $($app.Responding)" }
-        Save-Picture $app 'without-opengl'
+        # The Start menu of the machine can cover the window: close it, and look again until the page area is free
+        foreach ($try in 1..8) {
+          Get-Process StartMenuExperienceHost, SearchHost, ShellExperienceHost -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep 4
+          Save-Picture $app 'without-opengl'
+          $b = [Drawing.Bitmap]::new("$PWD\results\without-opengl.png"); $colours = @{}
+          for ($x = 20; $x -lt 1000; $x += 3) { for ($y = 40; $y -lt 700; $y += 3) { $colours[$b.GetPixel($x, $y).ToArgb()] = 1 } }
+          $b.Dispose()
+          if ($colours.Count -eq 1) { break }
+        }
+        "Colours in the page area: $($colours.Count) (1 = an empty page)"
+        $app.Modules | Where-Object ModuleName -eq opengl32sw.dll | ForEach-Object { "Loaded: $($_.ModuleName)" }
+        Get-Content results\out.txt | Where-Object { $_ -match 'not supported' } | Select-Object -Unique -First 2
         if (!$app.HasExited) { Stop-Process $app -Force }
         Get-Content results\error.txt | Select-Object -First 40
         Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error' } -MaxEvents 3 -ErrorAction SilentlyContinue | ForEach-Object { $_.Message }
@@ -246,7 +258,19 @@ jobs:
         Start-Sleep 30
         $app.Refresh()
         if ($app.HasExited) { "Ended by itself: yes, code $($app.ExitCode) (0x$('{0:X8}' -f $app.ExitCode))" } else { "Ended by itself: no. Window: '$($app.MainWindowTitle)', responding: $($app.Responding)" }
-        Save-Picture $app 'without-opengl'
+        # The Start menu of the machine can cover the window: close it, and look again until the page area is free
+        foreach ($try in 1..8) {
+          Get-Process StartMenuExperienceHost, SearchHost, ShellExperienceHost -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep 4
+          Save-Picture $app 'without-opengl'
+          $b = [Drawing.Bitmap]::new("$PWD\results\without-opengl.png"); $colours = @{}
+          for ($x = 20; $x -lt 1000; $x += 3) { for ($y = 40; $y -lt 700; $y += 3) { $colours[$b.GetPixel($x, $y).ToArgb()] = 1 } }
+          $b.Dispose()
+          if ($colours.Count -eq 1) { break }
+        }
+        "Colours in the page area: $($colours.Count) (1 = an empty page)"
+        $app.Modules | Where-Object ModuleName -eq opengl32sw.dll | ForEach-Object { "Loaded: $($_.ModuleName)" }
+        Get-Content results\out.txt | Where-Object { $_ -match 'not supported' } | Select-Object -Unique -First 2
         if (!$app.HasExited) { Stop-Process $app -Force }
         Get-Content results\error.txt | Select-Object -First 40
         Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error' } -MaxEvents 3 -ErrorAction SilentlyContinue | ForEach-Object { $_.Message }
