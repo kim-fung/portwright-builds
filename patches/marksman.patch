@@ -1,0 +1,72 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index adfd2d2..26b3e74 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -9,12 +9,17 @@ jobs:
+   build:
+     name: Build the release for ${{ matrix.os.runner }} (${{ matrix.os.exe }})
+     runs-on: ${{ matrix.os.runner }}
++    continue-on-error: ${{ matrix.os.optional == true }}
+     strategy:
+       matrix:
+         os:
+           - runner: windows-latest
+             exe: marksman.exe
+             task: publishTo
++          - runner: windows-latest
++            exe: marksman-windows-arm64.exe
++            task: publishTo RID=win-arm64
++            optional: true
+           - runner: ubuntu-latest
+             exe: marksman-linux-x64
+             task: publishTo RID=linux-x64
+@@ -46,14 +51,16 @@ jobs:
+         run: dotnet restore
+       - name: Build the release binary
+         run: make ${{ matrix.os.task }} DEST=out
+-      - name: Rename linux binary
++        timeout-minutes: ${{ matrix.os.optional && 30 || 360 }}
++      - name: Rename linux and windows-arm64 binaries
+         shell: python
+         run: |
+           import os
+           if ("${{ matrix.os.exe }}" != "marksman" and
+              "${{ matrix.os.exe }}" != "marksman.exe"
+           ):
+-            os.rename("out/marksman", "out/${{ matrix.os.exe }}")
++            ext = os.path.splitext("${{ matrix.os.exe }}")[1]
++            os.rename("out/marksman" + ext, "out/${{ matrix.os.exe }}")
+       - name: Upload the binary
+         uses: actions/upload-artifact@v4
+         with:
+@@ -63,6 +70,7 @@ jobs:
+   release:
+     name: Create the release for ${{ matrix.os.runner }} (${{ matrix.os.release_exe }})
+     runs-on: ${{ matrix.os.runner }}
++    continue-on-error: ${{ matrix.os.optional == true }}
+     needs: build
+     strategy:
+       matrix:
+@@ -70,6 +78,10 @@ jobs:
+           - runner: windows-latest
+             exe: marksman.exe
+             release_exe: marksman.exe
++          - runner: windows-latest
++            exe: marksman-windows-arm64.exe
++            release_exe: marksman-windows-arm64.exe
++            optional: true
+           - runner: ubuntu-latest
+             exe: marksman-linux-x64
+             release_exe: marksman-linux-x64
+diff --git a/docs/install.md b/docs/install.md
+index fdcba0c..b90c6fc 100644
+--- a/docs/install.md
++++ b/docs/install.md
+@@ -43,6 +43,7 @@ sudo snap install --edge marksman
+     * MacOS: `mv marksman-macos marksman && chmod +x marksman`
+     * Linux: `mv marksman-linux marksman && chmod +x marksman`
+     * Windows: rename `marksman-windows.exe` to `marksman.exe`.
++    * Windows on Arm: rename `marksman-windows-arm64.exe` to `marksman.exe`.
+ 3. Place the binary somewhere in your `PATH`.
+     * XDG recommends using `$HOME/.local/bin/` (make sure this folder is in your `PATH`).
+ 

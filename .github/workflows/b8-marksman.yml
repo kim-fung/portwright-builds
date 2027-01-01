@@ -1,0 +1,177 @@
+# Builds marksman from a pinned commit with the change in patches/, with the steps of its release workflow, and talks to it like an editor. Publishes nothing.
+name: marksman on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-marksman.yml
+permissions:
+  contents: read
+env:
+  COMMIT: 051d1b3b95f43aa82f50362a44a7971f6bc45c9d
+jobs:
+  # The build job of the patched release.yml. The last step checks that the steps are the same.
+  build:
+    name: Build the release for ${{ matrix.os.runner }} (${{ matrix.os.exe }})
+    runs-on: ${{ matrix.os.runner }}
+    continue-on-error: ${{ matrix.os.optional == true }}
+    strategy:
+      matrix:
+        os:
+          - runner: windows-latest
+            exe: marksman.exe
+            task: publishTo
+          - runner: windows-latest
+            exe: marksman-windows-arm64.exe
+            task: publishTo RID=win-arm64
+            optional: true
+          - runner: ubuntu-latest
+            exe: marksman-linux-x64
+            task: publishTo RID=linux-x64
+          - runner: ubuntu-latest
+            exe: marksman-linux-arm64
+            task: publishTo RID=linux-arm64
+          - runner: macos-latest
+            exe: marksman
+            task: macosUniversalBinary
+    steps:
+      - uses: actions/checkout@v3
+        with:
+          repository: artempyanykh/marksman
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          path: pw
+      - name: Apply the patch
+        shell: bash
+        run: |
+          git apply --verbose pw/patches/marksman.patch
+          git diff --stat
+          git -c user.name=test -c user.email=test@example.com commit -qam "the patch"
+          echo pw >> .git/info/exclude
+      - name: Create release tag
+        run: |
+          git tag b8-test
+      - name: Setup dotnet
+        uses: actions/setup-dotnet@v3
+        with:
+          dotnet-version: "10.0.x"
+      - name: Install dependencies
+        run: dotnet restore
+      - name: Build the release binary
+        run: make ${{ matrix.os.task }} DEST=out
+        timeout-minutes: ${{ matrix.os.optional && 30 || 360 }}
+      - name: Rename linux and windows-arm64 binaries
+        shell: python
+        run: |
+          import os
+          if ("${{ matrix.os.exe }}" != "marksman" and
+             "${{ matrix.os.exe }}" != "marksman.exe"
+          ):
+            ext = os.path.splitext("${{ matrix.os.exe }}")[1]
+            os.rename("out/marksman" + ext, "out/${{ matrix.os.exe }}")
+      - name: Upload the binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os.exe }}
+          path: out/${{ matrix.os.exe }}
+          if-no-files-found: error
+          retention-days: 3
+  same:
+    name: The steps are the ones of the change
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: artempyanykh/marksman
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          path: pw
+      - run: |-
+          cp .github/workflows/release.yml old.yml
+          git apply --verbose pw/patches/marksman.patch
+          python3 - <<'EOF'
+          import yaml
+          old, new, test = (yaml.safe_load(open(f))['jobs'] for f in ('old.yml', '.github/workflows/release.yml', 'pw/.github/workflows/b8-marksman.yml'))
+          runs = lambda job: {s['name']: {k: v for k, v in s.items() if k in ('run', 'shell', 'timeout-minutes')} for s in job['steps'] if 'run' in s and s['name'] not in ('Create release tag', 'Apply the patch')}
+          assert runs(new['build']) == runs(test['build']), (runs(new['build']), runs(test['build']))
+          assert all(e in new['build']['strategy']['matrix']['os'] for e in test['build']['strategy']['matrix']['os'])
+          for job in ('build', 'release'):
+              n, o = (x[job]['strategy']['matrix']['os'] for x in (new, old))
+              added = [e for e in n if e not in o]
+              assert [e for e in n if e in o] == o and len(added) == 1
+              print(job, 'adds', added)
+              assert new[job]['continue-on-error'] == test['build']['continue-on-error']
+          EOF
+  use:
+    name: Use it like an editor (${{ matrix.exe }} on ${{ matrix.os }})
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-11-arm, exe: marksman-windows-arm64.exe, arch: arm64 }
+          - { os: windows-latest, exe: marksman.exe, arch: x64 }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: artempyanykh/marksman
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          path: pw
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ matrix.exe }}
+          path: build
+      - name: Inspect
+        shell: pwsh
+        run: |-
+          python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+          python -m portwright inspect build/${{ matrix.exe }}
+          & "build/${{ matrix.exe }}" --version
+      - name: Requests about a small folder
+        shell: pwsh
+        run: python -X utf8 pw/scripts/b8-marksman.py (Resolve-Path build/${{ matrix.exe }}) result-${{ matrix.arch }}.json
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: result-${{ matrix.arch }}
+          path: result-*
+          retention-days: 3
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: The project's own tests, with the published file
+        shell: pwsh
+        run: |-
+          dotnet --info
+          $env:MARKSMAN_E2E_BINARY = (Resolve-Path build/${{ matrix.exe }}).Path
+          dotnet test E2ETests --logger "console;verbosity=normal"
+          if ($LASTEXITCODE) { exit 1 }
+          dotnet test Tests
+          if ($LASTEXITCODE) { exit 1 }
+  compare:
+    name: Arm64 and x64 give the same answers
+    needs: use
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: result-*
+          merge-multiple: true
+      - run: |-
+          wc -c result-*.json
+          diff result-x64.json result-arm64.json
+          echo 'No difference'
