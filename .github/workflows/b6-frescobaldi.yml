@@ -88,7 +88,7 @@ jobs:
       run: |-
         $msi = "$env:RUNNER_TEMP\released.msi"
         Invoke-WebRequest https://github.com/frescobaldi/frescobaldi/releases/download/v4.0.8/Frescobaldi-4.0.8.msi -OutFile $msi
-        $p = Start-Process msiexec -ArgumentList /i, $msi, /qn, /norestart, ALLUSERS=1 -Wait -PassThru; "Exit code $($p.ExitCode)"
+        $p = Start-Process msiexec -ArgumentList /i, $msi, /qn, /norestart -Wait -PassThru; "Exit code $($p.ExitCode)"
         Get-ChildItem "$env:ProgramFiles\Frescobaldi", "$env:LOCALAPPDATA\Programs\Frescobaldi" -Filter *.exe -ErrorAction Ignore | Format-List FullName, Length
     - name: LilyPond and a small score
       shell: pwsh
@@ -124,12 +124,14 @@ jobs:
         arguments: C:\score\test.ly
         script: |-
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
-          Add-Type 'using System; using System.Runtime.InteropServices; public static class W { [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int c); }'
+          Add-Type 'using System; using System.Runtime.InteropServices; public static class W { [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int c); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e); }'
+          function Click($x, $y) { $null = [W]::SetCursorPos($x, $y); Start-Sleep 1; [W]::mouse_event(2, 0, 0, 0, 0); [W]::mouse_event(4, 0, 0, 0, 0); Start-Sleep 2 }
           function Shot($name) { $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $pic = [Drawing.Bitmap]::new($b.Width, $b.Height); $g = [Drawing.Graphics]::FromImage($pic); $g.CopyFromScreen(0, 0, 0, 0, $pic.Size); $pic.Save("$env:RESULTS\$name.png") }
           $p = Get-Process | Where-Object { $_.MainWindowTitle -match 'test\.ly' } | Select-Object -First 1
           Get-Process | Where-Object MainWindowTitle | Format-Table Id, ProcessName, MainWindowTitle
           if (-not $p) { Shot 'no-window'; throw 'The window with the score was not found' }
           $null = [W]::ShowWindow($p.MainWindowHandle, 3); $null = [W]::SetForegroundWindow($p.MainWindowHandle); Start-Sleep 3
+          Click 300 400
           Remove-Item C:\score\*.pdf -ErrorAction Ignore
           [Windows.Forms.SendKeys]::SendWait('^m')
           for ($i = 0; $i -lt 90 -and -not (Test-Path C:\score\test.pdf); $i++) { Start-Sleep 1 }
@@ -137,16 +139,12 @@ jobs:
           Get-ChildItem C:\score | Format-Table Name, Length
           if (-not (Test-Path C:\score\test.pdf)) { throw 'Frescobaldi did not engrave the score' }
           Copy-Item C:\score\test.* $env:RESULTS
-          # The documentation browser uses Qt WebEngine.
-          $root = [Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
-          function Find($name, $from) { $from.FindFirst('Descendants', [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $name)) }
-          $tools = Find 'Tools' $root; "Tools menu: $($null -ne $tools)"
-          if ($tools) {
-            $tools.GetSupportedPatterns().ProgrammaticName
-            [Windows.Forms.SendKeys]::SendWait('%t'); Start-Sleep 2; Shot 'tools-menu'
-            $item = Find 'Documentation Browser' ([Windows.Automation.AutomationElement]::RootElement); "Documentation Browser: $($null -ne $item)"
-            if ($item) { $item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 12; Shot 'documentation' } else { [Windows.Forms.SendKeys]::SendWait('{ESC}') }
-          }
-          Get-Process -Name *WebEngine* -ErrorAction Ignore | Format-Table Id, ProcessName
+          # The documentation browser uses Qt WebEngine: Tools, Viewers, Documentation Browser.
+          [Windows.Forms.SendKeys]::SendWait('%t'); Start-Sleep 2; [Windows.Forms.SendKeys]::SendWait('v'); Start-Sleep 2; Shot 'viewers-menu'
+          $item = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Descendants', [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Documentation Browser'))
+          "Documentation Browser: $($null -ne $item)"
+          if ($item) { $r = $item.Current.BoundingRectangle; Click ([int]($r.X + 40)) ([int]($r.Y + $r.Height / 2)); Start-Sleep 15; Shot 'documentation' }
+          $web = Get-Process -Name *WebEngine* -ErrorAction Ignore; $web | Format-Table Id, ProcessName
+          if (-not $web) { throw 'Qt WebEngine did not start' }
           if ($p.HasExited) { throw 'Frescobaldi closed' }
         artifact: frescobaldi-start-${{ matrix.arch }}
