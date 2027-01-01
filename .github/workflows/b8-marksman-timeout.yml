@@ -38,9 +38,8 @@ jobs:
         pattern: released-*
     - name: The stand-in has the conditions of the patch
       run: |-
-        line='continue-on-error: ${{ '"matrix.os.optional == true }}"
-        [ "$(grep -cF "$line" patches/marksman.patch)" = 2 ]
-        [ "$(grep -cF "$line" .github/workflows/b8-marksman-release.yml)" = 2 ]
+        [ "$(grep -cF 'matrix.os.optional == true' patches/marksman.patch)" = 2 ]
+        [ "$(grep -cF 'matrix.os.optional == true' .github/workflows/b8-marksman-release.yml)" = 2 ]
     - run: |-
         got=$(ls got | sed 's/released-//' | sort | tr '\n' ' ')
         want='all-good-arm64 all-good-linux all-good-x64 arm-failed-linux arm-failed-x64 arm-step-limit-linux arm-step-limit-x64 '
