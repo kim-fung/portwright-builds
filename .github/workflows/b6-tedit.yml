@@ -196,6 +196,12 @@ jobs:
       with:
         name: wpf
         path: build
+    - name: Answer the first questions in the settings file of the portable version
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory Data | Out-Null
+        '{"Telemetry": 0, "UpdateMode": "Disabled", "ShowTextureLoadingNotice": false, "ShowCrashReportPrompt": false, "ShowNews": false, "WindowLaunchMode": "Maximized"}' | Set-Content Data/userSettings.json
+        Compress-Archive Data -DestinationPath build/${{ matrix.file }} -Update
     - uses: ./pw/start-test
       with:
         path: build/${{ matrix.file }}
@@ -205,12 +211,25 @@ jobs:
         seconds: '60'
         expect: ${{ matrix.arch }}
         script: |-
-          Start-Sleep 30
-          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+          function Picture($name) { $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $p = [Drawing.Bitmap]::new($s.Width, $s.Height); $g = [Drawing.Graphics]::FromImage($p); $g.CopyFromScreen($s.Location, [Drawing.Point]::Empty, $s.Size); $p.Save("$env:RESULTS\$name.png") }
+          function Title { (Get-Process -Id $env:APP_PROCESS_ID).MainWindowTitle }
+          function Keys($keys) { [void](New-Object -ComObject WScript.Shell).AppActivate([int]$env:APP_PROCESS_ID); Start-Sleep 1; [Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep 3 }
+          function WaitForSave($old) { for ($i = 0; $i -lt 60; $i++) { Start-Sleep 2; $new = Get-Item C:\test.wld; if ($new.LastWriteTimeUtc -ne $old.LastWriteTimeUtc) { Start-Sleep 3; break } }; Get-Item C:\test.wld }
+          for ($i = 0; $i -lt 60 -and (Title) -notlike '*test.wld*'; $i++) { Start-Sleep 2 }
+          "Title: $(Title)"; Start-Sleep 15; Picture 'map'
+          $loaded = (Title) -like '*test.wld*'
+          $before = Get-Item C:\test.wld; "World before: $($before.Length) bytes, $($before.LastWriteTimeUtc.ToString('o'))"
+          Keys '^s'; $saved = WaitForSave $before; "Saved: $($saved.Length) bytes, $($saved.LastWriteTimeUtc.ToString('o'))"; Picture 'saved'
+          Keys '^a'; Keys '{DEL}'; Start-Sleep 20; "Title: $(Title)"
+          Keys '^s'; $emptied = WaitForSave $saved; "All tiles deleted and saved: $($emptied.Length) bytes, $($emptied.LastWriteTimeUtc.ToString('o'))"; Picture 'deleted'
           $c = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$env:APP_PROCESS_ID)
           foreach ($w in [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $c)) { "Window: $($w.Current.Name)"; $n = 0; foreach ($e in $w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)) { if ($e.Current.Name -and $n++ -lt 120) { "  $($e.Current.ControlType.ProgrammaticName.Substring(12)) | $($e.Current.Name)" } } }
           $dir = Split-Path $env:APP_PATH
           Get-ChildItem $dir, "$env:APPDATA\TEdit", "$env:LOCALAPPDATA\TEdit" -Recurse -File -Include *.log, *log*.txt -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName; Get-Content $_ -Tail 70 }
           function Machine($file) { $b = [IO.File]::ReadAllBytes($file); '{0:X4}' -f [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4) }
           Get-ChildItem $dir -Recurse -Include *.exe, *.dll | ForEach-Object { "$(Machine $_.FullName) $($_.Name)" }
+          if (!$loaded) { throw 'The world did not open' }
+          if ($saved.LastWriteTimeUtc -eq $before.LastWriteTimeUtc) { throw 'The world was not saved' }
+          if ($emptied.Length -gt $saved.Length / 2) { throw 'The edit was not saved' }
         artifact: tedit-${{ matrix.arch }}
