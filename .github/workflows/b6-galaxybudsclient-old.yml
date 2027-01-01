@@ -19,11 +19,12 @@ jobs:
         persist-credentials: false
     - uses: actions/setup-dotnet@v5
       with:
-        dotnet-version: 8.0.x
+        dotnet-version: 3.1.108
     - name: Build arm64 as its workflow did
       shell: pwsh
       run: |
-        Remove-Item global.json -ErrorAction SilentlyContinue
+        '{"sdk": {"version": "3.1.108", "rollForward": "disable"}}' | Set-Content global.json
+        dotnet --version
         dotnet restore -r win-arm64 --configfile GalaxyBudsClient/nuget.config GalaxyBudsClient/GalaxyBudsClient.csproj
         dotnet publish -r win-arm64 -o bin_win-arm64 -c "Release - Windows ARM" -p:PublishSingleFile=true --self-contained true --no-restore GalaxyBudsClient/GalaxyBudsClient.csproj
         Get-ChildItem bin_win-arm64 | Format-Table Name, Length
