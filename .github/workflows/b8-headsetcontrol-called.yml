@@ -1,0 +1,38 @@
+# A stand-in for HeadsetControl's build-artifacts.yml with the Arm64 change: its matrix, limits and conditions, without the builds. Called by b8-headsetcontrol-timeout.yml.
+name: HeadsetControl release condition (called)
+'on':
+  workflow_call:
+    inputs:
+      arm64:
+        type: string
+        default: good
+      x64:
+        type: string
+        default: good
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.architecture == 'arm64' }}
+    timeout-minutes: ${{ (matrix.architecture == 'arm64' && inputs.arm64 || matrix.architecture == 'x86_64' && inputs.x64) == 'cancelled' && 1 || 30 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os_name: windows
+            architecture: x86_64
+          - os_name: windows
+            architecture: arm64
+          - os_name: linux
+            architecture: any
+    env:
+      RESULT: ${{ matrix.architecture == 'arm64' && inputs.arm64 || matrix.architecture == 'x86_64' && inputs.x64 || 'good' }}
+    steps:
+      - name: Build and test
+        timeout-minutes: ${{ matrix.architecture == 'arm64' && inputs.arm64 == 'step-limit' && 1 || 360 }}
+        run: |
+          case "$RESULT" in
+            step-limit|cancelled) sleep 300 ;;
+            failed) exit 1 ;;
+          esac

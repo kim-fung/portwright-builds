@@ -81,6 +81,19 @@ index 80eae43..8b5f01f 100644
            path: |
              build-msvc/headsetcontrol-${{ matrix.os_name }}-${{ matrix.architecture }}-setup.exe
              build-msvc/headsetcontrol-${{ matrix.os_name }}-${{ matrix.architecture }}-setup.exe.sha256
+diff --git a/.github/workflows/continuos-release.yml b/.github/workflows/continuos-release.yml
+index 8af497a..4592453 100644
+--- a/.github/workflows/continuos-release.yml
++++ b/.github/workflows/continuos-release.yml
+@@ -65,7 +65,7 @@ jobs:
+           #### Windows
+           HEADER
+ 
+-          for file in artifacts/*-setup.exe; do
++          for file in artifacts/*-x86_64-setup.exe artifacts/*-arm64-setup.exe; do
+             [ -f "$file" ] && echo "- [$(basename "$file")](https://github.com/${{ github.repository }}/releases/download/continuous/$(basename "$file")) - Installer (recommended)" >> CHANGELOG.md
+           done
+           for file in artifacts/*windows*.exe; do
 diff --git a/CMakePresets.json b/CMakePresets.json
 index a21f95c..b22bec6 100644
 --- a/CMakePresets.json

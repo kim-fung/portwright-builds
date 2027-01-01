@@ -1,0 +1,70 @@
+# When does HeadsetControl release, with the Arm64 change? Stand-ins for the builds and the release. Red on purpose, because some builds have to fail: the job "Result" says if everything was as expected. Publishes nothing.
+name: HeadsetControl release condition
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-headsetcontrol-timeout.yml
+permissions:
+  contents: read
+jobs:
+  arm64_failed:
+    uses: ./.github/workflows/b8-headsetcontrol-called.yml
+    with:
+      arm64: failed
+  release_arm64_failed:
+    needs: [arm64_failed]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "A release would be published"
+  arm64_step_limit:
+    uses: ./.github/workflows/b8-headsetcontrol-called.yml
+    with:
+      arm64: step-limit
+  release_arm64_step_limit:
+    needs: [arm64_step_limit]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "A release would be published"
+  arm64_cancelled:
+    uses: ./.github/workflows/b8-headsetcontrol-called.yml
+    with:
+      arm64: cancelled
+  release_arm64_cancelled:
+    needs: [arm64_cancelled]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "A release would be published"
+  x64_failed:
+    uses: ./.github/workflows/b8-headsetcontrol-called.yml
+    with:
+      x64: failed
+  release_x64_failed:
+    needs: [x64_failed]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "A release would be published"
+  x64_cancelled:
+    uses: ./.github/workflows/b8-headsetcontrol-called.yml
+    with:
+      x64: cancelled
+  release_x64_cancelled:
+    needs: [x64_cancelled]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "A release would be published"
+  result:
+    name: Result
+    if: always()
+    needs: [release_arm64_failed, release_arm64_step_limit, release_arm64_cancelled, release_x64_failed, release_x64_cancelled]
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          bad=0
+          check() { echo "$1: release $2, expected $3"; [ "$2" = "$3" ] || bad=1; }
+          check arm64_failed ${{ needs.release_arm64_failed.result }} success
+          check arm64_step_limit ${{ needs.release_arm64_step_limit.result }} success
+          check arm64_cancelled ${{ needs.release_arm64_cancelled.result }} skipped
+          check x64_failed ${{ needs.release_x64_failed.result }} skipped
+          check x64_cancelled ${{ needs.release_x64_cancelled.result }} skipped
+          exit $bad
