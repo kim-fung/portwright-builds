@@ -60,6 +60,18 @@ index a26a6bbb7..5b735409b 100644
            (cd artifacts/doriax_linux && zip -qr "$GITHUB_WORKSPACE/release/Doriax-${VERSION}-linux-x86_64.zip" .)
            (cd artifacts/doriax_macos && zip -qr "$GITHUB_WORKSPACE/release/Doriax-${VERSION}-macos-universal.zip" .)
  
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 3b0a28119..fe621894c 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -97,6 +97,7 @@ if(WIN32)
+  
+     if(MSVC)
+         set(PLATFORM_PROPERTIES_FLAGS LINK_FLAGS "/ENTRY:mainCRTStartup")
++        add_compile_options(/bigobj)
+         # Sources are UTF-8 without a BOM
+         add_compile_options(/utf-8)
+         if(DORIAX_SHARED)
 diff --git a/engine/libs/soloud/src/audiosource/wav/dr_mp3.h b/engine/libs/soloud/src/audiosource/wav/dr_mp3.h
 index 7d752d072..b68f59c79 100644
 --- a/engine/libs/soloud/src/audiosource/wav/dr_mp3.h

@@ -1,5 +1,6 @@
 # Builds the Doriax editor for Windows Arm64 from a pinned commit with the change in patches/, starts it with a software OpenGL and runs a sample game, next to the released x64 editor. Publishes nothing.
 name: b5-doriax
+run-name: Doriax editor on Windows Arm64
 'on':
   workflow_dispatch: null
   push:
