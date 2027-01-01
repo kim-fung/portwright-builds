@@ -48,6 +48,7 @@ jobs:
 
         "msi_path=$($msi.FullName)" | Out-File -FilePath $Env:GITHUB_OUTPUT -Encoding utf8 -Append
     - name: Build Arm64 MSI
+      id: arm64_msi
       timeout-minutes: 20
       shell: pwsh
       run: |
@@ -58,7 +59,7 @@ jobs:
     - name: Files that the release step would find
       shell: pwsh
       env:
-        ARTIFACTS: ${{ steps.find_msi.outputs.msi_path }},Installer/bin/arm64/Release/en-us/*-arm64-*.msi
+        ARTIFACTS: ${{ steps.find_msi.outputs.msi_path }}${{ steps.arm64_msi.outcome == 'success' && ',Installer/bin/arm64/Release/en-us/*-arm64-*.msi' || '' }}
       run: |-
         git clone -q --depth 1 -b v1 https://github.com/ncipollo/release-action action
         Push-Location action; $glob = (Get-Content package.json | ConvertFrom-Json).dependencies.glob; Pop-Location
@@ -82,6 +83,27 @@ jobs:
         python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
         python -m portwright inspect _rc/avalonia/win-arm64
         exit 0
+  arm64-step-limit:
+    name: A half-finished Arm64 MSI stays out of the release
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+    - name: x64 MSI
+      id: find_msi
+      shell: pwsh
+      run: '"msi_path=x64.msi" >> $env:GITHUB_OUTPUT'
+    - name: Arm64 MSI at its time limit
+      id: arm64_msi
+      continue-on-error: true
+      timeout-minutes: 1
+      run: Start-Sleep 600
+    - name: The files for the release step
+      shell: pwsh
+      env:
+        ARTIFACTS: ${{ steps.find_msi.outputs.msi_path }}${{ steps.arm64_msi.outcome == 'success' && ',Installer/bin/arm64/Release/en-us/*-arm64-*.msi' || '' }}
+      run: |
+        $env:ARTIFACTS
+        if ($env:ARTIFACTS -ne 'x64.msi') { throw 'Only the x64 MSI should be released' }
   tests:
     runs-on: windows-11-arm
     timeout-minutes: 45

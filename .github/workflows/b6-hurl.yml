@@ -34,10 +34,18 @@ jobs:
         dotnet-version: 11.0.x
     - name: Build Hurl and its components
       run: .\build.ps1
+    - name: Inno Setup without the Arm64 files (has to fail)
+      id: nothing
+      continue-on-error: true
+      run: '& "C:/Program Files (x86)/Inno Setup 6/ISCC.exe" "/DArch=arm64" ./Utils/installer.iss'
+    - name: Check that it failed
+      run: |
+        'Outcome: ${{ steps.nothing.outcome }}'
+        if ('${{ steps.nothing.outcome }}' -ne 'failure' -or (Test-Path Utils/Hurl_Installer_arm64.exe)) { throw 'Expected a failed step and no installer' }
     - name: Build the Arm64 installer
       id: arm64
       continue-on-error: true
-      timeout-minutes: 30
+      timeout-minutes: 15
       run: .\build.ps1 -Arch arm64
     - name: Files for the release
       shell: pwsh
@@ -50,7 +58,9 @@ jobs:
     - uses: actions/upload-artifact@v7
       with:
         name: Hurl_Installer
-        path: ./Utils/Hurl_Installer*.exe
+        path: |
+          ./Utils/Hurl_Installer.exe
+          ${{ steps.arm64.outcome == 'success' && './Utils/Hurl_Installer_arm64.exe' || '' }}
         retention-days: 5
     - uses: actions/setup-python@v6
       with:
@@ -71,7 +81,11 @@ jobs:
       id: arm64
       continue-on-error: true
       timeout-minutes: 1
-      run: Start-Sleep 600
+      run: |
+        New-Item -ItemType Directory Utils | Out-Null
+        'x64' > Utils/Hurl_Installer.exe
+        'half-finished' > Utils/Hurl_Installer_arm64.exe
+        Start-Sleep 600
     - name: Files for the release
       shell: pwsh
       run: |
@@ -79,6 +93,23 @@ jobs:
         if ('${{ steps.arm64.outcome }}' -eq 'success') { $files += './Utils/Hurl_Installer_arm64.exe' }
         $files
         if ($files.Count -ne 1) { throw 'Only the x64 installer should be released' }
+    - name: Upload as the release workflow does
+      uses: actions/upload-artifact@v7
+      with:
+        name: stand-in
+        path: |
+          ./Utils/Hurl_Installer.exe
+          ${{ steps.arm64.outcome == 'success' && './Utils/Hurl_Installer_arm64.exe' || '' }}
+        retention-days: 1
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: stand-in
+        path: uploaded
+    - name: Only the x64 installer was uploaded
+      shell: pwsh
+      run: |
+        $names = @(Get-ChildItem uploaded -Recurse -File | ForEach-Object Name); $names
+        if ("$names" -ne 'Hurl_Installer.exe') { throw 'Unexpected files' }
   start:
     needs: build
     strategy:
@@ -132,6 +163,13 @@ jobs:
           $link = [string](Get-Content C:\recorder\links.txt -Raw); "Recorded: $link"
           if (!$link.Contains('https://docs.example.org/page?id=7')) { throw 'The rule did not open the link' }
           $dir = Split-Path $env:APP_PATH; $dir
+          $json = [Text.Encoding]::UTF8.GetBytes('{"url":"https://docs.example.org/page?id=8"}')
+          $start = [Diagnostics.ProcessStartInfo]::new("$dir\NativeMessagingHost.exe"); $start.UseShellExecute = $false; $start.RedirectStandardInput = $true
+          $helper = [Diagnostics.Process]::Start($start); $stdin = $helper.StandardInput.BaseStream
+          $stdin.Write([BitConverter]::GetBytes([int]$json.Length), 0, 4); $stdin.Write($json, 0, $json.Length); $stdin.Flush(); $helper.StandardInput.Close()
+          for ($i = 0; $i -lt 20; $i++) { $link = [string](Get-Content C:\recorder\links.txt -Raw); if ($link.Contains('id=8')) { break }; Start-Sleep 1 }
+          "Recorded after the helper: $link"
+          if (!$link.Contains('https://docs.example.org/page?id=8')) { throw 'The helper did not pass the link on' }
           foreach ($exe in Get-ChildItem $dir -Recurse -Filter *.exe) { $b = [IO.File]::ReadAllBytes($exe.FullName); '{0}: {1:X4}' -f $exe.Name, [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4) }
           $entries = @(Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue | Where-Object DisplayName -like 'Hurl*'); $entries.DisplayName
           if ($entries.Count -ne 1) { throw "$($entries.Count) entries in the list of installed apps" }

@@ -1,13 +1,14 @@
 diff --git a/.github/workflows/dotnet.yml b/.github/workflows/dotnet.yml
-index 283a9ce..87ce767 100644
+index 283a9ce..c13c79d 100644
 --- a/.github/workflows/dotnet.yml
 +++ b/.github/workflows/dotnet.yml
-@@ -73,6 +73,14 @@ jobs:
+@@ -73,6 +73,15 @@ jobs:
  
            "msi_path=$($msi.FullName)" | Out-File -FilePath $Env:GITHUB_OUTPUT -Encoding utf8 -Append
  
 +      # After "Find built MSI", which takes the newest MSI. If this fails, the draft only has the x64 MSI.
 +      - name: Build Arm64 MSI
++        id: arm64_msi
 +        continue-on-error: true
 +        timeout-minutes: 20
 +        shell: pwsh
@@ -17,13 +18,12 @@ index 283a9ce..87ce767 100644
        - name: Create or Update Draft Release and Upload MSI
          uses: ncipollo/release-action@v1
          with:
-@@ -82,7 +90,8 @@ jobs:
+@@ -82,7 +91,7 @@ jobs:
            draft: true
            allowUpdates: true
            bodyFile: release-notes.md
 -          artifacts: ${{ steps.find_msi.outputs.msi_path }}
-+          artifacts: ${{ steps.find_msi.outputs.msi_path }},Installer/bin/arm64/Release/en-us/*-arm64-*.msi
-+          removeArtifacts: true
++          artifacts: ${{ steps.find_msi.outputs.msi_path }}${{ steps.arm64_msi.outcome == 'success' && ',Installer/bin/arm64/Release/en-us/*-arm64-*.msi' || '' }}
  
        - name: Echo MSI path
          shell: pwsh

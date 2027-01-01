@@ -1,5 +1,5 @@
 diff --git a/.github/workflows/release-snapshot.yaml b/.github/workflows/release-snapshot.yaml
-index c78871f..dd384ca 100644
+index c78871f..f9278cd 100644
 --- a/.github/workflows/release-snapshot.yaml
 +++ b/.github/workflows/release-snapshot.yaml
 @@ -21,6 +21,11 @@ jobs:
@@ -9,12 +9,12 @@ index c78871f..dd384ca 100644
 +      - name: Build the Arm64 installer
 +        id: arm64
 +        continue-on-error: true
-+        timeout-minutes: 30
++        timeout-minutes: 15
 +        run: .\build.ps1 -Arch arm64
        - name: Create GitHub snapshot release
          shell: pwsh
          run: |
-@@ -28,11 +33,13 @@ jobs:
+@@ -28,11 +33,15 @@ jobs:
            $commitFull = '${{ github.sha }}'
            $commitShort = '${{ github.sha }}'.Substring(0, 7)
            $tag = "vSnapshot-$date-$commitShort"
@@ -29,9 +29,11 @@ index c78871f..dd384ca 100644
          with:
            name: Hurl_Installer
 -          path: ./Utils/Hurl_Installer.exe
-+          path: ./Utils/Hurl_Installer*.exe
++          path: |
++            ./Utils/Hurl_Installer.exe
++            ${{ steps.arm64.outcome == 'success' && './Utils/Hurl_Installer_arm64.exe' || '' }}
 diff --git a/.github/workflows/release.yaml b/.github/workflows/release.yaml
-index 9763218..8694998 100644
+index 9763218..2c4208c 100644
 --- a/.github/workflows/release.yaml
 +++ b/.github/workflows/release.yaml
 @@ -25,11 +25,18 @@ jobs:
@@ -41,7 +43,7 @@ index 9763218..8694998 100644
 +      - name: Build the Arm64 installer
 +        id: arm64
 +        continue-on-error: true
-+        timeout-minutes: 30
++        timeout-minutes: 15
 +        run: .\build.ps1 -Arch arm64
        - name: Create Github Release
          shell: pwsh
@@ -54,12 +56,14 @@ index 9763218..8694998 100644
          env:
            GH_TOKEN: ${{ secrets.GH_TOKEN }}
            RELEASE_TAG: ${{ inputs.tag }}
-@@ -37,4 +44,4 @@ jobs:
+@@ -37,4 +44,6 @@ jobs:
          uses: actions/upload-artifact@v7
          with:
            name: Hurl_Installer
 -          path: ./Utils/Hurl_Installer.exe
-+          path: ./Utils/Hurl_Installer*.exe
++          path: |
++            ./Utils/Hurl_Installer.exe
++            ${{ steps.arm64.outcome == 'success' && './Utils/Hurl_Installer_arm64.exe' || '' }}
 diff --git a/.gitignore b/.gitignore
 index c5d56e9..b559504 100644
 --- a/.gitignore
@@ -72,6 +76,19 @@ index c5d56e9..b559504 100644
  _bin
  *.exe
  temp
+diff --git a/README.md b/README.md
+index 706baca..581c3f5 100644
+--- a/README.md
++++ b/README.md
+@@ -43,6 +43,8 @@ Sometimes you might want to open a link in a browser of your choice, instead of
+ 
+ Download and install the latest version of [Hurl_Installer](https://github.com/U-C-S/Hurl/releases/latest)
+ 
++On a Windows PC with an Arm processor, use `Hurl_Installer_arm64.exe`.
++
+ > [!TIP]
+ > It is recommended to uninstall your current version before installing a new version.
+ 
 diff --git a/Utils/installer.iss b/Utils/installer.iss
 index 76ca140..8935004 100644
 --- a/Utils/installer.iss
@@ -124,10 +141,10 @@ index 76ca140..8935004 100644
  Source: "..\Extensions\*"; Excludes: "package-lock.json,node_modules"; DestDir: "{app}\Extensions"; Flags: ignoreversion recursesubdirs
  
 diff --git a/build.ps1 b/build.ps1
-index 4d00a9d..3a5975e 100644
+index 4d00a9d..75f3cbd 100644
 --- a/build.ps1
 +++ b/build.ps1
-@@ -1,14 +1,28 @@
+@@ -1,14 +1,25 @@
 -$OUTPUT_PATH = "./_Publish"
 +param(
 +  [ValidateSet("x64", "arm64")]
@@ -146,7 +163,6 @@ index 4d00a9d..3a5975e 100644
 +else {
 +  cargo build --release --workspace
 +}
-+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
  
  Write-Output "Building Hurl...."
  dotnet restore
@@ -154,9 +170,7 @@ index 4d00a9d..3a5975e 100644
  Write-Output "Building Hurl app...."
 -dotnet publish .\Source\Hurl.App\Hurl.App.csproj -c Release -r win-x64 -o $OUTPUT_PATH
 +dotnet publish .\Source\Hurl.App\Hurl.App.csproj -c Release -r win-$Arch -o $OUTPUT_PATH
-+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
  
  Write-Output "Building Installer...."
 -& $INNO_SETUP_COMPILER ./Utils/installer.iss
 +& $INNO_SETUP_COMPILER "/DArch=$Arch" ./Utils/installer.iss
-+exit $LASTEXITCODE
