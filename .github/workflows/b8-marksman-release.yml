@@ -1,0 +1,59 @@
+# Stand-in for marksman's release.yml with the conditions of the patch, used by b8-marksman-timeout.yml. Publishes nothing.
+name: marksman stand-in release
+'on':
+  workflow_call:
+    inputs:
+      case: { type: string, required: true }
+      x64: { type: string, required: true }
+      arm64: { type: string, required: true }
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    continue-on-error: ${{ matrix.os.optional == true }}
+    strategy:
+      matrix:
+        os:
+        - { exe: x64 }
+        - { exe: arm64, optional: true }
+        - { exe: linux }
+    steps:
+    # The Arm64 build ends first, so that a failure could still stop the others
+    - if: ${{ !matrix.os.optional }}
+      shell: bash
+      run: sleep 60
+    - name: Build the release binary
+      shell: bash
+      timeout-minutes: ${{ matrix.os.optional && 1 || 360 }}
+      run: |-
+        echo ${{ matrix.os.exe }} > file
+        want='${{ matrix.os.exe == 'x64' && inputs.x64 || matrix.os.exe == 'arm64' && inputs.arm64 || 'ok' }}'
+        if [ "$want" = limit ]; then sleep 400; fi
+        [ "$want" = ok ]
+    - uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.case }}-${{ matrix.os.exe }}
+        path: file
+        retention-days: 1
+  release:
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.os.optional == true }}
+    needs: build
+    strategy:
+      matrix:
+        os:
+        - { exe: x64 }
+        - { exe: arm64, optional: true }
+        - { exe: linux }
+    steps:
+    - if: ${{ !matrix.os.optional }}
+      run: sleep 30
+    - uses: actions/download-artifact@v8
+      with:
+        name: ${{ inputs.case }}-${{ matrix.os.exe }}
+    - uses: actions/upload-artifact@v7
+      with:
+        name: released-${{ inputs.case }}-${{ matrix.os.exe }}
+        path: file
+        retention-days: 1

@@ -1,0 +1,47 @@
+# Checks which files marksman's release would get when the Arm64 build fails or hangs, and when the x64 build fails. Jobs fail on purpose; only the Check job must pass. Publishes nothing.
+name: marksman on Windows Arm64, release conditions
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-marksman-timeout.yml
+permissions:
+  contents: read
+jobs:
+  release:
+    name: ${{ matrix.case }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { case: all-good, x64: ok, arm64: ok }
+        - { case: arm-failed, x64: ok, arm64: failed }
+        - { case: arm-step-limit, x64: ok, arm64: limit }
+        - { case: x64-failed, x64: failed, arm64: ok }
+    uses: ./.github/workflows/b8-marksman-release.yml
+    with:
+      case: ${{ matrix.case }}
+      x64: ${{ matrix.x64 }}
+      arm64: ${{ matrix.arm64 }}
+  check:
+    name: Check
+    needs: release
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@v8
+      with:
+        path: got
+        pattern: released-*
+    - name: The stand-in has the conditions of the patch
+      run: |-
+        line='continue-on-error: ${{ '"matrix.os.optional == true }}"
+        [ "$(grep -cF "$line" patches/marksman.patch)" = 2 ]
+        [ "$(grep -cF "$line" .github/workflows/b8-marksman-release.yml)" = 2 ]
+    - run: |-
+        got=$(ls got | sed 's/released-//' | sort | tr '\n' ' ')
+        want='all-good-arm64 all-good-linux all-good-x64 arm-failed-linux arm-failed-x64 arm-step-limit-linux arm-step-limit-x64 '
+        echo "Got:  $got"; echo "Want: $want"; [ "$got" = "$want" ]
