@@ -1,0 +1,139 @@
+# When does RSS Guard's changed workflow release? Its matrix, conditions and check, with stand-ins for the builds and the release. Publishes nothing.
+name: b5-rssguard-timeout
+run-name: 'RSS Guard release condition: ${{ inputs.title }}'
+'on':
+  workflow_dispatch:
+    inputs:
+      title:
+        description: title
+        default: none
+        type: string
+      cancel:
+        description: cancel
+        default: none
+        type: string
+      limit:
+        description: limit
+        default: none
+        type: string
+      fail:
+        description: fail
+        default: none
+        type: string
+permissions:
+  contents: read
+jobs:
+  source-tarball:
+    name: create-source-tarball
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Tarball
+      run: 'if [ ''${{ contains(inputs.fail, ''tarball'') }}'' = true ]; then exit 1; fi
+
+        echo x > src.tar.gz'
+    - name: Upload source tarball
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: source-tarball
+        path: src.tar.gz
+        retention-days: 1
+  build-rssguard:
+    needs:
+    - source-tarball
+    name: ${{ matrix.os }}; qt5 = ${{ matrix.use_qt5 }}; webengine_viewer = ${{ matrix.webengine_viewer }}
+    runs-on: ${{ matrix.os == 'windows-11-arm' && 'windows-11-arm' || 'ubuntu-24.04' }}
+    continue-on-error: ${{ matrix.os == 'windows-11-arm' }}
+    timeout-minutes: ${{ github.run_attempt == 1 && contains(inputs.cancel, format('{0}-{1}-{2}', matrix.os, matrix.use_qt5, matrix.webengine_viewer)) && 1 || 360 }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+        - windows-2022
+        - ubuntu-24.04
+        - macos-15
+        - macos-15-intel
+        use_qt5:
+        - 'ON'
+        - 'OFF'
+        webengine_viewer:
+        - 'ON'
+        - 'OFF'
+        include:
+        - os: windows-2022
+          script_name: .\resources\scripts\github-actions\build-windows.ps1
+          cont: null
+        - os: ubuntu-24.04
+          script_name: ./resources/scripts/github-actions/build-linux-mac.sh
+          cont: ghcr.io/pkgforge-dev/archlinux:latest
+        - os: macos-15
+          script_name: ./resources/scripts/github-actions/build-linux-mac.sh
+          cont: null
+          architecture: arm64
+          package_suffix: mac64arm
+        - os: macos-15-intel
+          script_name: ./resources/scripts/github-actions/build-linux-mac.sh
+          cont: null
+          architecture: x86_64
+          package_suffix: mac64intel
+        - os: windows-11-arm
+          use_qt5: 'OFF'
+          webengine_viewer: 'ON'
+          script_name: .\resources\scripts\github-actions\build-windows.ps1
+          cont: null
+        exclude:
+        - os: macos-15
+          use_qt5: 'ON'
+        - os: macos-15-intel
+          use_qt5: 'ON'
+    steps:
+    - name: Prepare environment and compile application
+      timeout-minutes: ${{ contains(inputs.limit, format('{0}-{1}-{2}', matrix.os, matrix.use_qt5, matrix.webengine_viewer)) && 1 || (matrix.os == 'windows-11-arm' && 90 || 360) }}
+      shell: pwsh
+      env:
+        KEY: ${{ format('{0}-{1}-{2}', matrix.os, matrix.use_qt5, matrix.webengine_viewer) }}
+        SLEEP: ${{ inputs.cancel }} ${{ inputs.limit }}
+        FAIL: ${{ inputs.fail }}
+      run: 'if ($env:GITHUB_RUN_ATTEMPT -eq 1 -and $env:SLEEP.Contains($env:KEY)) { Start-Sleep 400 }
+
+        if ($env:FAIL.Contains($env:KEY)) { exit 1 }
+
+        Set-Content "$env:KEY.txt" $env:KEY'
+    - name: Upload binaries
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: RSS_Guard-${{ matrix.os }}-Qt${{ matrix.use_qt5 == 'ON' && '5' || '6' }}-${{ matrix.webengine_viewer == 'ON' && 'Web' || 'Text' }}
+        path: '*.txt'
+        retention-days: 1
+        if-no-files-found: error
+  dist-binaries:
+    name: distribute-binaries
+    needs:
+    - build-rssguard
+    - source-tarball
+    if: ${{ !cancelled() && needs.source-tarball.result == 'success' && (needs.build-rssguard.result == 'success' || needs.build-rssguard.result == 'cancelled') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    steps:
+    - name: Check that only the Arm64 build did not succeed
+      if: needs.build-rssguard.result == 'cancelled'
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: "jobs=$(gh api --paginate \"repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs\" \\\n  --jq '.jobs[] | select(.conclusion != \"success\" and .name != \"distribute-binaries\") | .name')\necho \"Jobs that did not succeed: $jobs\"\nif echo \"$jobs\" | grep -qv '^windows-11-arm'; then\n  echo \"::error::Packages other than the Arm64 ones are missing.\"\n  exit 1\nfi\n"
+    - name: Download binaries
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: RSS_Guard-*
+        path: artifacts
+    - name: Download source tarball
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: source-tarball
+        path: artifacts/source-tarball
+    - name: Release (stand-in)
+      run: 'echo "RELEASED $(ls -d artifacts/RSS_Guard-* | wc -l) packages, Arm64: $(ls -d artifacts/*windows-11-arm* 2>/dev/null | wc -l)"
+
+        ls artifacts'
