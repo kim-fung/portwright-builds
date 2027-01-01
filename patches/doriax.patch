@@ -1,5 +1,5 @@
 diff --git a/.github/workflows/cmake.yml b/.github/workflows/cmake.yml
-index a26a6bbb7..899a0a418 100644
+index a26a6bbb7..5b735409b 100644
 --- a/.github/workflows/cmake.yml
 +++ b/.github/workflows/cmake.yml
 @@ -29,6 +29,8 @@ jobs:
@@ -26,10 +26,10 @@ index a26a6bbb7..899a0a418 100644
          - {
              name: "Windows Latest MinGW (UCRT64)",
              os: windows-latest,
-@@ -207,6 +217,14 @@ jobs:
-       - name: Install Strip
-         run: cmake --install build --config ${{env.BUILD_TYPE}} --strip
-         
+@@ -258,6 +268,14 @@ jobs:
+           cp signed/* instdir/bin/
+           ls -la instdir/bin
+ 
 +      # The x64 runtime does not serve an Arm64 program
 +      - name: Add the Visual C++ runtime for Arm64
 +        if: matrix.config.artifact == 'doriax_windows_arm64'
@@ -38,9 +38,9 @@ index a26a6bbb7..899a0a418 100644
 +          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
 +          Copy-Item "$vs\VC\Redist\MSVC\*\arm64\Microsoft.VC*.CRT\*.dll" instdir\bin -ErrorAction Stop
 +
-       - name: List directories
+       - name: Package the Linux build
+         if: startsWith(matrix.config.os, 'ubuntu')
          shell: bash
-         working-directory: instdir
 @@ -457,6 +475,8 @@ jobs:
        - name: Set up the MSVC environment
          if: matrix.config.cc == 'cl' && github.event_name != 'release'

@@ -105,16 +105,16 @@ jobs:
         cmake --build build --config ${{env.BUILD_TYPE}} --target "${targets[@]}"
     - name: Install Strip
       run: cmake --install build --config ${{env.BUILD_TYPE}} --strip
+    - name: List directories
+      shell: bash
+      working-directory: instdir
+      run: ls -laR
     - name: Add the Visual C++ runtime for Arm64
       if: matrix.config.artifact == 'doriax_windows_arm64'
       shell: pwsh
       run: |
         $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
         Copy-Item "$vs\VC\Redist\MSVC\*\arm64\Microsoft.VC*.CRT\*.dll" instdir\bin -ErrorAction Stop
-    - name: List directories
-      shell: bash
-      working-directory: instdir
-      run: ls -laR
     - name: Upload
       if: ${{ !startsWith(matrix.config.os, 'macos') }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
