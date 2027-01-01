@@ -161,10 +161,10 @@ jobs:
       env:
         QT_QPA_PLATFORM: offscreen
       run: |-
-        python -m pip install -q -r tests/requirements-dev.txt ruff==0.8.6
+        python -m pip install -q -r tests/requirements-dev.txt
         if ($LASTEXITCODE) { exit 1 }
         # Three tests expect Linux or macOS. The job linux runs all of them.
-        python -m pytest tests/services/test_auto_updater.py tests/test_build_scripts.py --deselect tests/services/test_auto_updater.py::test_frozen_update_downloads_verifies_and_applies --deselect tests/services/test_auto_updater.py::test_apply_linux_replaces_target_atomically --deselect tests/test_build_scripts.py::test_find_appimagetool_uses_local_file_and_makes_it_executable
+        python -m pytest tests/services/test_auto_updater.py tests/test_build_scripts.py -k "not (test_frozen_update_downloads_verifies_and_applies or test_apply_linux_replaces_target_atomically or test_find_appimagetool_uses_local_file_and_makes_it_executable)"
         exit $LASTEXITCODE
     - name: Home Assistant stand-in
       shell: pwsh

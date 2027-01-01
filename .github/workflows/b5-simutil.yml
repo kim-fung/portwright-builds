@@ -51,7 +51,7 @@ jobs:
     - name: Bundle MSVC runtime
       shell: pwsh
       run: |
-        foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+        foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll') {
           Copy-Item "C:\Windows\System32\$dll" app\build\windows\arm64\runner\Release\
         }
     - name: Build installer

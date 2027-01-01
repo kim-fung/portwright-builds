@@ -21,7 +21,7 @@ index 2cbe4f3..b178fc0 100644
        with:
          channel: stable
 diff --git a/.github/workflows/release-app.yaml b/.github/workflows/release-app.yaml
-index 55085b1..ceb49c0 100644
+index 55085b1..c5ddb0d 100644
 --- a/.github/workflows/release-app.yaml
 +++ b/.github/workflows/release-app.yaml
 @@ -146,6 +146,49 @@ jobs:
@@ -49,7 +49,7 @@ index 55085b1..ceb49c0 100644
 +      - name: Bundle MSVC runtime
 +        shell: pwsh
 +        run: |
-+          foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
++          foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll') {
 +            Copy-Item "C:\Windows\System32\$dll" app\build\windows\arm64\runner\Release\
 +          }
 +

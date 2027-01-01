@@ -121,7 +121,8 @@ jobs:
         foreach ($title in 'Alice in Wonderland', 'Moby Dick', 'Dracula') { $null = Invoke-RestMethod 'http://127.0.0.1:9200/books/_doc?refresh=true' -Method Post -ContentType application/json -Body (@{ title = $title } | ConvertTo-Json) }
         $dir = New-Item -ItemType Directory -Force "$env:USERPROFILE\.es-king"
         "width: 1100`nheight: 700`nlanguage: en`ntheme: light`nconnects:`n  - id: 1`n    name: Test cluster`n    host: http://127.0.0.1:9200`n    authType: basic" | Set-Content "$dir\config.yaml"
-        'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222' >> $env:GITHUB_ENV
+        $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+        New-Item $key -Force | Out-Null; Set-ItemProperty $key '*' '--remote-debugging-port=9222 --remote-allow-origins=*'
         7z x (Get-Item build/*-windows-${{ matrix.arch }}.7z).FullName -oapp
         Get-ChildItem app
     - name: Write the test
