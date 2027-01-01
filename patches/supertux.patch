@@ -36,6 +36,19 @@ index f180ffc..38c8e67 100644
            Compress-Archive `
              -Path ".\SuperTux-portable" `
              -DestinationPath ".\SuperTux-$tag-$systemName-portable.zip"
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 7008ee7..898f73f 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -59,7 +59,7 @@ set(CMAKE_CXX_STANDARD 17)
+ set(CMAKE_CXX_STANDARD_REQUIRED ON)
+ set(CMAKE_CXX_EXTENSIONS OFF)
+ 
+-if(${CMAKE_SYSTEM_PROCESSOR} MATCHES "arm64" AND MSVC)
++if(MSVC_CXX_ARCHITECTURE_ID STREQUAL "ARM64")
+   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /D_ARM64_ /DMY_CPU_LE")
+   set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} /D_ARM64_ /DMY_CPU_LE")
+ endif()
 diff --git a/mk/cmake/SuperTux/BuildCPack.cmake b/mk/cmake/SuperTux/BuildCPack.cmake
 index 410429a..329e15b 100644
 --- a/mk/cmake/SuperTux/BuildCPack.cmake
