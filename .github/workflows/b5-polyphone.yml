@@ -1,0 +1,517 @@
+# Builds Polyphone for Windows Arm64 and x64 from a pinned commit with the change in patches/, plays and converts small soundfonts and starts it. Publishes nothing.
+name: b5-polyphone
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b5-polyphone.yml
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: davy7125/polyphone
+        ref: e8cfba73241575b1b7a8217d8f3b58b7ee7d2494
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw-tools/patches/polyphone.patch
+        git diff --stat
+    - name: Set up Python
+      uses: actions/setup-python@v7
+      with:
+        python-version: 3.x
+    - name: Set the version
+      run: python packaging/set_version.py "2.8.0"
+    - name: Install MSYS2 and required libraries
+      uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e
+      with:
+        msystem: CLANGARM64
+        install: |
+          mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-ninja mingw-w64-clang-aarch64-pkgconf mingw-w64-clang-aarch64-zlib mingw-w64-clang-aarch64-libogg mingw-w64-clang-aarch64-libvorbis mingw-w64-clang-aarch64-openssl mingw-w64-clang-aarch64-flac mingw-w64-clang-aarch64-libsndfile mingw-w64-clang-aarch64-qt6-base mingw-w64-clang-aarch64-qt6-svg mingw-w64-clang-aarch64-qt6-tools
+    - name: Configure with CMake
+      shell: msys2 {0}
+      run: |
+        cmake -S sources -B build -G Ninja \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DPOLYPHONE_OFFICIAL_BUILD=ON
+    - name: Build Polyphone
+      shell: msys2 {0}
+      run: |
+        cmake --build build --parallel $(nproc)
+    - name: Prepare deployment with windeployqt
+      shell: msys2 {0}
+      run: |
+        set -euo pipefail
+        mkdir deploy
+        cp build/bin/polyphone.exe deploy/
+        windeployqt6 \
+          --release \
+          --no-translations \
+          --no-system-d3d-compiler \
+          --no-opengl-sw \
+          --skip-plugin-types generic,networkinformation \
+          --exclude-plugins qopensslbackend,qcertonlybackend \
+          deploy/polyphone.exe
+        if [ ! -e deploy/tls/qschannelbackend.dll ]; then
+          echo "::error::tls/qschannelbackend.dll is not deployed: no HTTPS for the repository"
+          exit 1
+        fi
+    - name: Copy the libraries of MSYS2
+      shell: msys2 {0}
+      run: |
+        set -euo pipefail
+        imports() {
+          find deploy -type f \( -iname '*.exe' -o -iname '*.dll' \) -exec objdump -p {} + |
+            awk '/DLL Name:/ {print $3}' | sort -fu
+        }
+        while true; do
+          added=0
+          for dll in $(imports); do
+            if [ ! -e "deploy/$dll" ] && [ -e "/clangarm64/bin/$dll" ]; then
+              cp "/clangarm64/bin/$dll" deploy/
+              echo "Copied $dll"
+              added=1
+            fi
+          done
+          if [ "$added" -eq 0 ]; then
+            break
+          fi
+        done
+    - name: Check the libraries
+      shell: msys2 {0}
+      run: |
+        set -euo pipefail
+        SYSTEM_DIR=$(cygpath -u -S)
+        missing=()
+        for dll in $(find deploy -type f \( -iname '*.exe' -o -iname '*.dll' \) -exec objdump -p {} + |
+                     awk '/DLL Name:/ {print $3}' | sort -fu); do
+          if [ -e "deploy/$dll" ]; then
+            continue
+          fi
+          if [ -e "/clangarm64/bin/$dll" ]; then
+            missing+=("$dll")
+          elif [[ "${dll,,}" != api-ms-win-* && "${dll,,}" != ext-ms-* && ! -e "$SYSTEM_DIR/$dll" ]]; then
+            echo "::warning::$dll is imported but neither in deploy nor in $SYSTEM_DIR"
+          fi
+        done
+        if [ ${#missing[@]} -gt 0 ]; then
+          echo "::error::Libraries imported but not in deploy: ${missing[*]}"
+          exit 1
+        fi
+        echo "Libraries in deploy:"
+        ls deploy/*.dll
+    - name: Check that Media Foundation is not imported
+      shell: bash
+      run: python packaging/windows/pe_imports.py --forbid '^mfplat\.dll$' $(find deploy -type f \( -iname '*.exe' -o -iname '*.dll' \))
+    - name: Check that the program starts
+      shell: powershell
+      run: |
+        $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\Wbem"
+        Remove-Item Env:QT_PLUGIN_PATH, Env:QML2_IMPORT_PATH -ErrorAction SilentlyContinue
+        # A library not found ends the process with an error code instead of showing a dialog box
+        Add-Type -Namespace Win32 -Name ErrorMode -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
+        [Win32.ErrorMode]::SetErrorMode(0x8003) | Out-Null
+        $process = Start-Process -FilePath (Resolve-Path deploy\polyphone.exe).Path -ArgumentList '--version' -NoNewWindow -PassThru
+        $null = $process.Handle # Needed to read the exit code afterwards
+        if (-not $process.WaitForExit(60000)) {
+          $process.Kill()
+          throw "polyphone.exe --version did not end within 60 s"
+        }
+        if ($process.ExitCode -ne 0) {
+          throw ("polyphone.exe --version failed with the code 0x{0:X8} (0xC0000135: library not found, 0xC0000139: function not found in a library)" -f $process.ExitCode)
+        }
+    - name: Copy installer resources
+      shell: cmd
+      run: |
+        copy LICENSE.txt deploy\license.txt 2>nul || echo "No license file"
+        copy packaging\windows\polyphone.ico deploy\ 2>nul || echo "No icon file"
+    - name: Create portable archive
+      shell: pwsh
+      run: |
+        $portableName = "Polyphone_2.8.0-windows_aarch64-portable"
+        Compress-Archive -Path deploy\* -DestinationPath "$portableName.zip" -CompressionLevel Optimal
+        Write-Host "Created portable archive: $portableName.zip"
+    - name: Install Inno Setup
+      shell: pwsh
+      run: |
+        choco install innosetup -y
+
+        # Version and location of Inno Setup, read from its uninstall registry key
+        $keys = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup [0-9]*_is1",
+                "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup [0-9]*_is1"
+        $innoSetup = Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue | Sort-Object PSChildName | Select-Object -Last 1
+        if (-not $innoSetup) {
+          throw "Inno Setup installation not found"
+        }
+        $innoSetupDir = $innoSetup.InstallLocation.TrimEnd("\")
+        Write-Host "Inno Setup $($innoSetup.DisplayVersion) found in $innoSetupDir"
+        "INNO_SETUP_VERSION=$($innoSetup.DisplayVersion)" | Out-File -FilePath $env:GITHUB_ENV -Append
+        "INNO_SETUP_DIR=$innoSetupDir" | Out-File -FilePath $env:GITHUB_ENV -Append
+    - name: Download Inno Setup extra translations
+      shell: pwsh
+      run: |
+        # Translations missing from the installation, taken from the sources of the same version if available
+        $tag = "is-" + $env:INNO_SETUP_VERSION.Replace(".", "_")
+        foreach ($language in "ChineseSimplified", "SerbianCyrillic") {
+          $destination = "$env:INNO_SETUP_DIR\Languages\$language.isl"
+          if (Test-Path $destination) {
+            Write-Host "$language.isl is already an official translation"
+            continue
+          }
+          $url = "https://raw.githubusercontent.com/jrsoftware/issrc/$tag/Files/Languages/Unofficial/$language.isl"
+          try {
+            Invoke-WebRequest -Uri $url -OutFile $destination
+            Write-Host "$language.isl downloaded successfully"
+          } catch {
+            Remove-Item -Path $destination -ErrorAction SilentlyContinue
+            Write-Host "::warning::$language.isl not found for Inno Setup $env:INNO_SETUP_VERSION, the language is skipped"
+          }
+        }
+    - name: Create installer
+      shell: pwsh
+      run: |
+        & "$env:INNO_SETUP_DIR\ISCC.exe" /DMyAppVersion=2.8.0 /DMyAppArch=aarch64 /DSourceDir=../../deploy packaging/windows/polyphone.iss
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        foreach ($f in Get-Item Polyphone_*.zip, packaging/windows/*.exe) { python -m portwright inspect $f.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: polyphone-arm64-build
+        path: |-
+          Polyphone_*-portable.zip
+          packaging/windows/Polyphone_*.exe
+        retention-days: 5
+        if-no-files-found: error
+    - name: Play and convert soundfonts
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |-
+        set -u
+        mkdir -p sf renders convert
+        python tests/render/make_test_soundfont.py sf/polyphone-test.sf2
+        python tests/render/make_test_soundfont.py sf/polyphone-test-dmod.sf2 dmod
+        for f in VintageDreamsWaves-v2.sf2 VintageDreamsWaves-v2.sf3; do curl -sSfL --retry 3 -o sf/$f https://raw.githubusercontent.com/FluidSynth/fluidsynth/v2.3.4/sf2/$f; done
+        echo "52132b2b83994f0067d3a66b93b4f1b67d53ff8c0d3be90d39f23f92b4585cdd *sf/VintageDreamsWaves-v2.sf2
+        bbb921fa98a3705d304f05904f06952b75e1cfe1ada086590d36cbd6efec1a40 *sf/VintageDreamsWaves-v2.sf3" | sha256sum -c -
+        p=deploy/polyphone.exe; bad=0
+        for c in tests/render/cases/*.txt; do
+          s=$(sed -n 's/^# soundfont: *//p' "$c" | head -n 1 | tr -d '\r'); [ -f "sf/$s" ] || continue
+          n=$(basename "$c" .txt)
+          $p -5 -i "sf/$s" -c "$c" -d renders -o "$n"; r=$?
+          echo "$n: exit $r, $(stat -c %s "renders/$n.wav" 2>/dev/null) bytes"; [ $r = 0 ] && [ -s "renders/$n.wav" ] || bad=1
+        done
+        for f in sf3 dls sfz csv; do $p --convert $f -i sf/polyphone-test.sf2 -d convert; echo "sf2 to $f: exit $?"; done
+        $p --convert sf2 -i convert/polyphone-test.sf3 -d convert -o from-sf3; echo "sf3 to sf2: exit $?"
+        $p --convert sf2 -i convert/polyphone-test.dls -d convert -o from-dls; echo "dls to sf2: exit $?"
+        sfz=$(find convert -name '*.sfz' | head -n 1); $p --convert sf2 -i "$sfz" -d convert -o from-sfz; echo "sfz to sf2: exit $?"
+        find convert -maxdepth 2 | xargs ls -ld
+        for f in from-sf3 from-dls from-sfz; do [ -s convert/$f.sf2 ] || { echo "missing $f"; bad=1; }; done
+        exit $bad
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: polyphone-arm64-renders
+        path: renders
+        retention-days: 5
+    - uses: ./pw-tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: Polyphone_2.8.0-windows_aarch64-portable.zip
+        main: polyphone.exe
+        window: 'true'
+        seconds: '30'
+        expect: arm64
+        artifact: polyphone-arm64-zip-start
+    - uses: ./pw-tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: packaging/windows/Polyphone_2.8.0-windows_aarch64-installer.exe
+        main: polyphone.exe
+        window: 'true'
+        seconds: '30'
+        expect: arm64
+        artifact: polyphone-arm64-installer-soundfont
+        arguments: '"${{ github.workspace }}\sf\polyphone-test.sf2"'
+  x64:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: davy7125/polyphone
+        ref: e8cfba73241575b1b7a8217d8f3b58b7ee7d2494
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw-tools/patches/polyphone.patch
+        git diff --stat
+    - name: Set up Python
+      uses: actions/setup-python@v7
+      with:
+        python-version: 3.x
+    - name: Set the version
+      run: python packaging/set_version.py "2.8.0"
+    - name: Install Qt (MinGW)
+      uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06
+      with:
+        version: ${{ env.QT_VERSION }}
+        host: windows
+        target: desktop
+        arch: win64_mingw
+    - name: Install MSYS2 and required libraries
+      uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e
+      with:
+        msystem: MINGW64
+        install: |
+          mingw-w64-x86_64-toolchain mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-pkgconf mingw-w64-x86_64-zlib mingw-w64-x86_64-libogg mingw-w64-x86_64-libvorbis mingw-w64-x86_64-openssl mingw-w64-x86_64-flac mingw-w64-x86_64-libsndfile
+    - name: Configure with CMake
+      shell: msys2 {0}
+      run: |
+        export PATH="/mingw64/bin:$(cygpath -u "$QT_ROOT_DIR/bin"):$PATH"
+        cmake -S sources -B build -G Ninja \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_PREFIX_PATH="$(cygpath -m "$QT_ROOT_DIR")" \
+          -DPOLYPHONE_OFFICIAL_BUILD=ON
+    - name: Build Polyphone
+      shell: msys2 {0}
+      run: |
+        export PATH="/mingw64/bin:$(cygpath -u "$QT_ROOT_DIR/bin"):$PATH"
+        cmake --build build --parallel $(nproc)
+    - name: Prepare deployment with windeployqt
+      shell: cmd
+      run: |
+        mkdir deploy
+        copy build\bin\polyphone.exe deploy\
+        "%QT_ROOT_DIR%\bin\windeployqt.exe" ^
+          --release ^
+          --no-translations ^
+          --no-system-d3d-compiler ^
+          --no-opengl-sw ^
+          --skip-plugin-types generic,networkinformation ^
+          --exclude-plugins qopensslbackend,qcertonlybackend ^
+          deploy\polyphone.exe
+        if errorlevel 1 exit /b 1
+        if not exist deploy\tls\qschannelbackend.dll (
+          echo ::error::tls\qschannelbackend.dll is not deployed: no HTTPS for the repository
+          exit /b 1
+        )
+    - name: Copy the libraries of MSYS2
+      shell: msys2 {0}
+      run: |
+        set -euo pipefail
+        MINGW_BIN=/mingw64/bin
+        imports() {
+          find deploy -type f \( -iname '*.exe' -o -iname '*.dll' \) -exec objdump -p {} + |
+            awk '/DLL Name:/ {print $3}' | sort -fu
+        }
+        cp "$MINGW_BIN"/libgcc_s_seh-1.dll "$MINGW_BIN"/libstdc++-6.dll "$MINGW_BIN"/libwinpthread-1.dll deploy/
+        while true; do
+          added=0
+          for dll in $(imports); do
+            if [ ! -e "deploy/$dll" ] && [ -e "$MINGW_BIN/$dll" ]; then
+              cp "$MINGW_BIN/$dll" deploy/
+              echo "Copied $dll"
+              added=1
+            fi
+          done
+          if [ "$added" -eq 0 ]; then
+            break
+          fi
+        done
+    - name: Check the libraries
+      shell: msys2 {0}
+      run: |
+        set -euo pipefail
+        QT_BIN=$(cygpath -u "$QT_ROOT_DIR/bin")
+        SYSTEM_DIR=$(cygpath -u -S)
+        missing=()
+        for dll in $(find deploy -type f \( -iname '*.exe' -o -iname '*.dll' \) -exec objdump -p {} + |
+                     awk '/DLL Name:/ {print $3}' | sort -fu); do
+          if [ -e "deploy/$dll" ]; then
+            continue
+          fi
+          if [ -e "/mingw64/bin/$dll" ] || [ -e "$QT_BIN/$dll" ]; then
+            missing+=("$dll")
+          elif [[ "${dll,,}" != api-ms-win-* && "${dll,,}" != ext-ms-* && ! -e "$SYSTEM_DIR/$dll" ]]; then
+            echo "::warning::$dll is imported but neither in deploy nor in $SYSTEM_DIR"
+          fi
+        done
+        if [ ${#missing[@]} -gt 0 ]; then
+          echo "::error::Libraries imported but not in deploy: ${missing[*]}"
+          exit 1
+        fi
+        echo "Libraries in deploy:"
+        ls deploy/*.dll
+    - name: Check that Media Foundation is not imported
+      shell: bash
+      run: python packaging/windows/pe_imports.py --forbid '^mfplat\.dll$' $(find deploy -type f \( -iname '*.exe' -o -iname '*.dll' \))
+    - name: Check that the program starts
+      shell: powershell
+      run: |
+        $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\Wbem"
+        Remove-Item Env:QT_PLUGIN_PATH, Env:QML2_IMPORT_PATH -ErrorAction SilentlyContinue
+        # A library not found ends the process with an error code instead of showing a dialog box
+        Add-Type -Namespace Win32 -Name ErrorMode -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
+        [Win32.ErrorMode]::SetErrorMode(0x8003) | Out-Null
+        $process = Start-Process -FilePath (Resolve-Path deploy\polyphone.exe).Path -ArgumentList '--version' -NoNewWindow -PassThru
+        $null = $process.Handle # Needed to read the exit code afterwards
+        if (-not $process.WaitForExit(60000)) {
+          $process.Kill()
+          throw "polyphone.exe --version did not end within 60 s"
+        }
+        if ($process.ExitCode -ne 0) {
+          throw ("polyphone.exe --version failed with the code 0x{0:X8} (0xC0000135: library not found, 0xC0000139: function not found in a library)" -f $process.ExitCode)
+        }
+    - name: Copy installer resources
+      shell: cmd
+      run: |
+        copy LICENSE.txt deploy\license.txt 2>nul || echo "No license file"
+        copy packaging\windows\polyphone.ico deploy\ 2>nul || echo "No icon file"
+    - name: Create portable archive
+      shell: pwsh
+      run: |
+        $portableName = "Polyphone_2.8.0-windows_x64-portable"
+        Compress-Archive -Path deploy\* -DestinationPath "$portableName.zip" -CompressionLevel Optimal
+        Write-Host "Created portable archive: $portableName.zip"
+    - name: Install Inno Setup
+      shell: pwsh
+      run: |
+        choco install innosetup -y
+
+        # Version and location of Inno Setup, read from its uninstall registry key
+        $keys = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup [0-9]*_is1",
+                "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup [0-9]*_is1"
+        $innoSetup = Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue | Sort-Object PSChildName | Select-Object -Last 1
+        if (-not $innoSetup) {
+          throw "Inno Setup installation not found"
+        }
+        $innoSetupDir = $innoSetup.InstallLocation.TrimEnd("\")
+        Write-Host "Inno Setup $($innoSetup.DisplayVersion) found in $innoSetupDir"
+        "INNO_SETUP_VERSION=$($innoSetup.DisplayVersion)" | Out-File -FilePath $env:GITHUB_ENV -Append
+        "INNO_SETUP_DIR=$innoSetupDir" | Out-File -FilePath $env:GITHUB_ENV -Append
+    - name: Download Inno Setup extra translations
+      shell: pwsh
+      run: |
+        # Translations missing from the installation, taken from the sources of the same version if available
+        $tag = "is-" + $env:INNO_SETUP_VERSION.Replace(".", "_")
+        foreach ($language in "ChineseSimplified", "SerbianCyrillic") {
+          $destination = "$env:INNO_SETUP_DIR\Languages\$language.isl"
+          if (Test-Path $destination) {
+            Write-Host "$language.isl is already an official translation"
+            continue
+          }
+          $url = "https://raw.githubusercontent.com/jrsoftware/issrc/$tag/Files/Languages/Unofficial/$language.isl"
+          try {
+            Invoke-WebRequest -Uri $url -OutFile $destination
+            Write-Host "$language.isl downloaded successfully"
+          } catch {
+            Remove-Item -Path $destination -ErrorAction SilentlyContinue
+            Write-Host "::warning::$language.isl not found for Inno Setup $env:INNO_SETUP_VERSION, the language is skipped"
+          }
+        }
+    - name: Create installer
+      shell: pwsh
+      run: |
+        & "$env:INNO_SETUP_DIR\ISCC.exe" /DMyAppVersion=2.8.0 /DSourceDir=../../deploy packaging/windows/polyphone.iss
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        foreach ($f in Get-Item Polyphone_*.zip, packaging/windows/*.exe) { python -m portwright inspect $f.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: polyphone-x64-build
+        path: |-
+          Polyphone_*-portable.zip
+          packaging/windows/Polyphone_*.exe
+        retention-days: 5
+        if-no-files-found: error
+    - name: Play and convert soundfonts
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |-
+        set -u
+        mkdir -p sf renders convert
+        python tests/render/make_test_soundfont.py sf/polyphone-test.sf2
+        python tests/render/make_test_soundfont.py sf/polyphone-test-dmod.sf2 dmod
+        for f in VintageDreamsWaves-v2.sf2 VintageDreamsWaves-v2.sf3; do curl -sSfL --retry 3 -o sf/$f https://raw.githubusercontent.com/FluidSynth/fluidsynth/v2.3.4/sf2/$f; done
+        echo "52132b2b83994f0067d3a66b93b4f1b67d53ff8c0d3be90d39f23f92b4585cdd *sf/VintageDreamsWaves-v2.sf2
+        bbb921fa98a3705d304f05904f06952b75e1cfe1ada086590d36cbd6efec1a40 *sf/VintageDreamsWaves-v2.sf3" | sha256sum -c -
+        p=deploy/polyphone.exe; bad=0
+        for c in tests/render/cases/*.txt; do
+          s=$(sed -n 's/^# soundfont: *//p' "$c" | head -n 1 | tr -d '\r'); [ -f "sf/$s" ] || continue
+          n=$(basename "$c" .txt)
+          $p -5 -i "sf/$s" -c "$c" -d renders -o "$n"; r=$?
+          echo "$n: exit $r, $(stat -c %s "renders/$n.wav" 2>/dev/null) bytes"; [ $r = 0 ] && [ -s "renders/$n.wav" ] || bad=1
+        done
+        for f in sf3 dls sfz csv; do $p --convert $f -i sf/polyphone-test.sf2 -d convert; echo "sf2 to $f: exit $?"; done
+        $p --convert sf2 -i convert/polyphone-test.sf3 -d convert -o from-sf3; echo "sf3 to sf2: exit $?"
+        $p --convert sf2 -i convert/polyphone-test.dls -d convert -o from-dls; echo "dls to sf2: exit $?"
+        sfz=$(find convert -name '*.sfz' | head -n 1); $p --convert sf2 -i "$sfz" -d convert -o from-sfz; echo "sfz to sf2: exit $?"
+        find convert -maxdepth 2 | xargs ls -ld
+        for f in from-sf3 from-dls from-sfz; do [ -s convert/$f.sf2 ] || { echo "missing $f"; bad=1; }; done
+        exit $bad
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: polyphone-x64-renders
+        path: renders
+        retention-days: 5
+    - uses: ./pw-tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: Polyphone_2.8.0-windows_x64-portable.zip
+        main: polyphone.exe
+        window: 'true'
+        seconds: '30'
+        expect: x64
+        artifact: polyphone-x64-zip-start
+    - uses: ./pw-tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: packaging/windows/Polyphone_2.8.0-windows_x64-installer.exe
+        main: polyphone.exe
+        window: 'true'
+        seconds: '30'
+        expect: x64
+        artifact: polyphone-x64-installer-soundfont
+        arguments: '"${{ github.workspace }}\sf\polyphone-test.sf2"'
+    env:
+      QT_VERSION: 6.6.2
+  compare:
+    needs:
+    - arm64
+    - x64
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: davy7125/polyphone
+        ref: e8cfba73241575b1b7a8217d8f3b58b7ee7d2494
+        persist-credentials: false
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        pattern: polyphone-*-renders
+    - name: Compare the sound of arm64 with x64
+      run: python3 tests/render/compare.py polyphone-x64-renders polyphone-arm64-renders
