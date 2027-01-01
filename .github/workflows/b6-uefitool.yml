@@ -1,0 +1,223 @@
+# Builds UEFITool, UEFIExtract and UEFIBuild for Arm64 and x64 from a pinned commit with the change in patches/, with the build steps of its own workflow, opens and changes a public UEFI image (OVMF of QEMU), and compares both. Publishes nothing.
+name: UEFITool on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-uefitool.yml
+permissions:
+  contents: read
+env:
+  IMAGE: https://raw.githubusercontent.com/qemu/qemu/v10.2.0/pc-bios/edk2-x86_64-code.fd.bz2
+jobs:
+  build_release_windows_arm64:
+    name: Release build (Windows Arm64, shared Qt 6.12.1)
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    env:
+      CL: -MP
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: LongSoft/UEFITool
+          ref: 6d4ab0cf261f5a19cea29642b7e3e225701b5eeb
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: pw-tools
+      - name: Apply the patch
+        shell: bash
+        run: |
+          git apply --verbose pw-tools/patches/uefitool.patch
+          git diff --stat
+      - name: Install Qt
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06
+        with:
+          version: '6.12.1'
+          host: 'windows_arm64'
+          target: 'desktop'
+          arch: 'win64_msvc2022_arm64'
+      - name: Configure UEFITool
+        run: cmake -A ARM64 -S UEFITool -B build/UEFITool
+      - name: Build UEFITool
+        run: cmake --build build/UEFITool --config Release
+      - name: Configure UEFIExtract
+        run: cmake -A ARM64 -S UEFIExtract -B build/UEFIExtract -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded"
+      - name: Build UEFIExtract
+        run: cmake --build build/UEFIExtract --config Release
+      - name: Configure UEFIBuild
+        run: cmake -A ARM64 -S UEFIBuild -B build/UEFIBuild -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded"
+      - name: Build UEFIBuild
+        run: cmake --build build/UEFIBuild --config Release
+      - name: Add Qt and the C++ runtime to UEFITool
+        shell: bash
+        run: |
+          mkdir package
+          cp build/UEFITool/Release/UEFITool.exe LICENSE.md THIRD-PARTY-LICENSES.txt package
+          windeployqt --release --no-translations --no-compiler-runtime --no-opengl-sw --no-system-d3d-compiler \
+            --no-system-dxc-compiler package/UEFITool.exe
+          VS=$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property installationPath)
+          cp "$VS"/VC/Redist/MSVC/*/arm64/Microsoft.VC*.CRT/*.dll package
+      - name: Archive everything
+        shell: bash
+        run: |
+          UEFITOOL_VER=$(cat version.h | grep PROGRAM_VERSION | cut -d'"' -f2)
+          mkdir dist
+          7z a dist/UEFIExtract_${UEFITOOL_VER}_winarm64.zip ./build/UEFIExtract/Release/UEFIExtract.exe LICENSE.md THIRD-PARTY-LICENSES.txt
+          7z a dist/UEFIBuild_${UEFITOOL_VER}_winarm64.zip ./build/UEFIBuild/Release/UEFIBuild.exe LICENSE.md THIRD-PARTY-LICENSES.txt common/changelist.md
+          7z a dist/UEFITool_${UEFITOOL_VER}_winarm64.zip ./package/*
+      - name: Upload to artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Windows Arm64 builds
+          path: dist/*.zip
+          retention-days: 5
+          if-no-files-found: error
+      - name: Configure unit tests
+        run: cmake -A ARM64 -S tests -B build/tests
+      - name: Build unit tests
+        run: cmake --build build/tests --config Release --parallel 4
+      - name: Run unit tests
+        run: ctest --test-dir build/tests -C Release --output-on-failure
+  build_release_windows_64:
+    name: Release build (Win64, static Qt 6.12.1)
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      CL: -MP
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: LongSoft/UEFITool
+          ref: 6d4ab0cf261f5a19cea29642b7e3e225701b5eeb
+          persist-credentials: false
+      - name: Get Qt 6.12.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: LongSoft/qt-6-static-x64-msvc2022
+          path: qt6
+          lfs: true
+          persist-credentials: false
+      - name: Build everything
+        shell: bash
+        run: |
+          7z x qt6/qt-6.12.1-static-x64-msvc2022.7z -oqt > /dev/null
+          cmake -DCMAKE_PREFIX_PATH="$(cygpath -m "$PWD/qt/qt-6.12.1-static-x64-msvc2022")" -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded" -A x64 -S . -B build
+          cmake --build build --config Release
+          mkdir dist
+          cp build/UEFITool/Release/UEFITool.exe build/UEFIExtract/Release/UEFIExtract.exe build/UEFIBuild/Release/UEFIBuild.exe dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Windows 64-bit builds
+          path: dist
+          retention-days: 5
+          if-no-files-found: error
+  project-checks:
+    name: The checks of the project for its copies of the jobs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: LongSoft/UEFITool
+          ref: 6d4ab0cf261f5a19cea29642b7e3e225701b5eeb
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: pw-tools
+      - run: |
+          git apply --verbose pw-tools/patches/uefitool.patch
+          rm -rf pw-tools
+          cd .claude/skills/uefitool-harness/tests
+          python3 test_platforms.py
+  use:
+    name: Open and change an image (${{ matrix.arch }})
+    needs: [build_release_windows_arm64, build_release_windows_64]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - arch: arm64
+          os: windows-11-arm
+          builds: Windows Arm64 builds
+        - arch: x64
+          os: windows-latest
+          builds: Windows 64-bit builds
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: pw-tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ matrix.builds }}
+          path: dist
+      - name: Inspect
+        if: matrix.arch == 'arm64'
+        shell: pwsh
+        run: |
+          python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+          foreach ($zip in Get-ChildItem dist/*.zip) {
+            $zip.Name
+            python -m portwright inspect $zip.FullName
+            if ($LASTEXITCODE) { exit 1 }
+          }
+      - name: Unpack
+        shell: bash
+        run: |
+          mkdir app image
+          if ls dist/*.zip; then for zip in dist/*.zip; do 7z x -y -oapp "$zip" > /dev/null; done; else cp dist/* app; fi
+          ls -l app
+          curl -fsSL "$IMAGE" | bunzip2 > image/ovmf.fd
+          ls -l image
+      - name: Start UEFITool with the image
+        uses: ./pw-tools/start-test
+        with:
+          path: app
+          main: UEFITool.exe
+          arguments: ${{ github.workspace }}\image\ovmf.fd
+          window: 'true'
+          seconds: '30'
+          expect: ${{ matrix.arch }}
+          artifact: uefitool-${{ matrix.arch }}-start
+      - name: Extract and change the image
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -x
+          mkdir -p out && cd out && cp ../image/ovmf.fd .
+          ../app/UEFIExtract.exe --version
+          ../app/UEFIExtract.exe ovmf.fd all | tail -3
+          ls
+          find ovmf.fd.dump -type f | wc -l
+          find ovmf.fd.dump -type f -name '*.bin' -print0 | sort -z | xargs -0 sha256sum > hashes.txt
+          wc -l hashes.txt
+          grep -E "File.*Shell|DXE driver" ovmf.fd.report.txt | head -5
+          guid=$(grep -i "DXE driver" ovmf.fd.report.txt | grep -oE '[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}' | tail -1)
+          ../app/UEFIBuild.exe ovmf.fd remove "$guid" --plan || true
+          ../app/UEFIBuild.exe ovmf.fd remove "$guid" -o changed.fd
+          ../app/UEFIExtract.exe changed.fd report | tail -3
+          ! grep "$guid" changed.fd.report.txt
+          sha256sum ovmf.fd changed.fd | tee images.txt
+          rm -rf ovmf.fd.dump
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: results-${{ matrix.arch }}
+          path: out
+          retention-days: 5
+  compare:
+    name: Compare Arm64 with x64
+    needs: use
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: results-*
+      - run: |
+          wc -l results-x64/hashes.txt results-x64/ovmf.fd.report.txt
+          test "$(wc -l < results-x64/hashes.txt)" -gt 100
+          diff -r results-x64 results-arm64 && echo "Extracted files, reports and the changed image are the same"
