@@ -100,19 +100,6 @@ jobs:
         if ((& $sum 'leaf-windows-x86_64.exe') -ne (& $sum '${{ matrix.artifact }}')) { throw 'The output differs from x64' }
         "Same output for $($files.Count) files, $((Get-ChildItem out/${{ matrix.artifact }} | Measure-Object Length -Sum).Sum) bytes"
         Get-Content "out/${{ matrix.artifact }}/README.md.txt" -TotalCount 25
-    - name: Prepare the picture
-      shell: pwsh
-      run: |-
-        @'
-        Start-Sleep 3
-        Start-Process conhost.exe "$env:APP_PATH $PWD\README.md" -WindowStyle Maximized
-        Start-Sleep 6
-        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-        $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $p = [Drawing.Bitmap]::new($b.Width, $b.Height); $g = [Drawing.Graphics]::FromImage($p); $g.CopyFromScreen(0, 0, 0, 0, $p.Size); $p.Save("$env:RESULTS/leaf.png")
-        $running = @(Get-Process leaf-windows* -ErrorAction Ignore)
-        if (-not $running) { throw 'leaf is not running' }
-        $running | Format-Table Id, Path
-        '@ | Set-Content picture.ps1
     - uses: ./tools/start-test
       with:
         path: files/${{ matrix.artifact }}
@@ -121,8 +108,34 @@ jobs:
         window: 'false'
         expect: ${{ matrix.arch }}
         seconds: '10'
-        script: . ./picture.ps1
-        artifact: leaf-start-${{ matrix.arch }}
+    # The start test runs no script when a program ends by itself, so the full-screen view has its own step
+    - name: Open README.md in the full-screen view, scroll and take pictures
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'
+        New-Item -ItemType Directory pictures | Out-Null
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        function Picture($name) { $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $p = [Drawing.Bitmap]::new($b.Width, $b.Height); $g = [Drawing.Graphics]::FromImage($p); $g.CopyFromScreen(0, 0, 0, 0, $p.Size); $p.Save("$PWD\pictures\$name.png") }
+        Get-Process wsl, WindowsTerminal -ErrorAction Ignore | Stop-Process -Force
+        $app = (Get-Item files/${{ matrix.artifact }}).FullName
+        $window = Start-Process conhost.exe "$app $PWD\README.md" -PassThru
+        Start-Sleep 8
+        Picture start
+        $shell = New-Object -ComObject WScript.Shell
+        "Window in front: $($shell.AppActivate($window.Id))"; Start-Sleep 1
+        $shell.SendKeys('{PGDN}{PGDN}'); Start-Sleep 3
+        Picture scrolled
+        $running = @(Get-Process leaf-windows* -ErrorAction Ignore)
+        if (-not $running) { throw 'leaf is not running' }
+        $running | Format-Table Id, Path
+        $shell.SendKeys('q'); Start-Sleep 3
+        if (Get-Process leaf-windows* -ErrorAction Ignore) { throw 'leaf did not close with q' }
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: leaf-pictures-${{ matrix.arch }}
+        path: pictures
+        retention-days: 5
     - name: Install script with the newest release, which has no Arm64 file
       shell: powershell
       run: |-
@@ -180,3 +193,17 @@ jobs:
         cargo test --no-fail-fast 2>&1 | tee test.log || true
         grep -E '^test .*FAILED|^test result' test.log
         cargo test update
+    # An older version number, so the updater really looks for a newer release. The newest release has no Arm64 file yet.
+    - name: Update from an older version
+      shell: pwsh
+      env:
+        EXPECT: ${{ matrix.os == 'windows-11-arm' && 'Release does not contain asset leaf-windows-arm64.exe' || 'leaf updated from 1.0.0 to' }}
+      run: |-
+        $text = [IO.File]::ReadAllText("$PWD/Cargo.toml") -replace '(?m)^version = "1\.29\.4"', 'version = "1.0.0"'
+        [IO.File]::WriteAllText("$PWD/Cargo.toml", $text)
+        cargo build
+        $answer = (& target/debug/leaf.exe --update 2>&1 | Out-String)
+        $answer
+        & target/debug/leaf.exe --version
+        if (-not $answer.Contains($env:EXPECT)) { throw "Expected: $env:EXPECT" }
+        exit 0
