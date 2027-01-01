@@ -1,4 +1,4 @@
-# Quick version of b6-androidmic.yml for work on the sound test: uses the installers of an earlier run. Publishes nothing.
+# Why did the tone come out 0.45% too high on Arm64 in run 53116167388? Three sound tests for each machine with the installers of that run, and the app's own code with a standstill of the sound output built in. Publishes nothing.
 name: AndroidMic sound test
 'on':
   workflow_dispatch: null
@@ -10,10 +10,12 @@ permissions:
   actions: read
 jobs:
   start:
-    name: Install, start and send sound (${{ matrix.arch }})
+    name: Install, start and send sound (${{ matrix.arch }}, ${{ matrix.try }})
     strategy:
       fail-fast: false
       matrix:
+        arch: [arm64, x64]
+        try: [1, 2, 3]
         include:
         - { os: windows-11-arm, arch: arm64, target: aarch64 }
         - { os: windows-latest, arch: x64, target: x86_64 }
@@ -30,7 +32,7 @@ jobs:
       with:
         name: androidmic-windows
         path: build
-        run-id: 53100815898
+        run-id: 53116167388
         github-token: ${{ github.token }}
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
       with:
@@ -66,11 +68,13 @@ jobs:
           Hide-Window $env:APP_PROCESS_ID
           . "$env:RUNNER_TEMP\wait.ps1"
           python tools/scripts/b6-record.py phone 6 "$env:RESULTS/tone.wav" tone 1000 3
-          if ($LASTEXITCODE) { throw 'The tone did not arrive' }
+          $tone = $LASTEXITCODE
+          'Started during the stream:'; Get-Process | Where-Object { $_.StartTime -gt (Get-Date).AddSeconds(-80) } | Sort-Object StartTime | Format-Table StartTime, ProcessName, CPU
+          if ($tone) { throw 'The tone did not arrive as expected' }
           Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction Ignore | Where-Object DisplayName -Match 'AndroidMic|android-mic' | Format-List DisplayName, DisplayVersion, InstallLocation
           Get-Process android-mic | Format-List Path
           "APP=$env:APP_PATH" >> $env:GITHUB_ENV
-        artifact: androidmic-start-${{ matrix.arch }}
+        artifact: androidmic-start-${{ matrix.arch }}-${{ matrix.try }}
     - name: Noise reduction with both libraries
       shell: pwsh
       run: |-
@@ -94,3 +98,69 @@ jobs:
       if: ${{ !cancelled() }}
       shell: pwsh
       run: Get-ChildItem "$env:LOCALAPPDATA\teamclouday\AndroidMic" -Recurse -Filter *.log | ForEach-Object { $_.FullName; Get-Content $_ -Tail 60 }
+  code:
+    name: Real code with a standstill (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: teamclouday/AndroidMic
+        ref: e2171b11580a5f7f131faa78e7d6c6ae6a8456a2
+        persist-credentials: false
+    # The build of rnnoise2-sys downloads this file for every target and gives up after 30 seconds, but the server is slow at times
+    - name: Get the noise reduction model
+      shell: pwsh
+      run: |-
+        $file = "$env:RUNNER_TEMP\rnnoise_data-0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37.tar.gz"
+        curl.exe -fsSL --retry 8 --retry-all-errors --max-time 900 -o $file https://media.xiph.org/rnnoise/models/rnnoise_data-0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37.tar.gz
+        if ($LASTEXITCODE -or (Get-FileHash $file).Hash -ne '0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37') { throw 'The download failed' }
+        "RNNOISE_MODEL_PATH=$file" >> $env:GITHUB_ENV
+    - name: Tests
+      shell: pwsh
+      working-directory: RustApp
+      run: |-
+        $PSNativeCommandUseErrorActionPreference=$true; $ErrorActionPreference='Stop'
+        choco install protoc -y --no-progress
+        rustup toolchain install stable --profile minimal
+        $file = "$PWD\src\audio\playout.rs"
+        $mark = "    #[test]`n    fn trend_finds_the_rate()"
+        $text = [IO.File]::ReadAllText($file).Replace("`r`n", "`n")
+        if (-not $text.Contains($mark)) { throw 'The place for the test is missing' }
+        $more = @'
+            #[test]
+            fn playback_standstill() {
+                for standstill in [0.0, 0.3] {
+                    let (mut writer, reader) = channel(SR as usize * 2);
+                    let clock = writer.clock.clone();
+                    let mut playout = Playout::new(reader, 1, SR, Duration::from_millis(100));
+                    let (mut t, mut n, mut waiting) = (0.0f64, 0usize, standstill);
+                    let mut buf = [0.0f32; 480];
+                    while t < 102.5 {
+                        if t >= 57.5 {
+                            t += waiting;
+                            waiting = 0.0;
+                        }
+                        while 26.5 + (n + 1) as f64 * 0.01 <= t {
+                            n += 1;
+                            for _ in 0..480 {
+                                let _ = writer.producer.push(0.1);
+                            }
+                            clock.fake_now.store(((26.5 + n as f64 * 0.01) * 1e9) as u64, Ordering::Relaxed);
+                            writer.commit(480);
+                        }
+                        clock.fake_now.store((t * 1e9) as u64, Ordering::Relaxed);
+                        playout.fill(&mut buf);
+                        t += 0.01;
+                    }
+                    println!("RESULT {}: {:.0} ms standstill, a 1000 Hz tone is played at {:.3} Hz", std::env::consts::ARCH, standstill * 1000.0, playout.ratio * 1000.0);
+                }
+            }
+
+        '@
+        [IO.File]::WriteAllText($file, $text.Replace($mark, $more.Replace("`r`n", "`n") + "`n" + $mark))
+        cargo test --locked playout -- --nocapture --test-threads=1

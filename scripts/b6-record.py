@@ -1,7 +1,9 @@
 """Record from the virtual cable and say how loud it is and which tones are in it.
 record.py <seconds> <file.wav> [<expected tone in Hz> <allowed difference>]
 With `phone` as the first word it also acts as the AndroidMic phone app: it connects to the PC app over TCP and sends sound while recording.
-AndroidMic changes the playback speed by up to 2% until it knows the clock of the phone (about 60 s), so the tone is recorded after that.
+AndroidMic adjusts the playback speed by up to 2% (MAX_RATIO_OFFSET in playout.rs) to the clocks of the phone and the sound card. When the sound of a busy
+machine stands still for a moment, it takes that for a slow sound card and plays faster for a while, on every kind of PC. So the whole stream is recorded,
+every standstill is listed, and the tone must be exact without one and within the 2% of the app after one. The last seconds are checked.
 The virtual sound card has its own clock. Its real speed is measured with the clock that also paces the phone, and tones are given in real Hz.
 phone <seconds> <file.wav> tone|voice [<expected tone> <allowed difference>]"""
 import faulthandler, socket, struct, sys, threading, time, wave
@@ -60,10 +62,11 @@ def send(stop, problem):
 stop, problem = threading.Event(), []
 if phone:
     threading.Thread(target=send, args=(stop, problem), daemon=True).start()
-    time.sleep(WARM_UP)
+    time.sleep(0 if kind == 'tone' else WARM_UP)
 hosts = sd.query_hostapis()
 device = next(i for i, d in enumerate(sd.query_devices()) if d['max_input_channels'] and 'CABLE Output' in d['name'] and hosts[d['hostapi']]['name'] == 'Windows WASAPI')
 rate = int(sd.query_devices(device)['default_samplerate'])
+total = seconds + (WARM_UP if kind == 'tone' else 0)
 blocks, times = [], []
 done = threading.Event()
 def keep(data, frames, when, status):
@@ -71,11 +74,11 @@ def keep(data, frames, when, status):
     blocks.append(data[:, 0].copy())
     if status:
         print('Recorder:', status, flush=True)
-    if sum(map(len, blocks)) >= seconds * rate:
+    if len(blocks) * frames >= total * rate:
         raise sd.CallbackStop  # closing a stream that still runs crashed Python on Arm64
 stream = sd.InputStream(rate, device=device, channels=1, dtype='float32', callback=keep, finished_callback=done.set)
 stream.start()
-if not done.wait(seconds + 20):
+if not done.wait(total + 20):
     sys.exit('The recording did not finish')
 stream.close()
 x = np.concatenate(blocks)
@@ -88,6 +91,31 @@ if problem:
 with wave.open(file, 'wb') as w:
     w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
     w.writeframes((np.clip(x, -1, 1) * 32767).astype('<i2').tobytes())
+stops = []
+if kind == 'tone':
+    # the recorder itself stood still: sound is missing compared with the clock
+    behind = (np.array(times) - times[0]) * speed - (ends - ends[0])
+    w = 50
+    for i in range(w, len(behind) - w, w):
+        lost = (behind[i:i + w].min() - behind[i - w:i].min()) / rate
+        if lost > 0.05:
+            stops.append((times[i] - times[0], lost, 'the sound card'))
+    # the app stood still: silence inside the tone
+    n = rate // 200
+    loud = np.sqrt(np.mean(x[:len(x) // n * n].reshape(-1, n) ** 2, axis=1)) > 0.05
+    on = np.flatnonzero(loud)
+    for a, b in zip(on, on[1:]):
+        if b - a > 2:
+            stops.append((a * n / rate, (b - a - 1) * n / rate, 'silence from the app'))
+    for at, long, what in sorted(stops):
+        print(f'  {at:5.1f} s: {long * 1000:4.0f} ms {what}')
+    pitch = []
+    for a in range(0, len(x) - rate * 2 + 1, rate * 2):
+        part = x[a:a + rate * 2]
+        up = np.flatnonzero((part[:-1] < 0) & (part[1:] >= 0))
+        pitch.append(f'{speed / np.median(np.diff(up)) if len(up) < 9 else (len(up) - 1) / (up[-1] - up[0]) * speed:.0f}')
+    print('Pitch every 2 s:', ' '.join(pitch))
+    x = x[-int(seconds * rate):]
 rms = float(np.sqrt(np.mean(x ** 2)))
 spectrum = np.abs(np.fft.rfft(x * np.hanning(len(x))))
 freqs = np.fft.rfftfreq(len(x), 1 / speed)
@@ -101,5 +129,8 @@ if rms < 0.001:
     sys.exit('Nothing was heard')
 if args:
     want, limit = map(float, args)
+    if stops:
+        limit = want * 0.02
+    print(f'{len(stops)} standstills, so {limit:.0f} Hz difference are allowed')
     if abs(peak - want) > limit or share < 0.9:
         sys.exit(f'Expected a clean {want} Hz tone')

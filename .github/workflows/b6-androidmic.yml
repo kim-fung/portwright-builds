@@ -118,7 +118,9 @@ jobs:
           Hide-Window $env:APP_PROCESS_ID
           . "$env:RUNNER_TEMP\wait.ps1"
           python tools/scripts/b6-record.py phone 6 "$env:RESULTS/tone.wav" tone 1000 3
-          if ($LASTEXITCODE) { throw 'The tone did not arrive' }
+          $tone = $LASTEXITCODE
+          'Started during the stream:'; Get-Process | Where-Object { $_.StartTime -gt (Get-Date).AddSeconds(-80) } | Sort-Object StartTime | Format-Table StartTime, ProcessName, CPU
+          if ($tone) { throw 'The tone did not arrive as expected' }
           Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction Ignore | Where-Object DisplayName -Match 'AndroidMic|android-mic' | Format-List DisplayName, DisplayVersion, InstallLocation
           Get-Process android-mic | Format-List Path
           "APP=$env:APP_PATH" >> $env:GITHUB_ENV
