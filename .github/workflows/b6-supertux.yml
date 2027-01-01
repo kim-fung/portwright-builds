@@ -199,9 +199,11 @@ jobs:
             $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\pictures\$name.png"); $g.Dispose(); $b.Dispose()
           }
           function Key($key, $up) { [W.K]::keybd_event($key, [W.K]::MapVirtualKey($key, 0), ($key -eq 0x27 ? 1 : 0) + ($up ? 2 : 0), [UIntPtr]::Zero) }
-          $level = Get-ChildItem $root -Recurse -Filter welcome_antarctica.stl | Select-Object -First 1
-          "Level: $($level.FullName)"
-          $game = Start-Process $root\bin\supertux2.exe -ArgumentList '--window', '--geometry', '800x600', '--show-fps', '--show-pos', '--userdir', "$PWD\user", "`"$($level.FullName)`"" -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+          # The game keeps its messages in files
+          $logs = "$env:APPDATA\SuperTux\supertux2"
+          $level = 'levels/world1/welcome_antarctica.stl'
+          if (!(Test-Path "$root\data\$level")) { throw "No $level" }
+          $game = Start-Process $root\bin\supertux2.exe -ArgumentList '--window', '--geometry', '800x600', '--show-fps', '--show-pos', '--userdir', "$PWD\user", $level -PassThru
           Start-Sleep 25
           "Window in front: $((New-Object -ComObject WScript.Shell).AppActivate($game.Id))"
           Start-Sleep 2
@@ -213,7 +215,7 @@ jobs:
           Start-Sleep 2
           Save-Picture '3-stopped'
           if ($game.HasExited) { "The game ended with code $($game.ExitCode)"; $failed = $true } else { Stop-Process $game }
-          Get-Content out.txt, err.txt | Select-Object -Last 40
+          Get-Content $logs\console.out, $logs\console.err | Select-Object -Last 40
           if ($failed) { exit 1 }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
