@@ -152,11 +152,11 @@ jobs:
         cd typescript
         npm run lint:ci
         npm run generate
+        cp -r dist ../npm-after
         npm test
-        mv dist ../npm-after
     - name: Compare every file
       run: |-
-        (cd npm-after && find . -type f -not -path '*/node_modules/*' | sort | xargs sha256sum)
+        (cd npm-after && find . -type f | sort | xargs sha256sum)
         ls npm-after/@dbmate
         diff -r npm-before npm-after
         echo 'No difference'

@@ -1,0 +1,51 @@
+# Repeats one of Kopia's own tests, in which four writers write the same file at once, to see whether "Access is denied" comes from Arm64. Publishes nothing.
+name: Kopia, parallel writes on Windows
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b7-kopia-rename.yml
+permissions:
+  contents: read
+jobs:
+  repeat:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { name: Arm64 on Arm64, os: windows-11-arm, goarch: arm64 }
+        - { name: x64 on Arm64, os: windows-11-arm, goarch: amd64 }
+        - { name: x64 on x64, os: windows-latest, goarch: amd64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: kopia/kopia
+        ref: 3d1d8ae53ab25c1983153a58048f4b6d6b1be736
+        persist-credentials: false
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+    - name: Repeat the test 150 times, alone and while the processor is busy
+      shell: bash
+      working-directory: repo/blob/filesystem
+      env:
+        GOARCH: ${{ matrix.goarch }}
+      run: |-
+        go test -tags testing -c -o fs.test.exe .
+        file fs.test.exe
+        nproc
+        round() {
+          bad=0
+          for i in $(seq 150); do
+            if ! timeout 120 ./fs.test.exe -test.run '^TestFileStorage$' > "log-$1-$i.txt" 2>&1; then bad=$((bad+1)); fi
+          done
+          echo "$1: $bad of 150 runs failed, 'Access is denied' in the logs: $(cat log-$1-*.txt | grep -c 'got error rename')"
+          cat log-$1-*.txt | grep -E '^ +--- FAIL' | sort | uniq -c | sort -rn | head -5
+        }
+        round alone
+        for n in $(seq $(nproc)); do (while :; do :; done) & done
+        round busy
+        kill $(jobs -p)
