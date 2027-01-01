@@ -164,9 +164,15 @@ jobs:
         Copy-Item "$dir\opengl32sw.dll" "$dir\opengl32.dll"
         $p = Start-Process "$dir\rssguard.exe" -PassThru
         if ($p.WaitForExit(40000)) { 'x64 app closed by itself: 0x{0:X8}' -f $p.ExitCode } else { 'x64 app runs'; [void]$p.CloseMainWindow(); Start-Sleep 5; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
-        Get-Process rssguard -ErrorAction SilentlyContinue | Stop-Process -Force
-        Remove-Item "$dir\opengl32.dll"
-        Start-Sleep 3
+        # The installer needs the app and its helper processes to be gone.
+        foreach ($i in 1..20) {
+          $open = Get-Process rssguard, QtWebEngineProcess -ErrorAction SilentlyContinue
+          Remove-Item "$dir\opengl32.dll" -ErrorAction SilentlyContinue
+          if (!$open -and !(Test-Path "$dir\opengl32.dll")) { break }
+          $open | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep 2
+        }
+        if (Test-Path "$dir\opengl32.dll") { throw 'The x64 app is still open.' }
         $data = Get-ChildItem $dir -Directory -Filter 'data*' | Select-Object -First 1 -Expand FullName
         if (!$data) { throw 'The x64 app wrote no data.' }
         Set-Content "$data\pw-marker.txt" kept

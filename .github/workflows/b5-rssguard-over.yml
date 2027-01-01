@@ -1,0 +1,206 @@
+# Tries the installation of Arm64 over x64 with the builds of an earlier run. Publishes nothing.
+name: b5-rssguard-over
+run-name: 'RSS Guard on Windows Arm64: installed over x64'
+'on':
+  workflow_dispatch: null
+permissions:
+  contents: read
+jobs:
+  start:
+    name: start ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - name: arm64-over-x64
+          os: windows-11-arm
+          expect: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      if: matrix.name != 'x64-released'
+      with:
+        name: rssguard-${{ matrix.name == 'arm64-over-x64' && 'arm64-web' || matrix.name }}
+        path: pkg
+        run-id: '53085799355'
+        github-token: ${{ github.token }}
+    - name: Download the released x64 version
+      if: matrix.name == 'x64-released'
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: gh release download 5.3.1 -R martinrotter/rssguard -D pkg -p 'rssguard-5.3.1-web-qt6-win10.*'
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        7z x (Get-Item pkg/*.7z).FullName -oportable | Select-Object -Last 3
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        python -m portwright inspect portable
+        exit 0
+    - name: Install the released x64 version, use it, and install the Arm64 version over it
+      if: matrix.name == 'arm64-over-x64'
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        $dir = 'C:\RSS Guard 5'
+        $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\RSS Guard 5', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RSS Guard 5'
+        function Show-Install($when) {
+          $b = [IO.File]::ReadAllBytes("$dir\rssguard.exe"); $m = [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4)
+          $script:machine = '{0:X4}' -f $m
+          "${when}: rssguard.exe machine $machine, installed version $((Get-ItemProperty $key -ErrorAction SilentlyContinue).DisplayVersion)"
+        }
+        gh release download 5.3.1 -R martinrotter/rssguard -D x64 -p 'rssguard-5.3.1-web-qt6-win10.exe'
+        $p = Start-Process (Get-Item x64/*.exe).FullName -ArgumentList '/S' -Wait -PassThru
+        "x64 installer: exit code $($p.ExitCode)"; Show-Install 'Before'
+        if ($machine -ne '8664') { throw 'The x64 version is not installed.' }
+        Copy-Item "$dir\opengl32sw.dll" "$dir\opengl32.dll"
+        $p = Start-Process "$dir\rssguard.exe" -PassThru
+        if ($p.WaitForExit(40000)) { 'x64 app closed by itself: 0x{0:X8}' -f $p.ExitCode } else { 'x64 app runs'; [void]$p.CloseMainWindow(); Start-Sleep 5; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+        # The installer needs the app and its helper processes to be gone.
+        foreach ($i in 1..20) {
+          $open = Get-Process rssguard, QtWebEngineProcess -ErrorAction SilentlyContinue
+          Remove-Item "$dir\opengl32.dll" -ErrorAction SilentlyContinue
+          if (!$open -and !(Test-Path "$dir\opengl32.dll")) { break }
+          $open | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep 2
+        }
+        if (Test-Path "$dir\opengl32.dll") { throw 'The x64 app is still open.' }
+        $data = Get-ChildItem $dir -Directory -Filter 'data*' | Select-Object -First 1 -Expand FullName
+        if (!$data) { throw 'The x64 app wrote no data.' }
+        Set-Content "$data\pw-marker.txt" kept
+        $before = (Get-ChildItem $data -Recurse -File -Include *.ini, *.db).FullName; $before
+        $p = Start-Process (Get-Item pkg/*.exe).FullName -ArgumentList '/S' -Wait -PassThru
+        "Arm64 installer: exit code $($p.ExitCode)"; Show-Install 'After'
+        if ($p.ExitCode -or $machine -ne 'AA64') { throw 'The Arm64 version is not installed.' }
+        foreach ($f in @("$data\pw-marker.txt") + $before) { if (!(Test-Path $f)) { throw "Lost: $f" } }
+        'The data of the x64 version is still there.'
+        $new = Get-ChildItem portable -Recurse -File | ForEach-Object { $_.FullName.Substring((Get-Item portable).FullName.Length) }
+        $left = Get-ChildItem $dir -Recurse -File | Where-Object { !$_.FullName.StartsWith($data) } | ForEach-Object { $_.FullName.Substring($dir.Length) } | Where-Object { $_ -notin $new }
+        "Files that are not in the Arm64 package: $($left -join ', ')"
+        if ($left | Where-Object { $_ -like '*.dll' }) { throw 'x64 files were left.' }
+    - name: Start the Arm64 version that was installed over x64
+      if: matrix.name == 'arm64-over-x64'
+      uses: ./pw-tools/start-test
+      with:
+        path: C:\RSS Guard 5
+        main: rssguard.exe
+        window: 'true'
+        seconds: '40'
+        expect: arm64
+        artifact: rssguard-${{ matrix.name }}-installer
+    - name: Start the installed app
+      if: matrix.expect == 'arm64' && matrix.name != 'arm64-over-x64'
+      uses: ./pw-tools/start-test
+      with:
+        path: pkg/*.exe
+        main: rssguard.exe
+        window: 'true'
+        seconds: '40'
+        expect: arm64
+        artifact: rssguard-${{ matrix.name }}-installer
+    # The x64 app asks for desktop OpenGL, which this machine has no driver for. Its packages contain a software version.
+    - name: Start x64 without OpenGL driver, for information
+      if: matrix.expect == 'x64'
+      shell: pwsh
+      run: |-
+        $p = Start-Process portable/rssguard.exe -ArgumentList '-d','C:\rssplain' -PassThru
+        if ($p.WaitForExit(40000)) { 'Closed by itself: 0x{0:X8}' -f $p.ExitCode } else { 'Still running after 40 seconds'; $p.Kill() }
+        Copy-Item portable/opengl32sw.dll portable/opengl32.dll
+        Start-Process (Get-Item pkg/*.exe).FullName -ArgumentList '/S' -Wait
+        Copy-Item portable/opengl32sw.dll 'C:\RSS Guard 5\opengl32.dll'
+        exit 0
+    - name: Start the installed app with software OpenGL
+      if: matrix.expect == 'x64'
+      uses: ./pw-tools/start-test
+      with:
+        path: C:\RSS Guard 5
+        main: rssguard.exe
+        window: 'true'
+        seconds: '40'
+        expect: x64
+        artifact: rssguard-${{ matrix.name }}-installer
+    - name: Start with existing MariaDB settings
+      if: matrix.name == 'arm64-web' || matrix.name == 'x64-web'
+      shell: pwsh
+      run: |-
+        foreach ($driver in 'QSQLITE', 'QMYSQL') {
+          $d = "C:\rss-$driver"
+          New-Item "$d\config" -ItemType Directory | Out-Null
+          Set-Content "$d\config\config.ini" "[database]`ndatabase_driver=$driver"
+          $p = Start-Process portable/rssguard.exe -ArgumentList '-d', $d, '-g', '-l', "$d\log.txt" -PassThru
+          $closed = $p.WaitForExit(40000)
+          if ($closed) { "${driver}: closed by itself, 0x{0:X8}" -f $p.ExitCode } else { "${driver}: runs"; $p.Kill(); $p.WaitForExit() }
+          Get-Content "$d\log.txt" -ErrorAction SilentlyContinue | Select-String 'DB driver|Failed to reach' | ForEach-Object Line
+          if ($closed -ne ($driver -eq 'QMYSQL' -and '${{ matrix.expect }}' -eq 'arm64')) { throw 'Not the expected result.' }
+        }
+    - name: Prepare feeds
+      if: ${{ !cancelled() && matrix.name != 'x64-released' && matrix.name != 'arm64-over-x64' }}
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        $p = Start-Process portable/rssguard.exe -ArgumentList '-d','C:\rssdata' -PassThru
+        Start-Sleep 25
+        [void]$p.CloseMainWindow(); Start-Sleep 5
+        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+        python pw-tools/scripts/rssguard_feeds.py
+        $arch = '${{ matrix.expect == 'arm64' && 'winarm64' || 'win64' }}'
+        gh release download latest -R BtbN/FFmpeg-Builds -p "ffmpeg-master-latest-$arch-lgpl.zip" -O ff.zip
+        7z e ff.zip -off ffmpeg.exe -r | Select-Object -Last 2
+        ./ff/ffmpeg.exe -hide_banner -loglevel error -f lavfi -i testsrc2=size=640x360:rate=25:duration=60 -f lavfi -i sine=duration=60 -c:v mpeg4 -q:v 3 -c:a aac -movflags +faststart C:\rssfeed\test.mp4
+        Get-Item C:\rssfeed\*
+        Start-Process python -ArgumentList 'pw-tools/scripts/rssguard_feeds.py','serve' -WindowStyle Hidden
+    - name: Read feeds and play a video with the portable app
+      if: ${{ !cancelled() && matrix.name != 'x64-released' && matrix.name != 'arm64-over-x64' }}
+      uses: ./pw-tools/start-test
+      with:
+        path: portable
+        main: rssguard.exe
+        arguments: -d C:\rssdata -g -l C:\rssdata\log.txt
+        window: 'true'
+        seconds: '60'
+        expect: ${{ matrix.expect }}
+        artifact: rssguard-${{ matrix.name }}-feeds
+        script: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Save-Screen($name) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("$env:RESULTS\$name.png")
+          }
+          Add-Type -Namespace Win -Name Input -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, System.IntPtr e);'
+          # GitHub's Arm64 machine opens a window about WSL that covers the app.
+          function Close-Wsl { if ('${{ matrix.expect }}' -eq 'arm64') { Get-Process WindowsTerminal, wsl -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1 } }
+          $shell = New-Object -ComObject WScript.Shell
+          Close-Wsl
+          # The first article in the list.
+          [void][Win.Input]::SetCursorPos(560, 159); Start-Sleep -Milliseconds 300
+          [Win.Input]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [Win.Input]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+          Start-Sleep 8
+          Close-Wsl
+          Save-Screen article
+          $shell.SendKeys('^k'); Start-Sleep -Milliseconds 300
+          $shell.SendKeys('a'); Start-Sleep -Milliseconds 300
+          $shell.SendKeys('p')
+          Start-Sleep 10
+          Close-Wsl
+          Save-Screen video-1
+          Start-Sleep 4
+          Save-Screen video-2
+          python "$env:GITHUB_WORKSPACE\pw-tools\scripts\rssguard_feeds.py" check
+          if ($LASTEXITCODE) { throw 'The feeds were not read, or the article or the video was not opened.' }
+    - name: Log of the app
+      if: ${{ !cancelled() && matrix.name != 'x64-released' && matrix.name != 'arm64-over-x64' }}
+      shell: pwsh
+      run: |-
+        Get-Content C:\rssdata\log.txt | Select-String -Pattern 'OpenSSL|backend|ICU|error|critical|warning|media|player|sql' | Select-Object -First 100 | ForEach-Object Line
