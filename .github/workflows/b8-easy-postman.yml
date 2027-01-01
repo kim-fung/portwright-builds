@@ -1,0 +1,501 @@
+# Builds EasyPostman's portable version from a pinned commit with the change in patches/, with the steps of its release workflow. Sends the project's own example request to a small server on the same machine, with the app and with its MCP program, and asks the released version which file its updater would take. Publishes nothing.
+name: EasyPostman on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-easy-postman.yml
+permissions:
+  contents: read
+env:
+  JAVA_VERSION: '17'
+  JAVA_DISTRIBUTION: jetbrains
+  JLINK_MODULES: java.base,java.desktop,java.logging,jdk.unsupported,java.naming,java.net.http,jdk.httpserver,java.prefs,java.sql,java.security.sasl,java.security.jgss,jdk.crypto.ec,java.management,java.management.rmi,jdk.crypto.cryptoki
+  JAVA_OPTIONS_COMMON: -Xms256m|-Xmx1g|-XX:MaxMetaspaceSize=256m|-XX:MetaspaceSize=128m|-XX:MaxDirectMemorySize=256m|-XX:+UseG1GC|-XX:MaxGCPauseMillis=200|-XX:InitiatingHeapOccupancyPercent=45|-XX:+UseStringDeduplication|-XX:+HeapDumpOnOutOfMemoryError|-XX:HeapDumpPath=./dumps|-Dfile.encoding=UTF-8|-Dswing.aatext=true|-Dhttp.keepAlive=true
+  JAVA_OPTIONS_WINDOWS: -Djavax.accessibility.assistive_technologies=
+  JAVA_OPTIONS_MACOS: -Dsun.java2d.metal=false|-Dapple.awt.application.appearance=system|--add-opens java.desktop/java.awt=ALL-UNNAMED|--add-opens java.desktop/sun.lwawt=ALL-UNNAMED|--add-opens java.desktop/sun.lwawt.macosx=ALL-UNNAMED|--add-exports java.desktop/com.apple.eawt=ALL-UNNAMED
+  JAVA_OPTIONS_LINUX: -Dawt.useSystemAAFontSettings=on|--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED
+jobs:
+  get-version:
+    name: version, JAR and updater
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.extract_version.outputs.version }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: lakernote/easy-postman
+        ref: 7f08a9a76d32a038378af4ae318568fe8b2056f5
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/easy-postman.patch
+        git diff --stat
+    - name: Setup Java
+      uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6
+      with:
+        distribution: ${{ env.JAVA_DISTRIBUTION }}
+        java-version: ${{ env.JAVA_VERSION }}
+        check-latest: false
+    - name: Extract version
+      id: extract_version
+      run: |
+        VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout)
+        echo "Version: $VERSION"
+        echo "version=$VERSION" >> $GITHUB_OUTPUT
+    - name: Tests of the updater
+      run: mvn -B test -pl easy-postman-platform -am -Dtest='PlatformDownloadUrlResolverTest,AssetFinderTest,FallbackDownloadUrlResolverTest' -Dsurefire.failIfNoSpecifiedTests=false
+    - name: Build with Maven
+      run: mvn -B clean package -DskipTests
+    - name: Upload JAR for reuse
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: app-jar
+        path: easy-postman-app/target/easy-postman-${{ steps.extract_version.outputs.version }}.jar
+        retention-days: 1
+    - name: Ask the released 6.3.13 and the new version which file they would download
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        gh release download v6.3.13 -R lakernote/easy-postman -p easy-postman-6.3.13.jar -O old.jar
+        gh api repos/lakernote/easy-postman/releases/tags/v6.3.13 --jq '.assets + [{name: "EasyPostman-6.3.13-windows-arm64.zip", browser_download_url: "https://github.com/lakernote/easy-postman/releases/download/v6.3.13/EasyPostman-6.3.13-windows-arm64.zip"}] | sort_by(.name | ascii_downcase)' > files.json
+        jq -r '.[].name' files.json
+        cat > Ask.java <<'END'
+        import java.nio.file.*;
+        public class Ask {
+          public static void main(String[] a) throws Exception {
+            var files = cn.hutool.json.JSONUtil.parseArray(Files.readString(Path.of("files.json")));
+            System.setProperty("os.name", "Windows 11");
+            for (String arch : new String[] {"amd64", "aarch64"}) for (String portable : new String[] {"true", "false"}) {
+              System.setProperty("os.arch", arch); System.setProperty("easyPostman.portable", portable);
+              String url = new com.laker.postman.platform.update.asset.PlatformDownloadUrlResolver().resolveDownloadUrl(files);
+              System.out.println("RESULT " + a[0] + " " + arch + " portable=" + portable + ": " + url.substring(url.lastIndexOf('/') + 1));
+            }
+          }
+        }
+        END
+        java -cp old.jar Ask.java released | grep RESULT | tee result.txt
+        java -cp "easy-postman-app/target/easy-postman-${{ steps.extract_version.outputs.version }}.jar" Ask.java new | grep RESULT | tee -a result.txt
+        # No x64 version may get the Arm64 file
+        if grep amd64 result.txt | grep arm64; then exit 1; fi
+        grep -q 'new aarch64 portable=true: EasyPostman-6.3.13-windows-arm64.zip' result.txt
+  build-arm64:
+    name: build, send requests and start (arm64)
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    needs:
+    - get-version
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: lakernote/easy-postman
+        ref: 7f08a9a76d32a038378af4ae318568fe8b2056f5
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/easy-postman.patch
+        git diff --stat
+    - name: Setup Java
+      uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6
+      with:
+        distribution: ${{ env.JAVA_DISTRIBUTION }}
+        java-version: ${{ env.JAVA_VERSION }}
+        check-latest: false
+    - name: Download Fat JAR
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      with:
+        name: app-jar
+        path: target
+    - name: Create runtime with jlink
+      shell: pwsh
+      run: |
+        $runtimeDir = "target\runtime"
+        if (Test-Path $runtimeDir) { Remove-Item -Recurse -Force $runtimeDir }
+
+        jlink `
+          --add-modules "$env:JLINK_MODULES,jdk.crypto.mscapi" `
+          --strip-java-debug-attributes `
+          --strip-native-commands `
+          --strip-debug `
+          --no-header-files `
+          --no-man-pages `
+          --compress=2 `
+          --verbose `
+          --output $runtimeDir
+
+        # 验证 JRE 大小
+        $size = (Get-ChildItem -Path $runtimeDir -Recurse | Measure-Object -Property Length -Sum).Sum / 1MB
+        Write-Host "✅ JRE 创建成功，大小: $([math]::Round($size, 2)) MB"
+    - name: Prepare dist-input
+      shell: pwsh
+      run: |
+        $version = "${{ needs.get-version.outputs.version }}"
+        $jarNameWithVersion = "easy-postman-$version.jar"
+        $jarName = "easy-postman.jar"
+
+        $distInputDir = "target\dist-input"
+        if (Test-Path $distInputDir) { Remove-Item -Recurse -Force $distInputDir }
+        New-Item -ItemType Directory -Path $distInputDir | Out-Null
+        Copy-Item "target\$jarNameWithVersion" -Destination "$distInputDir\$jarName"
+    - name: Create app-image with jpackage
+      shell: pwsh
+      run: |
+        $version = "${{ needs.get-version.outputs.version }}"
+        $jarName = "easy-postman.jar"
+        $appImageDir = "target\app-image"
+
+        if (Test-Path $appImageDir) { Remove-Item -Recurse -Force $appImageDir }
+
+        # 解析通用 Java 选项
+        $javaOptsCommon = $env:JAVA_OPTIONS_COMMON -split '\|'
+        # 解析 Windows 特定选项
+        $javaOptsWindows = $env:JAVA_OPTIONS_WINDOWS -split '\|'
+
+        # 构建 jpackage 参数列表
+        $jpackageArgs = @(
+          '--type', 'app-image',
+          '--input', 'target\dist-input',
+          '--main-jar', $jarName,
+          '--main-class', 'com.laker.postman.App',
+          '--add-launcher', 'EasyPostmanMCP=build\easy-postman-mcp-launcher.properties',
+          '--runtime-image', 'target\runtime',
+          '--dest', 'target',
+          '--icon', 'assets\win\EasyPostman.ico',
+          '--name', 'EasyPostman',
+          '--app-version', $version,
+          '--vendor', 'Laker',
+          '--copyright', '© 2025 Laker'
+        )
+
+        # 添加通用 Java 选项
+        foreach ($opt in $javaOptsCommon) {
+          $jpackageArgs += '--java-options'
+          $jpackageArgs += $opt
+        }
+
+        # 添加 Windows 特定选项
+        foreach ($opt in $javaOptsWindows) {
+          if ($opt -ne '') {
+            $jpackageArgs += '--java-options'
+            $jpackageArgs += $opt
+          }
+        }
+
+        # 执行 jpackage
+        & jpackage @jpackageArgs
+
+        if (-not (Test-Path "target\EasyPostman\EasyPostmanMCP.exe")) {
+          throw "MCP launcher was not created"
+        }
+    - name: Package portable version
+      shell: pwsh
+      run: |
+        $version = "${{ needs.get-version.outputs.version }}"
+        $appImageDir = "target\EasyPostman"
+        $zipName = "EasyPostman-$version-windows-arm64.zip"
+
+        if (-not (Test-Path "dist")) { New-Item -ItemType Directory -Path "dist" | Out-Null }
+
+        # 创建 .portable 标识文件，用于运行时检测便携版
+        $portableMarker = Join-Path $appImageDir ".portable"
+        "This is a portable version" | Out-File -FilePath $portableMarker -Encoding UTF8
+        Write-Host "Created .portable marker file"
+
+        # 压缩为 ZIP
+        Compress-Archive -Path $appImageDir -DestinationPath "dist\$zipName" -Force
+
+        Write-Host "✅ Created portable version: $zipName"
+    - name: Upload as Artifact
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: EasyPostman-Windows-ARM64-Portable
+        path: dist/*-windows-arm64.zip
+        retention-days: 3
+    - name: Look at the files
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference = 'Stop'
+        $zip = (Get-Item "dist\EasyPostman-${{ needs.get-version.outputs.version }}-windows-arm64.zip"); "$($zip.Name) $($zip.Length)"
+        Expand-Archive $zip C:\ep
+        $all = Get-ChildItem C:\ep -Recurse -Include *.exe, *.dll | ForEach-Object { $b = [IO.File]::ReadAllBytes($_); [pscustomobject]@{ Machine = '{0:X4}' -f [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4); File = $_.FullName.Substring(6) } }
+        $all | Group-Object Machine | Format-Table Count, Name
+        if ($all | Where-Object Machine -ne 'AA64') { throw 'A file for another processor' }
+        'DLLs in the JAR:'; tar -tf C:\ep\EasyPostman\app\easy-postman.jar | Select-String '\.(dll|so|dylib)$'
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect C:\ep
+        exit 0
+    - name: Start a small web server on this machine
+      shell: pwsh
+      run: |-
+        'import http.server, json, urllib.parse
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                u = urllib.parse.urlparse(self.path)
+                b = json.dumps({"args": urllib.parse.parse_qs(u.query), "path": u.path}).encode()
+                self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+            def log_message(self, *a): pass
+        http.server.ThreadingHTTPServer(("127.0.0.1", 8099), H).serve_forever()' > "$env:RUNNER_TEMP\server.py"
+        Start-Process python "$env:RUNNER_TEMP\server.py" -WindowStyle Hidden; Start-Sleep 4
+        (Invoke-WebRequest 'http://127.0.0.1:8099/get?source=test').Content
+        # The project's own example workspace, with the local server instead of a public one
+        Copy-Item docs\examples\collection-cli C:\ws -Recurse
+        (Get-Content C:\ws\environments.json -Raw) -replace 'https?://[^"]+', 'http://127.0.0.1:8099' | Set-Content C:\ws\environments.json
+        Get-Content C:\ws\environments.json
+    - name: Send the request of the example with the packaged app
+      shell: pwsh
+      timeout-minutes: 5
+      run: |-
+        $ErrorActionPreference = 'Stop'
+        $p = Start-Process C:\ep\EasyPostman\EasyPostman.exe 'collection run C:\ws --out C:\report.json' -PassThru -RedirectStandardOutput C:\run.txt -RedirectStandardError C:\run-err.txt
+        $null = $p.Handle
+        if (-not $p.WaitForExit(180000)) { throw 'It did not end' }
+        "Exit code $($p.ExitCode)"; Get-Content C:\run.txt, C:\run-err.txt
+        $text = Get-Content C:\report.json -Raw; $text
+        if ($p.ExitCode -or $text -notmatch 'collection-get-example|GET example') { throw 'The request or its tests failed' }
+    - name: Send the same request through the MCP program
+      shell: python
+      timeout-minutes: 5
+      run: |-
+        import json, os, subprocess, sys, threading
+        p = subprocess.Popen([r'C:\ep\EasyPostman\EasyPostmanMCP.exe', r'C:\ws'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding='utf-8')
+        threading.Timer(200, p.kill).start()
+        def send(m): p.stdin.write(json.dumps({'jsonrpc': '2.0', **m}) + '\n'); p.stdin.flush()
+        def ask(i, method, params):
+            send({'id': i, 'method': method, 'params': params})
+            for line in p.stdout:
+                if line.startswith('{') and json.loads(line).get('id') == i: print(line[:3000]); return json.loads(line)
+            sys.exit('No answer')
+        ask(1, 'initialize', {'protocolVersion': '2024-11-05', 'capabilities': {}, 'clientInfo': {'name': 'test', 'version': '1'}})
+        send({'method': 'notifications/initialized'})
+        tools = ask(2, 'tools/list', {})['result']['tools']; assert len(tools) == 6, tools
+        r = ask(3, 'tools/call', {'name': 'run_request', 'arguments': {'requestId': 'collection-get-example'}})
+        assert not r['result'].get('isError') and 'collection-cli' in json.dumps(r), r
+        p.stdin.close(); print('Exit code', p.wait(60)); sys.stdout.flush()
+        os._exit(0)
+    - name: Start the app
+      uses: ./pw/start-test
+      with:
+        path: dist/EasyPostman-*-windows-arm64.zip
+        main: EasyPostman.exe
+        window: 'true'
+        seconds: '40'
+        expect: arm64
+        artifact: easy-postman-start-arm64
+  build-x64:
+    name: build, send requests and start (x64)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    needs:
+    - get-version
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: lakernote/easy-postman
+        ref: 7f08a9a76d32a038378af4ae318568fe8b2056f5
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/easy-postman.patch
+        git diff --stat
+    - name: Setup Java
+      uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6
+      with:
+        distribution: ${{ env.JAVA_DISTRIBUTION }}
+        java-version: ${{ env.JAVA_VERSION }}
+        check-latest: false
+    - name: Download Fat JAR
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      with:
+        name: app-jar
+        path: target
+    - name: Create runtime with jlink
+      shell: pwsh
+      run: |
+        $runtimeDir = "target\runtime"
+        if (Test-Path $runtimeDir) { Remove-Item -Recurse -Force $runtimeDir }
+
+        jlink `
+          --add-modules "$env:JLINK_MODULES,jdk.crypto.mscapi" `
+          --strip-java-debug-attributes `
+          --strip-native-commands `
+          --strip-debug `
+          --no-header-files `
+          --no-man-pages `
+          --compress=2 `
+          --verbose `
+          --output $runtimeDir
+
+        # 验证 JRE 大小
+        $size = (Get-ChildItem -Path $runtimeDir -Recurse | Measure-Object -Property Length -Sum).Sum / 1MB
+        Write-Host "✅ JRE 创建成功，大小: $([math]::Round($size, 2)) MB"
+    - name: Prepare dist-input
+      shell: pwsh
+      run: |
+        $version = "${{ needs.get-version.outputs.version }}"
+        $jarNameWithVersion = "easy-postman-$version.jar"
+        $jarName = "easy-postman.jar"
+
+        $distInputDir = "target\dist-input"
+        if (Test-Path $distInputDir) { Remove-Item -Recurse -Force $distInputDir }
+        New-Item -ItemType Directory -Path $distInputDir | Out-Null
+        Copy-Item "target\$jarNameWithVersion" -Destination "$distInputDir\$jarName"
+    - name: Create app-image with jpackage
+      shell: pwsh
+      run: |
+        $version = "${{ needs.get-version.outputs.version }}"
+        $jarName = "easy-postman.jar"
+        $appImageDir = "target\app-image"
+
+        if (Test-Path $appImageDir) { Remove-Item -Recurse -Force $appImageDir }
+
+        # 解析通用 Java 选项
+        $javaOptsCommon = $env:JAVA_OPTIONS_COMMON -split '\|'
+        # 解析 Windows 特定选项
+        $javaOptsWindows = $env:JAVA_OPTIONS_WINDOWS -split '\|'
+
+        # 构建 jpackage 参数列表
+        $jpackageArgs = @(
+          '--type', 'app-image',
+          '--input', 'target\dist-input',
+          '--main-jar', $jarName,
+          '--main-class', 'com.laker.postman.App',
+          '--add-launcher', 'EasyPostmanMCP=build\easy-postman-mcp-launcher.properties',
+          '--runtime-image', 'target\runtime',
+          '--dest', 'target',
+          '--icon', 'assets\win\EasyPostman.ico',
+          '--name', 'EasyPostman',
+          '--app-version', $version,
+          '--vendor', 'Laker',
+          '--copyright', '© 2025 Laker'
+        )
+
+        # 添加通用 Java 选项
+        foreach ($opt in $javaOptsCommon) {
+          $jpackageArgs += '--java-options'
+          $jpackageArgs += $opt
+        }
+
+        # 添加 Windows 特定选项
+        foreach ($opt in $javaOptsWindows) {
+          if ($opt -ne '') {
+            $jpackageArgs += '--java-options'
+            $jpackageArgs += $opt
+          }
+        }
+
+        # 执行 jpackage
+        & jpackage @jpackageArgs
+
+        if (-not (Test-Path "target\EasyPostman\EasyPostmanMCP.exe")) {
+          throw "MCP launcher was not created"
+        }
+    - name: Package portable version
+      shell: pwsh
+      run: |
+        $version = "${{ needs.get-version.outputs.version }}"
+        $appImageDir = "target\EasyPostman"
+        $zipName = "EasyPostman-$version-windows-x64-portable.zip"
+
+        if (-not (Test-Path "dist")) { New-Item -ItemType Directory -Path "dist" | Out-Null }
+
+        # 创建 .portable 标识文件，用于运行时检测便携版
+        $portableMarker = Join-Path $appImageDir ".portable"
+        "This is a portable version" | Out-File -FilePath $portableMarker -Encoding UTF8
+        Write-Host "Created .portable marker file"
+
+        # 压缩为 ZIP
+        Compress-Archive -Path $appImageDir -DestinationPath "dist\$zipName" -Force
+
+        Write-Host "✅ Created portable version: $zipName"
+    - name: Upload as Artifact
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: EasyPostman-Windows-Portable
+        path: dist/*-portable.zip
+        retention-days: 3
+    - name: Look at the files
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference = 'Stop'
+        $zip = (Get-Item "dist\EasyPostman-${{ needs.get-version.outputs.version }}-windows-x64-portable.zip"); "$($zip.Name) $($zip.Length)"
+        Expand-Archive $zip C:\ep
+        $all = Get-ChildItem C:\ep -Recurse -Include *.exe, *.dll | ForEach-Object { $b = [IO.File]::ReadAllBytes($_); [pscustomobject]@{ Machine = '{0:X4}' -f [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4); File = $_.FullName.Substring(6) } }
+        $all | Group-Object Machine | Format-Table Count, Name
+        if ($all | Where-Object Machine -ne '8664') { throw 'A file for another processor' }
+        'DLLs in the JAR:'; tar -tf C:\ep\EasyPostman\app\easy-postman.jar | Select-String '\.(dll|so|dylib)$'
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect C:\ep
+        exit 0
+    - name: Start a small web server on this machine
+      shell: pwsh
+      run: |-
+        'import http.server, json, urllib.parse
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                u = urllib.parse.urlparse(self.path)
+                b = json.dumps({"args": urllib.parse.parse_qs(u.query), "path": u.path}).encode()
+                self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+            def log_message(self, *a): pass
+        http.server.ThreadingHTTPServer(("127.0.0.1", 8099), H).serve_forever()' > "$env:RUNNER_TEMP\server.py"
+        Start-Process python "$env:RUNNER_TEMP\server.py" -WindowStyle Hidden; Start-Sleep 4
+        (Invoke-WebRequest 'http://127.0.0.1:8099/get?source=test').Content
+        # The project's own example workspace, with the local server instead of a public one
+        Copy-Item docs\examples\collection-cli C:\ws -Recurse
+        (Get-Content C:\ws\environments.json -Raw) -replace 'https?://[^"]+', 'http://127.0.0.1:8099' | Set-Content C:\ws\environments.json
+        Get-Content C:\ws\environments.json
+    - name: Send the request of the example with the packaged app
+      shell: pwsh
+      timeout-minutes: 5
+      run: |-
+        $ErrorActionPreference = 'Stop'
+        $p = Start-Process C:\ep\EasyPostman\EasyPostman.exe 'collection run C:\ws --out C:\report.json' -PassThru -RedirectStandardOutput C:\run.txt -RedirectStandardError C:\run-err.txt
+        $null = $p.Handle
+        if (-not $p.WaitForExit(180000)) { throw 'It did not end' }
+        "Exit code $($p.ExitCode)"; Get-Content C:\run.txt, C:\run-err.txt
+        $text = Get-Content C:\report.json -Raw; $text
+        if ($p.ExitCode -or $text -notmatch 'collection-get-example|GET example') { throw 'The request or its tests failed' }
+    - name: Send the same request through the MCP program
+      shell: python
+      timeout-minutes: 5
+      run: |-
+        import json, os, subprocess, sys, threading
+        p = subprocess.Popen([r'C:\ep\EasyPostman\EasyPostmanMCP.exe', r'C:\ws'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding='utf-8')
+        threading.Timer(200, p.kill).start()
+        def send(m): p.stdin.write(json.dumps({'jsonrpc': '2.0', **m}) + '\n'); p.stdin.flush()
+        def ask(i, method, params):
+            send({'id': i, 'method': method, 'params': params})
+            for line in p.stdout:
+                if line.startswith('{') and json.loads(line).get('id') == i: print(line[:3000]); return json.loads(line)
+            sys.exit('No answer')
+        ask(1, 'initialize', {'protocolVersion': '2024-11-05', 'capabilities': {}, 'clientInfo': {'name': 'test', 'version': '1'}})
+        send({'method': 'notifications/initialized'})
+        tools = ask(2, 'tools/list', {})['result']['tools']; assert len(tools) == 6, tools
+        r = ask(3, 'tools/call', {'name': 'run_request', 'arguments': {'requestId': 'collection-get-example'}})
+        assert not r['result'].get('isError') and 'collection-cli' in json.dumps(r), r
+        p.stdin.close(); print('Exit code', p.wait(60)); sys.stdout.flush()
+        os._exit(0)
+    - name: Start the app
+      uses: ./pw/start-test
+      with:
+        path: dist/EasyPostman-*-windows-x64-portable.zip
+        main: EasyPostman.exe
+        window: 'true'
+        seconds: '40'
+        expect: x64
+        artifact: easy-postman-start-x64

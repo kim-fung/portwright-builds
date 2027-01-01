@@ -1,0 +1,289 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 29e2668c..385b1bd5 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -249,6 +249,144 @@ jobs:
+           retention-days: 7
+ 
+ 
++  # 文件名不能包含 -portable.zip：已发布的 x64 便携版会下载第一个包含该后缀的文件
++  build-windows-arm64-portable:
++    name: Build Windows ARM64 Portable（构建 Windows ARM64 绿色版）
++    runs-on: windows-11-arm
++    timeout-minutes: 30
++    needs: [ get-version, build-jar-artifact ]
++    if: github.event_name != 'release' || startsWith(github.event.release.tag_name || '', 'v')
++
++    steps:
++      - name: Checkout（检出代码）
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++
++      - name: Setup Java（配置 Java）
++        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
++        with:
++          distribution: ${{ env.JAVA_DISTRIBUTION }}
++          java-version: ${{ env.JAVA_VERSION }}
++          check-latest: false
++        env:
++          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
++
++      - name: Download Fat JAR（下载跨平台 Fat JAR）
++        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
++        with:
++          name: app-jar
++          path: target
++
++      - name: Create runtime with jlink（使用 jlink 创建 Windows 精简 JRE）
++        shell: pwsh
++        run: |
++          $runtimeDir = "target\runtime"
++          if (Test-Path $runtimeDir) { Remove-Item -Recurse -Force $runtimeDir }
++          
++          jlink `
++            --add-modules "$env:JLINK_MODULES,jdk.crypto.mscapi" `
++            --strip-java-debug-attributes `
++            --strip-native-commands `
++            --strip-debug `
++            --no-header-files `
++            --no-man-pages `
++            --compress=2 `
++            --verbose `
++            --output $runtimeDir
++          
++          # 验证 JRE 大小
++          $size = (Get-ChildItem -Path $runtimeDir -Recurse | Measure-Object -Property Length -Sum).Sum / 1MB
++          Write-Host "✅ JRE 创建成功，大小: $([math]::Round($size, 2)) MB"
++
++      - name: Prepare dist-input（准备打包输入目录）
++        shell: pwsh
++        run: |
++          $version = "${{ needs.get-version.outputs.version }}"
++          $jarNameWithVersion = "easy-postman-$version.jar"
++          $jarName = "easy-postman.jar"
++          
++          $distInputDir = "target\dist-input"
++          if (Test-Path $distInputDir) { Remove-Item -Recurse -Force $distInputDir }
++          New-Item -ItemType Directory -Path $distInputDir | Out-Null
++          Copy-Item "target\$jarNameWithVersion" -Destination "$distInputDir\$jarName"
++
++      - name: Create app-image with jpackage（创建应用镜像，免安装）
++        shell: pwsh
++        run: |
++          $version = "${{ needs.get-version.outputs.version }}"
++          $jarName = "easy-postman.jar"
++          $appImageDir = "target\app-image"
++          
++          if (Test-Path $appImageDir) { Remove-Item -Recurse -Force $appImageDir }
++          
++          # 解析通用 Java 选项
++          $javaOptsCommon = $env:JAVA_OPTIONS_COMMON -split '\|'
++          # 解析 Windows 特定选项
++          $javaOptsWindows = $env:JAVA_OPTIONS_WINDOWS -split '\|'
++          
++          # 构建 jpackage 参数列表
++          $jpackageArgs = @(
++            '--type', 'app-image',
++            '--input', 'target\dist-input',
++            '--main-jar', $jarName,
++            '--main-class', 'com.laker.postman.App',
++            '--add-launcher', 'EasyPostmanMCP=build\easy-postman-mcp-launcher.properties',
++            '--runtime-image', 'target\runtime',
++            '--dest', 'target',
++            '--icon', 'assets\win\EasyPostman.ico',
++            '--name', 'EasyPostman',
++            '--app-version', $version,
++            '--vendor', 'Laker',
++            '--copyright', '© 2025 Laker'
++          )
++          
++          # 添加通用 Java 选项
++          foreach ($opt in $javaOptsCommon) {
++            $jpackageArgs += '--java-options'
++            $jpackageArgs += $opt
++          }
++          
++          # 添加 Windows 特定选项
++          foreach ($opt in $javaOptsWindows) {
++            if ($opt -ne '') {
++              $jpackageArgs += '--java-options'
++              $jpackageArgs += $opt
++            }
++          }
++          
++          # 执行 jpackage
++          & jpackage @jpackageArgs
++
++          if (-not (Test-Path "target\EasyPostman\EasyPostmanMCP.exe")) {
++            throw "MCP launcher was not created"
++          }
++
++      - name: Package portable version（打包绿色版为 ZIP）
++        shell: pwsh
++        run: |
++          $version = "${{ needs.get-version.outputs.version }}"
++          $appImageDir = "target\EasyPostman"
++          $zipName = "EasyPostman-$version-windows-arm64.zip"
++          
++          if (-not (Test-Path "dist")) { New-Item -ItemType Directory -Path "dist" | Out-Null }
++          
++          # 创建 .portable 标识文件，用于运行时检测便携版
++          $portableMarker = Join-Path $appImageDir ".portable"
++          "This is a portable version" | Out-File -FilePath $portableMarker -Encoding UTF8
++          Write-Host "Created .portable marker file"
++          
++          # 压缩为 ZIP
++          Compress-Archive -Path $appImageDir -DestinationPath "dist\$zipName" -Force
++          
++          Write-Host "✅ Created portable version: $zipName"
++
++      - name: Upload as Artifact（上传为构建产物）
++        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
++        with:
++          name: EasyPostman-Windows-ARM64-Portable
++          path: dist/*-windows-arm64.zip
++          retention-days: 7
++
++
+   build-windows-exe:
+     name: Build Windows EXE Installer（构建 Windows EXE 安装程序）
+     runs-on: windows-latest
+@@ -1106,7 +1244,7 @@ jobs:
+   upload-to-github-release:
+     name: Upload All to GitHub Release（统一上传到 GitHub Release）
+     if: always() && (github.event_name != 'release' || startsWith(github.event.release.tag_name || '', 'v')) && github.event_name == 'release'
+-    needs: [ build-windows-portable, build-windows-exe, build-macos-intel, build-macos-arm, build-jar, build-ubuntu-amd64, build-ubuntu-arm64, build-rpm-amd64, build-rpm-arm64 ]
++    needs: [ build-windows-portable, build-windows-arm64-portable, build-windows-exe, build-macos-intel, build-macos-arm, build-jar, build-ubuntu-amd64, build-ubuntu-arm64, build-rpm-amd64, build-rpm-arm64 ]
+     runs-on: ubuntu-latest
+     steps:
+       - name: Download all release artifacts（下载所有平台构建产物）
+@@ -1127,6 +1265,7 @@ jobs:
+           tag_name: ${{ github.event.release.tag_name }}
+           files: |
+             all-artifacts/*-portable.zip
++            all-artifacts/*-windows-arm64.zip
+             all-artifacts/*.exe
+             all-artifacts/*-macos-x86_64.dmg
+             all-artifacts/*-macos-arm64.dmg
+diff --git a/README.md b/README.md
+index 291bcddf..eeb4d67f 100644
+--- a/README.md
++++ b/README.md
+@@ -80,6 +80,7 @@ winget upgrade --id Laker.EasyPostman --exact
+ | macOS Apple Silicon | `EasyPostman-{version}-macos-arm64.dmg` |
+ | macOS Intel | `EasyPostman-{version}-macos-x86_64.dmg` |
+ | Windows installer / portable | `EasyPostman-{version}-windows-x64.exe` / `-portable.zip` |
++| Windows ARM64 portable | `EasyPostman-{version}-windows-arm64.zip` |
+ | Debian / Ubuntu x64 | `EasyPostman-{version}-linux-amd64.deb` |
+ | Debian / Ubuntu ARM64 | `EasyPostman-{version}-linux-arm64.deb`; use `-compat.deb` only for older incompatible `dpkg` versions |
+ | RHEL / Rocky / CentOS / Fedora | `EasyPostman-{version}-1.x86_64.rpm` or `-1.aarch64.rpm` |
+diff --git a/README_zh.md b/README_zh.md
+index a340c3c2..3834dcaa 100644
+--- a/README_zh.md
++++ b/README_zh.md
+@@ -80,6 +80,7 @@ winget upgrade --id Laker.EasyPostman --exact
+ | macOS Apple Silicon | `EasyPostman-{版本号}-macos-arm64.dmg` |
+ | macOS Intel | `EasyPostman-{版本号}-macos-x86_64.dmg` |
+ | Windows 安装版 / 便携版 | `EasyPostman-{版本号}-windows-x64.exe` / `-portable.zip` |
++| Windows ARM64 便携版 | `EasyPostman-{版本号}-windows-arm64.zip` |
+ | Debian / Ubuntu x64 | `EasyPostman-{版本号}-linux-amd64.deb` |
+ | Debian / Ubuntu ARM64 | `EasyPostman-{版本号}-linux-arm64.deb`；旧版 `dpkg` 不兼容时使用 `-compat.deb` |
+ | RHEL / Rocky / CentOS / Fedora | `EasyPostman-{版本号}-1.x86_64.rpm` 或 `-1.aarch64.rpm` |
+diff --git a/easy-postman-platform/src/main/java/com/laker/postman/platform/update/asset/PlatformDownloadUrlResolver.java b/easy-postman-platform/src/main/java/com/laker/postman/platform/update/asset/PlatformDownloadUrlResolver.java
+index f7b1b115..3c652321 100644
+--- a/easy-postman-platform/src/main/java/com/laker/postman/platform/update/asset/PlatformDownloadUrlResolver.java
++++ b/easy-postman-platform/src/main/java/com/laker/postman/platform/update/asset/PlatformDownloadUrlResolver.java
+@@ -66,8 +66,11 @@ public class PlatformDownloadUrlResolver {
+         boolean isPortable = WindowsVersionDetector.isPortableVersion();
+ 
+         if (isPortable) {
+-            log.info("Detected portable version, looking for portable.zip");
+-            String portableUrl = assetFinder.findByPattern(assets, "-portable.zip");
++            String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
++            boolean isArm64 = arch.contains("aarch64") || arch.equals("arm64");
++            String portableSuffix = isArm64 ? "-windows-arm64.zip" : "-portable.zip";
++            log.info("Detected portable version, looking for {}", portableSuffix);
++            String portableUrl = assetFinder.findByPattern(assets, portableSuffix);
+ 
+             if (portableUrl != null) {
+                 log.info("Found portable ZIP for update");
+diff --git a/easy-postman-platform/src/test/java/com/laker/postman/platform/update/asset/PlatformDownloadUrlResolverTest.java b/easy-postman-platform/src/test/java/com/laker/postman/platform/update/asset/PlatformDownloadUrlResolverTest.java
+index b029e0bd..edad89bf 100644
+--- a/easy-postman-platform/src/test/java/com/laker/postman/platform/update/asset/PlatformDownloadUrlResolverTest.java
++++ b/easy-postman-platform/src/test/java/com/laker/postman/platform/update/asset/PlatformDownloadUrlResolverTest.java
+@@ -10,17 +10,20 @@ import java.nio.file.Files;
+ import java.nio.file.Path;
+ 
+ import static org.testng.Assert.assertEquals;
++import static org.testng.Assert.assertNull;
+ 
+ public class PlatformDownloadUrlResolverTest {
+     private final String originalOsName = System.getProperty("os.name");
+     private final String originalOsArch = System.getProperty("os.arch");
+     private final String originalOsReleasePath = System.getProperty("easyPostman.update.osReleasePath");
++    private final String originalPortable = System.getProperty("easyPostman.portable");
+ 
+     @AfterMethod
+     public void tearDown() {
+         restoreProperty("os.name", originalOsName);
+         restoreProperty("os.arch", originalOsArch);
+         restoreProperty("easyPostman.update.osReleasePath", originalOsReleasePath);
++        restoreProperty("easyPostman.portable", originalPortable);
+     }
+ 
+     @Test
+@@ -50,6 +53,40 @@ public class PlatformDownloadUrlResolverTest {
+         assertEquals(url, "https://example.com/EasyPostman-5.4.15-1.x86_64.rpm");
+     }
+ 
++    @Test
++    public void shouldResolveWindowsArm64ZipForArm64PortableVersion() {
++        useWindows("aarch64", true);
++
++        String url = new PlatformDownloadUrlResolver().resolveDownloadUrl(windowsAssets());
++
++        assertEquals(url, "https://example.com/EasyPostman-5.4.15-windows-arm64.zip");
++    }
++
++    @Test
++    public void shouldKeepX64FilesForX64WindowsVersions() {
++        useWindows("amd64", true);
++        assertEquals(new PlatformDownloadUrlResolver().resolveDownloadUrl(windowsAssets()),
++                "https://example.com/EasyPostman-5.4.15-windows-x64-portable.zip");
++
++        useWindows("amd64", false);
++        assertEquals(new PlatformDownloadUrlResolver().resolveDownloadUrl(windowsAssets()),
++                "https://example.com/EasyPostman-5.4.15-windows-x64.exe");
++    }
++
++    @Test
++    public void shouldNotOfferX64ZipToArm64PortableVersion() {
++        useWindows("aarch64", true);
++        JSONArray assets = new JSONArray().put(asset("EasyPostman-5.4.15-windows-x64-portable.zip"));
++
++        assertNull(new PlatformDownloadUrlResolver().resolveDownloadUrl(assets));
++    }
++
++    private static void useWindows(String arch, boolean portable) {
++        System.setProperty("os.name", "Windows 11");
++        System.setProperty("os.arch", arch);
++        System.setProperty("easyPostman.portable", Boolean.toString(portable));
++    }
++
+     private static void useLinux(String arch, String osReleaseContent) throws IOException {
+         System.setProperty("os.name", "Linux");
+         System.setProperty("os.arch", arch);
+@@ -67,6 +104,14 @@ public class PlatformDownloadUrlResolverTest {
+                 .put(asset("EasyPostman-5.4.15-1.aarch64.rpm"));
+     }
+ 
++    private static JSONArray windowsAssets() {
++        return new JSONArray()
++                .put(asset("EasyPostman-5.4.15-macos-arm64.dmg"))
++                .put(asset("EasyPostman-5.4.15-windows-arm64.zip"))
++                .put(asset("EasyPostman-5.4.15-windows-x64-portable.zip"))
++                .put(asset("EasyPostman-5.4.15-windows-x64.exe"));
++    }
++
+     private static JSONObject asset(String name) {
+         return new JSONObject()
+                 .set("name", name)
