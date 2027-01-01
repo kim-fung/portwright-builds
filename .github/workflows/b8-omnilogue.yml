@@ -136,16 +136,7 @@ jobs:
         gh api "repos/jhlee0409/omnilogue/releases/tags/$RELEASE" > release.json
         curl -fsSLo old.json "https://github.com/jhlee0409/omnilogue/releases/download/$RELEASE/latest.json"
         python3 -c 'import yaml' || pip3 install --break-system-packages pyyaml
-        python3 - <<'EOF'
-        import json, os, yaml
-        release = json.load(open('release.json')); steps = {}
-        for name, job in (('updater-release', 'generate-updater-metadata'), ('updater-release-retry', 'finalize-release')):
-            flow = yaml.safe_load(open(f'.github/workflows/{name}.yml', encoding='utf-8'))
-            s = next(s for s in flow['jobs'][job]['steps'] if s['name'] == 'Generate and upload latest.json')['with']['script']
-            steps[name] = s.replace('${{ needs.create-release.outputs.release_id }}', str(release['id'])).replace('${{ needs.create-release.outputs.tag }}', release['tag_name'])
-            assert '${{' not in steps[name]
-        json.dump(steps, open('steps.json', 'w'))
-        EOF
+        python3 pw/scripts/b8-omnilogue-steps.py
         node pw/scripts/b8-omnilogue-latest.mjs steps.json release.json old.json latest "$(ls build/*_arm64-setup.exe.sig)"
         # For the update test, the x64 entry also gets the signature of this run
         node -e '

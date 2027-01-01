@@ -6,6 +6,7 @@ from pywinauto.keyboard import send_keys
 
 exe, video, out = (pathlib.Path(p).resolve() for p in sys.argv[1:4]); expect = sys.argv[4]
 out.mkdir(parents=True, exist_ok=True)
+subprocess.run('taskkill /f /im wsl.exe & taskkill /f /im WindowsTerminal.exe', shell=True, capture_output=True)  # a prompt of the machine that covers the screen
 log = open(out / 'console.txt', 'w', encoding='utf-8')
 app = subprocess.Popen([str(exe)], stdout=log, stderr=subprocess.STDOUT, env=os.environ | {'PYTHONIOENCODING': 'utf-8'}, creationflags=subprocess.CREATE_NEW_CONSOLE)
 
