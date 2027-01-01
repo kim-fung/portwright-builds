@@ -15,7 +15,6 @@ jobs:
       matrix:
         include:
         - {arch: arm64, runner: windows-11-arm, python: 3.14.10, file: winarm64}
-        - {arch: arm64, runner: windows-11-arm, python: 3.14.3, file: winarm64}
         - {arch: x64, runner: windows-2022, python: 3.14.10, file: win64}
     defaults:
       run:
@@ -58,6 +57,7 @@ jobs:
         if ($names.Count -ne 2 -or @($names -match '-${{ matrix.file }}(_setup\.exe|\.zip)$').Count -ne 2) { throw 'Wrong file names' }
         python -c "import platform, Nagstamon.servers.Generic as g; print(platform.machine(), 'ECP', g.ECP_AVAILABLE, 'Kerberos', g.KERBEROS_AVAILABLE); assert g.ECP_AVAILABLE and g.KERBEROS_AVAILABLE"
         if ($LASTEXITCODE) { exit 1 }
+        python -m pip install -q pylint
         python -m unittest (Get-ChildItem tests/test_*.py | ForEach-Object { "tests/$($_.Name)" })
         if ($LASTEXITCODE) { exit 1 }
     - name: Inspect
