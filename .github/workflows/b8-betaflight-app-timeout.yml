@@ -1,0 +1,86 @@
+# Stand-in for the release of Betaflight App: cheap jobs with the same conditions as the change in patches/. Red on purpose, because builds fail or reach their limit here.
+# Expected: the "attach" job runs in the cases "step limit" and "arm64 fails", and is skipped in the others.
+name: Betaflight App on Windows Arm64, when a build fails
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-betaflight-app-timeout.yml
+permissions: {}
+jobs:
+  step-limit-build:
+    name: 'Arm64 step at its limit: build'
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [windows, windows-arm64]
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.label == 'windows-arm64' }}
+    timeout-minutes: ${{ matrix.label == 'windows-arm64' && 5 || 360 }}
+    steps:
+    - name: Build
+      timeout-minutes: ${{ matrix.label == 'windows-arm64' && 1 || 360 }}
+      run: '[ "${{ matrix.label }}" != "windows-arm64" ] || sleep 300'
+  step-limit-release:
+    name: 'Arm64 step at its limit: attach'
+    needs: step-limit-build
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo 'The release goes on'
+  arm64-fails-build:
+    name: 'Arm64 fails: build'
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [windows, windows-arm64]
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.label == 'windows-arm64' }}
+    timeout-minutes: ${{ matrix.label == 'windows-arm64' && 5 || 360 }}
+    steps:
+    - name: Build
+      timeout-minutes: ${{ matrix.label == 'windows-arm64' && 1 || 360 }}
+      run: '[ "${{ matrix.label }}" != "windows-arm64" ] || exit 1'
+  arm64-fails-release:
+    name: 'Arm64 fails: attach'
+    needs: arm64-fails-build
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo 'The release goes on'
+  job-limit-build:
+    name: 'Arm64 job at its limit: build'
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [windows, windows-arm64]
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.label == 'windows-arm64' }}
+    timeout-minutes: ${{ matrix.label == 'windows-arm64' && 1 || 360 }}
+    steps:
+    - name: Build
+      timeout-minutes: ${{ matrix.label == 'windows-arm64' && 6 || 360 }}
+      run: '[ "${{ matrix.label }}" != "windows-arm64" ] || sleep 300'
+  job-limit-release:
+    name: 'Arm64 job at its limit: attach'
+    needs: job-limit-build
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo 'The release goes on'
+  x64-fails-build:
+    name: 'x64 fails: build'
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [windows, windows-arm64]
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.label == 'windows-arm64' }}
+    timeout-minutes: ${{ matrix.label == 'windows-arm64' && 5 || 360 }}
+    steps:
+    - name: Build
+      timeout-minutes: ${{ matrix.label == 'windows-arm64' && 1 || 360 }}
+      run: '[ "${{ matrix.label }}" != "windows" ] || exit 1'
+  x64-fails-release:
+    name: 'x64 fails: attach'
+    needs: x64-fails-build
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo 'The release goes on'
