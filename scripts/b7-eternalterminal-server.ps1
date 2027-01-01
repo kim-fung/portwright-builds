@@ -40,7 +40,8 @@ cmd /c "wsl -d server -- bash ./setup.sh <nul 2>&1"
 if ($LASTEXITCODE) { throw 'The Linux setup failed' }
 # Its question window would cover the pictures.
 Set-NetFirewallProfile -All -NotifyOnListen False
-Start-Process wsl -ArgumentList '-d', 'server', '--', '/usr/sbin/sshd', '-D', '-e', '-p', '2222', '-o', 'ListenAddress=127.0.0.1' -WindowStyle Hidden -RedirectStandardError sshd.txt
+# /run is empty again when WSL has restarted in the meantime.
+Start-Process wsl -ArgumentList '-d', 'server', '--', 'bash', '-c', '"mkdir -p /run/sshd && exec /usr/sbin/sshd -D -e -p 2222 -o ListenAddress=127.0.0.1"' -WindowStyle Hidden -RedirectStandardError sshd.txt
 Start-Process wsl -ArgumentList '-d', 'server', '--', 'etserver', '--port', '2022', '--bindip', '127.0.0.1', '--logtostdout' -WindowStyle Hidden -RedirectStandardOutput etserver.txt -RedirectStandardError etserver-errors.txt
 Start-Sleep 8
 @"
