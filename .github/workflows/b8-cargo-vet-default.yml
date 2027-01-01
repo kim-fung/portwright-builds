@@ -1,0 +1,35 @@
+# Probe: does cargo-dist's default way to build for Windows Arm64 (from Linux, with cargo-xwin) work for cargo-vet? Publishes nothing.
+name: cargo-vet with cargo-dist's default for Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-cargo-vet-default.yml
+permissions:
+  contents: read
+jobs:
+  xwin:
+    name: Build on Linux with cargo-xwin
+    runs-on: ubuntu-22.04
+    container: messense/cargo-xwin
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: mozilla/cargo-vet
+        ref: 540fa98fcd22e9a4b5af77fc8be75ddaa4408145
+        persist-credentials: false
+    - name: Only add the target
+      run: |-
+        sed -i 's/"x86_64-pc-windows-msvc"\]/"aarch64-pc-windows-msvc", "x86_64-pc-windows-msvc"]/' dist-workspace.toml
+        grep targets dist-workspace.toml
+        curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.sh | sh
+    - name: Plan and build as cargo-dist does by default
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        export PATH="$HOME/.cargo/bin:$PATH"
+        dist plan --output-format=json > plan.json
+        python3 -c "import json;[print(json.dumps(x)) for x in json.load(open('plan.json'))['ci']['github']['artifacts_matrix']['include'] if 'aarch64-pc-windows-msvc' in x['targets']]"
+        rustup show; cargo xwin --version
+        dist build --print=linkage --output-format=json --artifacts=local --target=aarch64-pc-windows-msvc
