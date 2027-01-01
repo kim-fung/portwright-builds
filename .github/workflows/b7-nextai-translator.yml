@@ -1,0 +1,202 @@
+# Builds NextAI Translator from a pinned commit with the change in patches/, with the steps of its release workflow, then installs it, translates with a local stand-in for the AI service and speaks. Publishes nothing.
+name: NextAI Translator on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b7-nextai-translator.yml
+permissions:
+  contents: read
+env:
+  VERSION: 0.6.87
+jobs:
+  renderer:
+    name: Build the pages
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: nextai-translator/nextai-translator
+        ref: bced32a5937fed6d5b3d21c32c595e4b14c1d996
+        persist-credentials: false
+    - uses: pnpm/action-setup@v2
+      with:
+        version: 8.6.0
+    - uses: actions/setup-node@v3
+      with:
+        node-version: 18
+    - run: pnpm install --no-frozen-lockfile
+    - run: make change-version change-package-version
+    - run: pnpm build-tauri-renderer
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: tauri-renderer
+        path: dist/tauri/
+        retention-days: 1
+  build:
+    name: Build for Arm64
+    needs: renderer
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: nextai-translator/nextai-translator
+        ref: bced32a5937fed6d5b3d21c32c595e4b14c1d996
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/nextai-translator.patch
+        git diff --stat
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - run: python -m pip install -q pyyaml "git+https://github.com/kim-fung/portwright@v0.11.0"
+    - name: Install Rust 1.99.1
+      uses: dtolnay/rust-toolchain@1.99.1
+    - name: The step that sets the version
+      run: |-
+        "make on this machine: $((Get-Command make -ErrorAction Ignore).Source)"
+        python pw/scripts/b6-p-step.py .github/workflows/release.yaml build-tauri-windows-arm64 'Change Version' steps.get_version.outputs.version-without-v=$env:VERSION
+        Select-String '"version"' src-tauri/tauri.conf.json
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: tauri-renderer
+        path: dist/tauri
+    - name: The step that downloads sherpa-onnx
+      run: |-
+        python pw/scripts/b6-p-step.py .github/workflows/release.yaml build-tauri-windows-arm64 'Download sherpa-onnx'
+        Get-Content $env:GITHUB_ENV
+    - name: Install Cargo Tauri
+      run: cargo install tauri-cli --version "=2.12.4" --locked
+    - name: Throwaway signing key
+      shell: bash
+      run: |-
+        cargo tauri signer generate --ci -p '' -w "$RUNNER_TEMP/test.key" > /dev/null
+        echo "TAURI_SIGNING_PRIVATE_KEY=$(cat "$RUNNER_TEMP/test.key")" >> "$GITHUB_ENV"
+        echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=" >> "$GITHUB_ENV"
+    - name: Build Tauri App (without a release)
+      id: tauri
+      uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5
+      with:
+        args: --target aarch64-pc-windows-msvc
+        tauriScript: cargo tauri
+        includeUpdaterJson: false
+    - name: Files that the action would upload
+      run: |-
+        '${{ steps.tauri.outputs.artifactPaths }}' | ConvertFrom-Json | ForEach-Object { "$_ $((Get-Item $_).Length)" }
+        New-Item -ItemType Directory out | Out-Null
+        '${{ steps.tauri.outputs.artifactPaths }}' | ConvertFrom-Json | Copy-Item -Destination out
+        Get-ChildItem out
+        python -m portwright inspect (Get-Item out/*-setup.exe).FullName
+        python -m portwright inspect src-tauri/target/aarch64-pc-windows-msvc/release/app.exe
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: nextai-translator-arm64
+        path: out/*
+        if-no-files-found: error
+        retention-days: 5
+    - name: Rust tests
+      run: cargo test --release --target aarch64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml
+  manifest:
+    name: Add Arm64 to latest.json
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: nextai-translator/nextai-translator
+        ref: bced32a5937fed6d5b3d21c32c595e4b14c1d996
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: nextai-translator-arm64
+        path: build
+    - name: The changed step, with the latest.json of v0.6.87 and a stand-in for GitHub
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        git apply pw/patches/nextai-translator.patch
+        gh release download v0.6.87 -R nextai-translator/nextai-translator -p latest.json
+        python3 -c "import yaml; s = yaml.safe_load(open('.github/workflows/release.yaml', encoding='utf-8'))['jobs']['publish-release']['steps']; print(next(x for x in s if 'latest.json' in x['name'])['with']['script'])" > step.js
+        node pw/scripts/b7-nextai-latest.mjs step.js latest.json build/*.sig
+  start:
+    name: Install and use (${{ matrix.name }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { name: Arm64, os: windows-11-arm, arch: arm64 }
+        - { name: Arm64 over the released x64 version, os: windows-11-arm, arch: arm64, over: true }
+        - { name: released x64 version on Arm64, os: windows-11-arm, arch: x64 }
+        - { name: released x64 version on x64, os: windows-latest, arch: x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --remote-debugging-port=9222 --remote-allow-origins=*
+      GH_TOKEN: ${{ github.token }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - if: matrix.arch == 'arm64'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: nextai-translator-arm64
+        path: build
+    - if: matrix.arch == 'x64'
+      run: gh release download v0.6.87 -R nextai-translator/nextai-translator -p '*_x64-setup.exe' -D build
+    - uses: actions/setup-node@v6
+      with:
+        node-version: 24
+    - name: Debugging port and settings for the test
+      run: |-
+        $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+        New-Item $key -Force | Out-Null; Set-ItemProperty $key '*' $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+        $folder = New-Item -ItemType Directory -Force "$env:APPDATA\xyz.yetone.apps.openai-translator"
+        '{"provider":"OpenAI","apiKeys":"test-key","apiURL":"http://127.0.0.1:3999","apiURLPath":"/v1/chat/completions","apiModel":"test-model","languageDetectionEngine":"local","defaultTargetLanguage":"fr","i18n":"en","disableCollectingStatistics":true}' | Set-Content "$folder\config.json"
+    - name: Install the released x64 version, then Arm64 over it
+      id: over
+      if: matrix.over
+      run: ./pw/scripts/b7-nextai-over.ps1 -New (Get-Item build/*-setup.exe).FullName
+    - uses: ./pw/start-test
+      with:
+        path: ${{ steps.over.outputs.path || 'build/*-setup.exe' }}
+        main: app.exe
+        expect: ${{ matrix.arch }}
+        seconds: '20'
+        script: |-
+          node "$env:GITHUB_WORKSPACE\pw\scripts\b7-nextai-translator.mjs"
+          if ($LASTEXITCODE) { throw 'The test in the app failed' }
+        artifact: nextai-start-${{ matrix.name }}
+  compare:
+    name: Compare the speech of Arm64 and x64
+    needs: start
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: nextai-start-*
+        path: got
+    - run: |-
+        python3 -m pip install -q numpy
+        python3 pw/scripts/b7-nextai-speech.py got

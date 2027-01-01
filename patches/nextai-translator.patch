@@ -1,0 +1,150 @@
+diff --git a/.github/workflows/release.yaml b/.github/workflows/release.yaml
+index e92807b..ac6bf3e 100644
+--- a/.github/workflows/release.yaml
++++ b/.github/workflows/release.yaml
+@@ -193,6 +193,74 @@ jobs:
+           tauriScript: cargo tauri
+           updaterJsonPreferNsis: true
+ 
++  # Extra job on purpose: a failed Windows Arm64 build must not hold back the release.
++  build-tauri-windows-arm64:
++    needs: [create-release, build-tauri-renderer]
++    permissions:
++      contents: write
++      packages: write
++    runs-on: windows-11-arm
++    timeout-minutes: 60
++    steps:
++      - uses: actions/checkout@v4
++
++      - name: Get version
++        id: get_version
++        uses: battila7/get-version-action@v2
++
++      # Pinned with build-tauri.
++      - name: Install Rust 1.99.1
++        uses: dtolnay/rust-toolchain@1.99.1
++
++      # `make change-version`, but this runner has no make.
++      - name: Change Version
++        shell: bash
++        env:
++          VERSION: "${{ steps.get_version.outputs.version-without-v }}"
++        run: |
++          sed -i -e "s/\"version\": \".*\"/\"version\": \"$VERSION\"/" src-tauri/tauri.conf.json
++
++      - uses: actions/download-artifact@v4
++        with:
++          name: tauri-renderer
++          path: dist/tauri
++
++      # The build script of sherpa-onnx 1.13.4 can't download these files for Windows Arm64 (1.13.7 can).
++      - name: Download sherpa-onnx
++        shell: bash
++        env:
++          VERSION: 1.13.4
++          SHA256: 85504fcbe2e97b8369afe9e3ddc3c1695fe8839e9d683e42167b44174943dda1
++        run: |
++          grep -A1 'name = "sherpa-onnx-sys"' src-tauri/Cargo.lock | grep -F "\"$VERSION\""
++          name="sherpa-onnx-v$VERSION-win-arm64-static-MT-Release-lib"
++          cd "$RUNNER_TEMP"
++          curl -fsSL --retry 3 -o sherpa-onnx.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$VERSION/$name.tar.bz2"
++          echo "$SHA256  sherpa-onnx.tar.bz2" | sha256sum -c
++          tar -xjf sherpa-onnx.tar.bz2
++          echo "SHERPA_ONNX_LIB_DIR=$RUNNER_TEMP\\$name\\lib" >> "$GITHUB_ENV"
++
++      - name: Install Cargo Tauri
++        timeout-minutes: 20
++        run: cargo install tauri-cli --version "=2.12.4" --locked
++
++      - uses: oNaiPs/secrets-to-env-action@v1
++        with:
++          secrets: ${{ toJSON(secrets) }}
++
++      - name: Build Tauri App
++        uses: tauri-apps/tauri-action@v0
++        timeout-minutes: 30
++        env:
++          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
++        with:
++          releaseId: ${{ needs.create-release.outputs.release_id }}
++          releaseBody: ${{ needs.create-release.outputs.release_body }}
++          args: --target aarch64-pc-windows-msvc
++          tauriScript: cargo tauri
++          # Builds that change latest.json at the same time can drop each other's entries, so publish-release adds this one.
++          includeUpdaterJson: false
++
+   build-clip-extension:
+     runs-on: ubuntu-22.04
+ 
+@@ -322,9 +390,43 @@ jobs:
+     permissions:
+       contents: write
+     runs-on: ubuntu-22.04
+-    needs: [create-release, build-tauri, build-clip-extension, build-browser-extension]
++    needs: [create-release, build-tauri, build-tauri-windows-arm64, build-clip-extension, build-browser-extension]
++    if: ${{ !cancelled() && needs.build-tauri.result == 'success' && needs.build-clip-extension.result == 'success' && needs.build-browser-extension.result == 'success' }}
+ 
+     steps:
++      - name: add Windows Arm64 to latest.json
++        if: needs.build-tauri-windows-arm64.result == 'success'
++        uses: actions/github-script@v6
++        env:
++          release_id: ${{ needs.create-release.outputs.release_id }}
++        with:
++          retries: 3
++          script: |
++            const { owner, repo } = context.repo
++            const { data: assets } = await github.rest.repos.listReleaseAssets({
++              owner, repo, release_id: process.env.release_id, per_page: 100
++            })
++            const read = async ({ id }) => {
++              const headers = { accept: 'application/octet-stream' }
++              const { data } = await github.rest.repos.getReleaseAsset({ owner, repo, asset_id: id, headers })
++              return Buffer.from(data).toString()
++            }
++            const sig = assets.find(({ name }) => name.endsWith('_arm64-setup.exe.sig'))
++            if (!sig) return core.warning('No signature for the Windows Arm64 installer')
++
++            const latest = assets.find(({ name }) => name === 'latest.json')
++            const json = JSON.parse(await read(latest))
++            json.platforms['windows-aarch64'] = json.platforms['windows-aarch64-nsis'] = {
++              signature: await read(sig),
++              url: `https://github.com/${owner}/${repo}/releases/latest/download/${sig.name.slice(0, -4)}`
++            }
++            const data = JSON.stringify(json, null, 2)
++            core.info(data) // to restore the file by hand if the upload fails
++            await github.rest.repos.deleteReleaseAsset({ owner, repo, asset_id: latest.id })
++            await github.rest.repos.uploadReleaseAsset({
++              owner, repo, release_id: process.env.release_id, name: 'latest.json', data
++            })
++
+       - name: publish release
+         id: publish-release
+         uses: actions/github-script@v6
+diff --git a/README-CN.md b/README-CN.md
+index 640d69e..4ff064f 100644
+--- a/README-CN.md
++++ b/README-CN.md
+@@ -83,7 +83,7 @@
+ 
+ ### 手动安装
+ 
+-1. 在 [Latest Release](https://github.com/nextai-translator/nextai-translator/releases/latest) 页面下载以 `.exe` 结尾的安装包
++1. 在 [Latest Release](https://github.com/nextai-translator/nextai-translator/releases/latest) 页面下载以 `.exe` 结尾的安装包（Windows on Arm 设备请下载 `arm64-setup.exe`，其他电脑请下载 `x64-setup.exe`）
+ 2. 下载完成后双击安装包进行安装
+ 3. 如果提示不安全，可以点击 `更多信息` -> `仍要运行` 进行安装
+ 4. 开始使用吧！
+diff --git a/README.md b/README.md
+index f93e625..e8f6198 100644
+--- a/README.md
++++ b/README.md
+@@ -86,7 +86,7 @@ What began as a translation tool has now evolved to include surprisingly effecti
+ 
+ ### Install Manually
+ 
+-1. Download the installation package ending in `.exe` from the [Latest Release](https://github.com/nextai-translator/nextai-translator/releases/latest) page.
++1. Download the installation package ending in `.exe` from the [Latest Release](https://github.com/nextai-translator/nextai-translator/releases/latest) page: `arm64-setup.exe` for Windows on Arm, `x64-setup.exe` for all other PCs.
+ 2. Double click the downloaded file to install it.
+ 3. If prompted as unsafe, you can click on `More Info` -> `Run Anyway` to proceed with the installation.
+ 4. Ready to use!

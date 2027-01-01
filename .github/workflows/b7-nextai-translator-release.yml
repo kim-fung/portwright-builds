@@ -1,0 +1,66 @@
+# One release of NextAI Translator with stand-ins for the builds. The dependencies and conditions are those of the changed release.yaml. Publishes nothing.
+name: NextAI Translator release stand-in
+'on':
+  workflow_call:
+    inputs:
+      case: { type: string, required: true }
+      x64: { type: string, default: ok }
+      arm64: { type: string, default: ok }
+permissions:
+  contents: read
+jobs:
+  create-release:
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo release
+  build-tauri-renderer:
+    needs: create-release
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo renderer
+  build-tauri:
+    needs: [create-release, build-tauri-renderer]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [linux, macos, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.os == 'windows' && inputs.x64 == 'cancelled' && 1 || 10 }}
+    steps:
+    - if: matrix.os == 'windows' && inputs.x64 == 'failed'
+      run: exit 1
+    - if: matrix.os == 'windows' && inputs.x64 == 'cancelled'
+      run: sleep 300
+  build-tauri-windows-arm64:
+    needs: [create-release, build-tauri-renderer]
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.arm64 == 'cancelled' && 1 || 10 }}
+    steps:
+    - name: Build Tauri App
+      timeout-minutes: ${{ inputs.arm64 == 'limit' && 1 || 5 }}
+      run: |-
+        case '${{ inputs.arm64 }}' in failed) exit 1;; limit|cancelled) sleep 280;; esac
+  build-clip-extension:
+    needs: create-release
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo clip
+  build-browser-extension:
+    needs: create-release
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo browser
+  publish-release:
+    needs: [create-release, build-tauri, build-tauri-windows-arm64, build-clip-extension, build-browser-extension]
+    if: ${{ !cancelled() && needs.build-tauri.result == 'success' && needs.build-clip-extension.result == 'success' && needs.build-browser-extension.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo released-without-arm64 > result
+    - name: add Windows Arm64 to latest.json
+      if: needs.build-tauri-windows-arm64.result == 'success'
+      run: echo released-with-arm64 > result
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ${{ inputs.case }}
+        path: result
+        retention-days: 1
