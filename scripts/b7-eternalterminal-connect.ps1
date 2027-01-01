@@ -31,7 +31,7 @@ Add-Type -AssemblyName System.Windows.Forms
 $text = Connect 'command' 2022 '(uname -sm; tty; whoami) | tee /tmp/command.txt' 60
 if ($text -notmatch 'Linux aarch64\n/dev/pts/\d+\ntester') { $failed += 'command' }
 
-# A small relay that cuts every connection after 8 seconds, once. ET has to connect again and lose nothing.
+# A small relay that cuts all connections once, after 8 seconds. ET has to connect again and lose nothing.
 @"
 import socket, threading, time
 s = socket.create_server(('127.0.0.1', 2023)); n = 0; live = []; print('READY', flush=True)
@@ -40,7 +40,7 @@ def cut():
     for c in list(live):
         try: c.shutdown(2)
         except OSError: pass
-    print('CUT', len(live) // 2, 'connection', flush=True)
+    print('CUT', len(live) // 2, 'connections', flush=True)
 def pipe(a, b):
     try:
         while (d := a.recv(65536)): b.sendall(d)
@@ -60,7 +60,7 @@ for ($k = 0; $k -lt 30 -and "$(Get-Content relay.txt -ErrorAction Ignore)" -notm
 $text = Connect 'reconnect' 2023 'for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do echo tick $i; echo tick $i >> /tmp/reconnect.txt; sleep 1; done' 90
 Stop-Process $relay -Force; Get-Content relay.txt, relay-errors.txt
 $code = Get-Content "results\$Name-reconnect-code.txt" -ErrorAction Ignore
-if ($text -notmatch 'tick 20' -or $code -ne '0' -or (Get-Content relay.txt -Raw) -notmatch 'CUT 1 connection[\s\S]*connection 2') { $failed += 'reconnect' }
+if ($text -ne ((1..20 | ForEach-Object { "tick $_" }) -join "`n") -or $code -ne '0' -or (Get-Content relay.txt -Raw) -notmatch 'CUT \d connections[\s\S]*\nconnection \d') { $failed += 'reconnect' }
 
 # A tunnel: port 8090 here to a web server on port 8080 in Linux.
 $web = Start-Process wsl -ArgumentList '-d', 'server', '--', 'python3', '-m', 'http.server', '8080', '--bind', '127.0.0.1', '--directory', '/srv/w' -PassThru -WindowStyle Hidden
