@@ -146,6 +146,24 @@ index 6f9be08..d4db3f3 100644
  ### Fixes
  
  - Shutting down the PC or putting it to sleep now sets the **Logged In** sensor to `logged-out` in Home Assistant, and waking it sets it back to `logged-in`. Before, only a command sent from Home Assistant did, so the PC showed as logged in while it was off. This needs systemd-logind or elogind on Linux.
+diff --git a/CONTRIBUTING.md b/CONTRIBUTING.md
+index 8c60774..7b694c4 100644
+--- a/CONTRIBUTING.md
++++ b/CONTRIBUTING.md
+@@ -76,9 +76,10 @@ a file in `translations/`.
+ 
+ The Release workflow does the rest: it builds every platform, then publishes
+ the release as "Prism Desktop v1.8.3" with the notes, every installer and
+-`SHA256SUMS`. If a build fails, nothing is published; fix it and re-run the
+-failed jobs. To check the whole pipeline without publishing, run the Release
+-workflow by hand (Actions > Release > Run workflow) with the version.
++`SHA256SUMS`. If a build fails, nothing is published (only Windows Arm64 may be
++missing); fix it and re-run the failed jobs. To check the whole pipeline
++without publishing, run the Release workflow by hand (Actions > Release > Run
++workflow) with the version.
+ 
+ ## Reporting bugs
+ 
 diff --git a/README.md b/README.md
 index a4e2ec6..ae0a36b 100644
 --- a/README.md

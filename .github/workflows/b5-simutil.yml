@@ -22,6 +22,31 @@ jobs:
         name: video
         path: test.h264
         retention-days: 5
+  analyze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: dungngminh/simutil
+        ref: efa533947e9b1d6240b9ffd26e429b6ba10980e4
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/simutil.patch
+        git diff --stat
+    - uses: ./.github/actions/setup-dart
+      with:
+        run-codegen: 'false'
+    - name: Analyze
+      run: |-
+        dart run melos run analyze --no-select
+        dart format --output=none --set-exit-if-changed app/lib/src/update/app_installer.dart
   arm64:
     needs: video
     runs-on: windows-11-arm
