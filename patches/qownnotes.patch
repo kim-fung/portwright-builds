@@ -1,0 +1,209 @@
+diff --git a/.github/workflows/build-release.yml b/.github/workflows/build-release.yml
+index 19f3827..7d46821 100644
+--- a/.github/workflows/build-release.yml
++++ b/.github/workflows/build-release.yml
+@@ -60,6 +60,9 @@ jobs:
+           - QOwnNotes.zip: Windows ZIP package built with Qt 6
+           - QOwnNotes.zip.sha256: SHA-256 checksum for the Qt 6 Windows ZIP package
+           - QOwnNotes.zip.sha256sum: Alternative SHA-256 checksum file for the Qt 6 Windows ZIP package
++          - QOwnNotes-arm64.zip: Windows ARM64 ZIP package built with Qt 6
++          - QOwnNotes-arm64.zip.sha256: SHA-256 checksum for the Windows ARM64 ZIP package
++          - QOwnNotes-arm64.zip.sha256sum: Alternative SHA-256 checksum file for the Windows ARM64 ZIP package
+           - QOwnNotes.msi: Windows installer built with Qt 6
+           - QOwnNotes.msi.sha256sum: SHA-256 checksum for the Qt 6 Windows installer
+           - QOwnNotes.dmg: macOS disk image built with Qt 6
+@@ -492,6 +495,80 @@ jobs:
+           release_id: ${{ needs.create_release.outputs.release_id }}
+           overwrite: true
+ 
++  #
++  # Windows ARM64 build
++  #
++  build-windows-arm64:
++    name: "🧊 Windows ARM64 Qt6"
++    needs: create_release
++    runs-on: windows-11-arm
++    # The other release assets don't depend on the ARM64 build
++    continue-on-error: true
++    timeout-minutes: 90
++    env:
++      QT_VERSION: 6.10.1
++    steps:
++      - name: "🧰 Checkout"
++        uses: actions/checkout@v7
++        with:
++          submodules: recursive
++
++      - name: "⚙️ Install Qt"
++        uses: jurplel/install-qt-action@v4
++        with:
++          version: ${{env.QT_VERSION}}
++          modules: ${{env.QT6_MODULES}}
++          cache: true
++
++      - name: "⚙️ Set Env"
++        shell: bash
++        run: |
++          export VERSION=$(cat version.h | sed 's/[^0-9,.]//g')
++          echo "VERSION=${VERSION}" >> $GITHUB_ENV
++
++      - name: Make sure MSVC is found
++        uses: ilammy/msvc-dev-cmd@v1
++        with:
++          arch: arm64
++
++      - name: "⚙️ Printenv"
++        shell: bash
++        run: |
++          echo "VERSION=${VERSION}"
++          printenv
++
++      - name: "🚧 Compile application"
++        run: '& ..\build-systems\github\windows\build-zip-qt6.ps1 -Arm64'
++        timeout-minutes: 60
++
++      - name: "📤 Release ZIP"
++        uses: svenstaro/upload-release-action@v2
++        with:
++          repo_token: ${{ secrets.GITHUB_TOKEN }}
++          file: QOwnNotes-arm64.zip
++          asset_name: QOwnNotes-arm64.zip
++          tag: ${{ needs.create_release.outputs.tag }}
++          release_id: ${{ needs.create_release.outputs.release_id }}
++          overwrite: true
++      - name: "📤 Release sha256 sum"
++        uses: svenstaro/upload-release-action@v2
++        with:
++          repo_token: ${{ secrets.GITHUB_TOKEN }}
++          file: QOwnNotes-arm64.zip.sha256
++          asset_name: QOwnNotes-arm64.zip.sha256
++          tag: ${{ needs.create_release.outputs.tag }}
++          release_id: ${{ needs.create_release.outputs.release_id }}
++          overwrite: true
++      - name: "📤 Release clickable sha256 sum"
++        uses: svenstaro/upload-release-action@v2
++        with:
++          repo_token: ${{ secrets.GITHUB_TOKEN }}
++          file: QOwnNotes-arm64.zip.sha256sum
++          asset_name: QOwnNotes-arm64.zip.sha256sum
++          tag: ${{ needs.create_release.outputs.tag }}
++          release_id: ${{ needs.create_release.outputs.release_id }}
++          overwrite: true
++
+   #
+   # macOS Qt6 build
+   #
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 1d63a82..520d8ee 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -13,6 +13,9 @@
+ - The macOS Qt 6 build now uses Qt 6.10.3, which fixes a crash when pasting
+   images copied from a browser
+   (for [#3920](https://github.com/pbek/QOwnNotes/issues/3920), thank you, @NivMiz0).
++- There now is a native **Windows ARM64** build, `QOwnNotes-arm64.zip`. It opens the
++  download page for updates instead of using the in-app updater
++  (for [#3922](https://github.com/pbek/QOwnNotes/issues/3922)).
+ - Added more Swedish, French, Russian, German, Dutch, Italian, Chinese Simplified,
+   Spanish, Hungarian, Chinese Traditional, Korean, Croatian translation (thank you,
+   yeagersthlm, jd-develop, pbek, VenusGirl, milotype)
+diff --git a/build-systems/github/windows/build-zip-qt6.ps1 b/build-systems/github/windows/build-zip-qt6.ps1
+index 8a0bad3..af82522 100644
+--- a/build-systems/github/windows/build-zip-qt6.ps1
++++ b/build-systems/github/windows/build-zip-qt6.ps1
+@@ -2,6 +2,13 @@
+ # This script builds QOwnNotes and creates a ZIP including all necessary libraries
+ ##################################################################################
+ 
++param(
++    # Create QOwnNotes-arm64.zip for Windows ARM64, without the files of the in-app updater
++    [switch]$Arm64
++)
++
++$ZipName = if ($Arm64) { "QOwnNotes-arm64.zip" } else { "QOwnNotes.zip" }
++
+ # Stop on error
+ $ErrorActionPreference = "Stop"
+ 
+@@ -19,13 +26,15 @@ if ($LASTEXITCODE -ne 0) { throw "CMake build failed" }
+ New-Item -Path '..\release\languages' -ItemType 'Directory' -Force
+ # copy the binary to our release path
+ Copy-Item build-release\QOwnNotes.exe ..\release
+-# copy Win64 OpenSSL v1.1.1g DLLs to the release path
+-Copy-Item ..\build-systems\github\windows\libcrypto-1_1-x64.dll ..\release
+-Copy-Item ..\build-systems\github\windows\libssl-1_1-x64.dll ..\release
+-# copy unzip application for updater
+-Copy-Item ..\appveyor\unzip.exe ..\release
+-# copy updater script
+-Copy-Item ..\appveyor\update.bat ..\release
++if (-not $Arm64) {
++    # copy Win64 OpenSSL v1.1.1g DLLs to the release path
++    Copy-Item ..\build-systems\github\windows\libcrypto-1_1-x64.dll ..\release
++    Copy-Item ..\build-systems\github\windows\libssl-1_1-x64.dll ..\release
++    # copy unzip application for updater
++    Copy-Item ..\appveyor\unzip.exe ..\release
++    # copy updater script
++    Copy-Item ..\appveyor\update.bat ..\release
++}
+ # copy portable mode launcher to the release path
+ Copy-Item ..\appveyor\QOwnNotesPortable.bat ..\release
+ # copy translation files into languages subdirectory
+@@ -42,15 +51,16 @@ Remove-Item icuuc.dll
+ 
+ # Create zip archive
+ Get-ChildItem
+-Compress-Archive -Path * -DestinationPath ..\QOwnNotes.zip
++Compress-Archive -Path * -DestinationPath "..\$ZipName"
+ # Get sha256 checksum
+-$Checksum = [string] (Get-FileHash -Path '..\QOwnNotes.zip' -Algorithm 'SHA256').'Hash'.ToLower()
++$Checksum = [string] (Get-FileHash -Path "..\$ZipName" -Algorithm 'SHA256').'Hash'.ToLower()
+ # Create sha256 file with checksum only
+-Out-File -FilePath '..\QOwnNotes.zip.sha256' -Encoding 'utf8' -InputObject $Checksum
++Out-File -FilePath "..\$ZipName.sha256" -Encoding 'utf8' -InputObject $Checksum
+ # Create sha256 file with name of file
+-Out-File -FilePath '..\QOwnNotes.zip.sha256sum' -Encoding 'utf8' -InputObject (
++Out-File -FilePath "..\$ZipName.sha256sum" -Encoding 'utf8' -InputObject (
+     [string]::Format(
+-        '{0} *QOwnNotes.zip',
+-        $Checksum
++        '{0} *{1}',
++        $Checksum,
++        $ZipName
+     )
+ )
+diff --git a/src/dialogs/updatedialog.cpp b/src/dialogs/updatedialog.cpp
+index fd8c0ee..72eabbe 100644
+--- a/src/dialogs/updatedialog.cpp
++++ b/src/dialogs/updatedialog.cpp
+@@ -89,11 +89,13 @@ UpdateDialog::UpdateDialog(QWidget *parent, const QString &changesHtml, const QS
+         QIcon::fromTheme("svn-update", QIcon(":/icons/breeze-qownnotes/16x16/svn-update.svg")));
+     ui->buttonBox->addButton(_updateButton, QDialogButtonBox::ActionRole);
+ 
+-#ifdef Q_OS_LINUX
++#if defined(Q_OS_LINUX) || (defined(Q_OS_WIN) && defined(Q_PROCESSOR_ARM_64))
+     QString release = qApp->property("release").toString();
+ 
+-    // under Linux automatic updates are only available for the AppImage
++    // under Linux automatic updates are only available for the AppImage,
++    // on Windows ARM64 they would install the x64 version
+     if (release != "AppImage") {
++        ui->permissionLabel->hide();
+         ui->buttonBox->removeButton(_updateButton);
+         button->setText(tr("&Download latest"));
+         button->setToolTip(tr("Open the download of the new version in your browser"));
+diff --git a/webpage/src/installation/windows.md b/webpage/src/installation/windows.md
+index 517313c..c35c5dc 100644
+--- a/webpage/src/installation/windows.md
++++ b/webpage/src/installation/windows.md
+@@ -24,6 +24,11 @@ like `C:\Program Files (x86)` or `C:\Program Files`.
+ 
+ You can then directly run `QOwnNotes.exe` from your `QOwnNotes` folder, no installation is required.
+ 
++### Windows on ARM
++
++For PCs with an ARM processor there is a native archive called `QOwnNotes-arm64.zip`.
++It has no **automatic updater**, the update dialog opens the download page instead.
++
+ ### Portable mode
+ 
+ Use `QOwnNotesPortable.bat` to run QOwnNotes in **portable mode** where everything (including your notes) will only be

@@ -1,0 +1,263 @@
+# Builds QOwnNotes for Arm64 and x64 from a pinned commit with the change in patches/, with the steps of its release workflow, then uses it. Publishes nothing.
+name: b6-qownnotes
+run-name: QOwnNotes on Windows Arm64
+'on':
+  workflow_dispatch: null
+permissions:
+  contents: read
+env:
+  EXECUTABLE: QOwnNotes
+  APPLICATION: QOwnNotes
+  UNIXNAME: QOwnNotes
+  QMAKE_PROJECT: QOwnNotes.pro
+  PUBLISHER: Patrizio Bekerle
+  REPO_DIR: /home/runner/work/QOwnNotes
+  QT_MODULES: ''
+  QT6_MODULES: qtwebsockets
+  QMAKE: qmake
+  CORES: 16
+defaults:
+  run:
+    working-directory: src
+jobs:
+  build-arm64:
+    name: build arm64
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      QT_VERSION: 6.10.1
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        submodules: recursive
+        repository: pbek/QOwnNotes
+        ref: 744f4bfd925bc873b45febe5f4b15d8ea20e4812
+        persist-credentials: false
+    - name: Checkout the test files
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - name: Apply the patch
+      shell: bash
+      run: git apply --verbose pw-tools/patches/qownnotes.patch && git diff --stat
+      working-directory: ${{ github.workspace }}
+    - name: Install Qt
+      uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06
+      with:
+        version: ${{env.QT_VERSION}}
+        modules: ${{env.QT6_MODULES}}
+        cache: true
+    - name: Set Env
+      shell: bash
+      run: |
+        export VERSION=$(cat version.h | sed 's/[^0-9,.]//g')
+        echo "VERSION=${VERSION}" >> $GITHUB_ENV
+    - name: Make sure MSVC is found
+      uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+      with:
+        arch: arm64
+    - name: Printenv
+      shell: bash
+      run: |
+        echo "VERSION=${VERSION}"
+        printenv
+    - name: Compile application
+      run: '& ..\build-systems\github\windows\build-zip-qt6.ps1 -Arm64'
+      timeout-minutes: 60
+    - name: Save the files of the release
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: qownnotes-arm64
+        path: |
+          QOwnNotes-arm64.zip
+          QOwnNotes-arm64.zip.sha256
+          QOwnNotes-arm64.zip.sha256sum
+        if-no-files-found: error
+        retention-days: 5
+  build-x64:
+    name: build x64
+    runs-on: windows-2025
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      QT_VERSION: 6.10.1
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        submodules: recursive
+        repository: pbek/QOwnNotes
+        ref: 744f4bfd925bc873b45febe5f4b15d8ea20e4812
+        persist-credentials: false
+    - name: Checkout the test files
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - name: Apply the patch
+      shell: bash
+      run: git apply --verbose pw-tools/patches/qownnotes.patch && git diff --stat
+      working-directory: ${{ github.workspace }}
+    - name: Install Qt
+      uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06
+      with:
+        version: ${{env.QT_VERSION}}
+        modules: ${{env.QT6_MODULES}}
+        cache: true
+    - name: Set Env
+      shell: bash
+      run: |
+        export VERSION=$(cat version.h | sed 's/[^0-9,.]//g')
+        echo "VERSION=${VERSION}" >> $GITHUB_ENV
+    - name: Make sure MSVC is found
+      uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+    - name: Printenv
+      shell: bash
+      run: |
+        echo "VERSION=${VERSION}"
+        printenv
+    - name: Compile application
+      run: '& ..\build-systems\github\windows\build-zip-qt6.ps1'
+    - name: Save the files of the release
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: qownnotes-x64
+        path: |
+          QOwnNotes.zip
+          QOwnNotes.zip.sha256
+          QOwnNotes.zip.sha256sum
+        if-no-files-found: error
+        retention-days: 5
+  use:
+    name: use ${{ matrix.name }}
+    needs:
+    - build-arm64
+    - build-x64
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - name: arm64
+          os: windows-11-arm
+          artifact: arm64
+          zip: QOwnNotes-arm64.zip
+          expect: arm64
+        - name: arm64-over-x64
+          os: windows-11-arm
+          artifact: arm64
+          zip: QOwnNotes-arm64.zip
+          expect: arm64
+        - name: x64
+          os: windows-2025
+          artifact: x64
+          zip: QOwnNotes.zip
+          expect: x64
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: ${{ github.workspace }}
+    steps:
+    - name: Checkout the test files
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - name: Get the ZIP
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: qownnotes-${{ matrix.artifact }}
+        path: pkg
+    - name: Machine
+      run: |-
+        Get-CimInstance Win32_OperatingSystem | ForEach-Object { "$($_.Caption) $($_.Version), $($_.OSArchitecture)" }
+        (Get-CimInstance Win32_Processor).Name
+        "Model: $((Get-CimInstance Win32_ComputerSystem).Model)"
+    - name: Check the checksum files
+      run: |-
+        $zip = 'pkg/${{ matrix.zip }}'
+        $hash = (Get-FileHash $zip).Hash.ToLower()
+        "$hash $((Get-Item $zip).Length)"
+        Get-Content "$zip.sha256", "$zip.sha256sum"
+        if ((Get-Content "$zip.sha256").Trim() -ne $hash) { throw 'Wrong .sha256' }
+        if ((Get-Content "$zip.sha256sum").Trim() -ne "$hash *${{ matrix.zip }}") { throw 'Wrong .sha256sum' }
+    - name: Extract the released x64 version first and start it once
+      if: matrix.name == 'arm64-over-x64'
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        gh release download v26.12.11 -R pbek/QOwnNotes -p QOwnNotes.zip -D old
+        Expand-Archive old/QOwnNotes.zip C:\qon
+        python pw-tools/scripts/qownnotes/data.py C:\qon start
+        $p = Start-Process C:\qon\QOwnNotes.exe -ArgumentList '--portable' -PassThru
+        Start-Sleep 30
+        "x64 version runs: $(!$p.HasExited)"
+        if ($p.HasExited) { throw 'The x64 version closed.' }
+        [void]$p.CloseMainWindow()
+        if (!$p.WaitForExit(20000)) { $p.Kill(); $p.WaitForExit() }
+        Get-ChildItem C:\qon\Data -Recurse -File | ForEach-Object FullName
+    - name: Extract the ZIP
+      run: |-
+        Expand-Archive pkg/${{ matrix.zip }} C:\qon -Force
+        Expand-Archive pkg/${{ matrix.zip }} only
+        Get-ChildItem only -Recurse -File | ForEach-Object { '{0} {1}' -f $_.FullName.Substring((Get-Item only).FullName.Length + 1), $_.Length } | Where-Object { $_ -notmatch '^languages' }
+    - name: Processor type and C++ runtime of all files
+      run: |-
+        python -m pip install -q pefile "git+https://github.com/kim-fung/portwright@v0.10.1"
+        python pw-tools/scripts/qownnotes/runtime.py only
+        python -m portwright inspect only
+        if ('${{ matrix.expect }}' -eq 'arm64') {
+          $x = Get-ChildItem only -Recurse -Include *.dll, *.exe | Where-Object { $b = [IO.File]::ReadAllBytes($_); [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4) -ne 0xAA64 }
+          if ($x) { throw "Not Arm64: $($x.Name)" }
+          "All $((Get-ChildItem only -Recurse -Include *.dll, *.exe).Count) programs and libraries are Arm64."
+        }
+        exit 0
+    - name: Same files as the released x64 ZIP
+      if: matrix.name == 'x64'
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        gh release download v26.12.11 -R pbek/QOwnNotes -p QOwnNotes.zip -D old
+        Expand-Archive old/QOwnNotes.zip released
+        $a = Get-ChildItem released -Recurse -File | ForEach-Object { $_.FullName.Substring((Get-Item released).FullName.Length) }
+        $b = Get-ChildItem only -Recurse -File | ForEach-Object { $_.FullName.Substring((Get-Item only).FullName.Length) }
+        "Released: $($a.Count) files, this build: $($b.Count) files"
+        $diff = Compare-Object $a $b; $diff | Format-Table -AutoSize
+        if ($diff) { throw 'The x64 ZIP has other files than before.' }
+    - name: Settings, notes and a dictionary
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        python pw-tools/scripts/qownnotes/data.py C:\qon start
+        New-Item C:\qon\Data\dicts, C:\qon-out -ItemType Directory -Force | Out-Null
+        foreach ($f in 'en_US.aff', 'en_US.dic') { Invoke-WebRequest "https://raw.githubusercontent.com/qownnotes/dictionaries/master/en/$f" -OutFile "C:\qon\Data\dicts\$f" }
+    - name: Start the ZIP with Portwright
+      uses: ./pw-tools/start-test
+      with:
+        path: pkg/${{ matrix.zip }}
+        main: QOwnNotes.exe
+        window: 'true'
+        seconds: '30'
+        expect: ${{ matrix.expect }}
+        artifact: qownnotes-${{ matrix.name }}-start
+    - name: Write, save, search, export, restart, update
+      run: |-
+        Get-Process QOwnNotes -ErrorAction SilentlyContinue | Stop-Process -Force
+        & pw-tools/scripts/qownnotes/use.ps1 -Dir C:\qon -Expect ${{ matrix.expect }}
+    - name: Save the pictures
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: qownnotes-${{ matrix.name }}-pictures
+        path: |
+          C:\qon-out
+        retention-days: 5

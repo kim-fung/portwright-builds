@@ -1,0 +1,246 @@
+# Which files does QOwnNotes' changed release workflow publish when a build fails? Its jobs and conditions, with stand-ins for the builds and uploads. Publishes nothing.
+name: b6-qownnotes-timeout
+run-name: 'QOwnNotes release cases: ${{ inputs.title }}'
+'on':
+  workflow_dispatch:
+    inputs:
+      title:
+        description: title
+        default: none
+        type: string
+      cancel:
+        description: cancel
+        default: none
+        type: string
+      limit:
+        description: limit
+        default: none
+        type: string
+      fail:
+        description: fail
+        default: none
+        type: string
+permissions:
+  contents: read
+jobs:
+  create_release:
+    name: 🗃️️ Prepare release
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
+        shell: bash
+    steps:
+    - name: Create release (stand-in)
+      run: echo created
+  build-appimage:
+    name: 🐧 AppImage Qt 6.10.2
+    needs: create_release
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
+        shell: bash
+    timeout-minutes: ${{ inputs.cancel == 'build-appimage' && 1 || 360 }}
+    steps:
+    - name: Compile application
+      run: |-
+        if [ '${{ inputs.cancel }}' = build-appimage ] || [ '${{ inputs.limit }}' = build-appimage ]; then sleep 300; fi
+        if [ '${{ inputs.fail }}' = build-appimage ]; then exit 1; fi
+      timeout-minutes: ${{ inputs.limit == 'build-appimage' && 1 || 360 }}
+    - name: Release QOwnNotes-x86_64.AppImage
+      run: echo x > "QOwnNotes-x86_64.AppImage"
+    - name: Upload QOwnNotes-x86_64.AppImage
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: QOwnNotes-x86_64.AppImage
+        path: QOwnNotes-x86_64.AppImage
+        retention-days: 1
+    - name: Release QOwnNotes-x86_64.AppImage.zsync
+      run: echo x > "QOwnNotes-x86_64.AppImage.zsync"
+    - name: Upload QOwnNotes-x86_64.AppImage.zsync
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: QOwnNotes-x86_64.AppImage.zsync
+        path: QOwnNotes-x86_64.AppImage.zsync
+        retention-days: 1
+    - name: Release QOwnNotes-x86_64.AppImage.sha256sum
+      run: echo x > "QOwnNotes-x86_64.AppImage.sha256sum"
+    - name: Upload QOwnNotes-x86_64.AppImage.sha256sum
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: QOwnNotes-x86_64.AppImage.sha256sum
+        path: QOwnNotes-x86_64.AppImage.sha256sum
+        retention-days: 1
+  build-snap:
+    name: 🐧 Snap Qt 6.10.2
+    needs: create_release
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
+        shell: bash
+    timeout-minutes: ${{ inputs.cancel == 'build-snap' && 1 || 360 }}
+    steps:
+    - name: Compile application
+      run: |-
+        if [ '${{ inputs.cancel }}' = build-snap ] || [ '${{ inputs.limit }}' = build-snap ]; then sleep 300; fi
+        if [ '${{ inputs.fail }}' = build-snap ]; then exit 1; fi
+      timeout-minutes: ${{ inputs.limit == 'build-snap' && 1 || 360 }}
+    - name: Release QOwnNotes-amd64.snap
+      run: echo x > "QOwnNotes-amd64.snap"
+    - name: Upload QOwnNotes-amd64.snap
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: QOwnNotes-amd64.snap
+        path: QOwnNotes-amd64.snap
+        retention-days: 1
+    - name: Release QOwnNotes-amd64.snap.sha256sum
+      run: echo x > "QOwnNotes-amd64.snap.sha256sum"
+    - name: Upload QOwnNotes-amd64.snap.sha256sum
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: QOwnNotes-amd64.snap.sha256sum
+        path: QOwnNotes-amd64.snap.sha256sum
+        retention-days: 1
+  build-windows:
+    name: 🧊 Windows Qt6
+    needs: create_release
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
+        shell: bash
+    timeout-minutes: ${{ inputs.cancel == 'build-windows' && 1 || 360 }}
+    steps:
+    - name: Compile application
+      run: |-
+        if [ '${{ inputs.cancel }}' = build-windows ] || [ '${{ inputs.limit }}' = build-windows ]; then sleep 300; fi
+        if [ '${{ inputs.fail }}' = build-windows ]; then exit 1; fi
+      timeout-minutes: ${{ inputs.limit == 'build-windows' && 1 || 360 }}
+    - name: Release QOwnNotes.zip
+      run: echo x > "QOwnNotes.zip"
+    - name: Upload QOwnNotes.zip
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: QOwnNotes.zip
+        path: QOwnNotes.zip
+        retention-days: 1
+    - name: Release QOwnNotes.zip.sha256
+      run: echo x > "QOwnNotes.zip.sha256"
+    - name: Upload QOwnNotes.zip.sha256
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: QOwnNotes.zip.sha256
+        path: QOwnNotes.zip.sha256
+        retention-days: 1
+    - name: Release QOwnNotes.zip.sha256sum
+      run: echo x > "QOwnNotes.zip.sha256sum"
+    - name: Upload QOwnNotes.zip.sha256sum
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: QOwnNotes.zip.sha256sum
+        path: QOwnNotes.zip.sha256sum
+        retention-days: 1
+    - name: Release QOwnNotes.msi
+      run: echo x > "QOwnNotes.msi"
+    - name: Upload QOwnNotes.msi
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: QOwnNotes.msi
+        path: QOwnNotes.msi
+        retention-days: 1
+    - name: Release QOwnNotes.msi.sha256sum
+      run: echo x > "QOwnNotes.msi.sha256sum"
+    - name: Upload QOwnNotes.msi.sha256sum
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: QOwnNotes.msi.sha256sum
+        path: QOwnNotes.msi.sha256sum
+        retention-days: 1
+  build-windows-arm64:
+    name: 🧊 Windows ARM64 Qt6
+    needs: create_release
+    continue-on-error: true
+    runs-on: windows-11-arm
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
+        shell: bash
+    timeout-minutes: ${{ inputs.cancel == 'build-windows-arm64' && 1 || 90 }}
+    steps:
+    - name: Compile application
+      run: |-
+        if [ '${{ inputs.cancel }}' = build-windows-arm64 ] || [ '${{ inputs.limit }}' = build-windows-arm64 ]; then sleep 300; fi
+        if [ '${{ inputs.fail }}' = build-windows-arm64 ]; then exit 1; fi
+      timeout-minutes: ${{ inputs.limit == 'build-windows-arm64' && 1 || 60 }}
+    - name: Release QOwnNotes-arm64.zip
+      run: echo x > "QOwnNotes-arm64.zip"
+    - name: Upload QOwnNotes-arm64.zip
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: QOwnNotes-arm64.zip
+        path: QOwnNotes-arm64.zip
+        retention-days: 1
+    - name: Release QOwnNotes-arm64.zip.sha256
+      run: echo x > "QOwnNotes-arm64.zip.sha256"
+    - name: Upload QOwnNotes-arm64.zip.sha256
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: QOwnNotes-arm64.zip.sha256
+        path: QOwnNotes-arm64.zip.sha256
+        retention-days: 1
+    - name: Release QOwnNotes-arm64.zip.sha256sum
+      run: echo x > "QOwnNotes-arm64.zip.sha256sum"
+    - name: Upload QOwnNotes-arm64.zip.sha256sum
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: QOwnNotes-arm64.zip.sha256sum
+        path: QOwnNotes-arm64.zip.sha256sum
+        retention-days: 1
+  build-macos:
+    name: 🍎 macOS Qt6
+    needs: create_release
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
+        shell: bash
+    timeout-minutes: ${{ inputs.cancel == 'build-macos' && 1 || 360 }}
+    steps:
+    - name: Compile application
+      run: |-
+        if [ '${{ inputs.cancel }}' = build-macos ] || [ '${{ inputs.limit }}' = build-macos ]; then sleep 300; fi
+        if [ '${{ inputs.fail }}' = build-macos ]; then exit 1; fi
+      timeout-minutes: ${{ inputs.limit == 'build-macos' && 1 || 360 }}
+    - name: Release QOwnNotes.dmg
+      run: echo x > "QOwnNotes.dmg"
+    - name: Upload QOwnNotes.dmg
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: QOwnNotes.dmg
+        path: QOwnNotes.dmg
+        retention-days: 1
+  build-macos-qt5:
+    name: 🍎 macOS Qt5
+    needs: create_release
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
+        shell: bash
+    timeout-minutes: ${{ inputs.cancel == 'build-macos-qt5' && 1 || 360 }}
+    steps:
+    - name: Compile application
+      run: |-
+        if [ '${{ inputs.cancel }}' = build-macos-qt5 ] || [ '${{ inputs.limit }}' = build-macos-qt5 ]; then sleep 300; fi
+        if [ '${{ inputs.fail }}' = build-macos-qt5 ]; then exit 1; fi
+      timeout-minutes: ${{ inputs.limit == 'build-macos-qt5' && 1 || 360 }}
+    - name: Release QOwnNotesQt5.dmg
+      run: echo x > "QOwnNotesQt5.dmg"
+    - name: Upload QOwnNotesQt5.dmg
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: QOwnNotesQt5.dmg
+        path: QOwnNotesQt5.dmg
+        retention-days: 1
