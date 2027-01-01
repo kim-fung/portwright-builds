@@ -106,7 +106,7 @@ jobs:
       run: |-
         $ErrorActionPreference = 'Stop'
         $app = (Get-Content $env:APP).Trim()
-        $own = (Get-NetIPConfiguration | Where-Object IPv4DefaultGateway | Select-Object -First 1).IPv4Address.IPAddress
+        $own = [Net.Dns]::GetHostAddresses([Net.Dns]::GetHostName()) | Where-Object AddressFamily -eq InterNetwork | Select-Object -First 1 -ExpandProperty IPAddressToString
         function Scan($exe, $from, $to, $csv) {
           Remove-Item $csv -ErrorAction Ignore
           $t = Get-Date
