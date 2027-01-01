@@ -1,0 +1,84 @@
+diff --git a/lib/services/updater.dart b/lib/services/updater.dart
+index 7d590d9..fb46d8d 100644
+--- a/lib/services/updater.dart
++++ b/lib/services/updater.dart
+@@ -41,8 +41,11 @@ class Updater {
+   /// legacy GitHub Releases check below. So does Windows on Arm64, because the
+   /// feed has no architectures and would replace the app with the x64 one.
+   static bool get supportsDesktopUpdates =>
+-      Platform.isWindows && Abi.current() != Abi.windowsArm64 ||
+-      Platform.isLinux;
++      supportsDesktopUpdatesOn(Abi.current());
++
++  /// [supportsDesktopUpdates] for a given [abi], such as `windows_arm64`.
++  static bool supportsDesktopUpdatesOn(Abi abi) =>
++      abi == Abi.windowsX64 || "$abi".startsWith("linux_");
+ 
+   /// Public feed URL used by the desktop updater.
+   static Uri get appArchiveUrl {
+@@ -235,7 +238,30 @@ class Updater {
+         releaseBody: body,
+       );
+     }
+-    return latestVersion != packageInfo.version;
++    return isNewerVersion(
++      installedVersion: packageInfo.version,
++      latestVersion: latestVersion,
++    );
++  }
++
++  /// Whether [latestVersion] is newer than [installedVersion]. The latest
++  /// release can be older, for example after switching from preview to stable.
++  ///
++  /// On macOS, Flutter turns 2.0.0-beta.1 into 2.0.0.1, which cannot be
++  /// ordered. In that case, any different version counts as newer.
++  static bool isNewerVersion({
++    required String installedVersion,
++    required String latestVersion,
++  }) {
++    try {
++      final installed = desktop_updater.DesktopVersionInfo.parse(
++        installedVersion,
++      );
++      final latest = desktop_updater.DesktopVersionInfo.parse(latestVersion);
++      return latest.version!.compareTo(installed.version!) > 0;
++    } on FormatException {
++      return latestVersion != installedVersion;
++    }
+   }
+ 
+   static Future<void> _autoUpdateDesktop() async {
+diff --git a/lib/ui/core/update_available.dart b/lib/ui/core/update_available.dart
+index 7dc645b..3a874d8 100644
+--- a/lib/ui/core/update_available.dart
++++ b/lib/ui/core/update_available.dart
+@@ -26,9 +26,14 @@ class UpdateAvailable extends StatelessWidget {
+         ),
+         TextButton(
+           onPressed: () async {
+-            final url = settings.updateChannel == UpdateChannel.nightly
+-                ? "https://github.com/mumu-lhl/Ciyue/releases/tag/nightly"
+-                : "https://github.com/mumu-lhl/Ciyue/releases/latest";
++            final url = switch (settings.updateChannel) {
++              UpdateChannel.stable =>
++                "https://github.com/mumu-lhl/Ciyue/releases/latest",
++              UpdateChannel.preview =>
++                "https://github.com/mumu-lhl/Ciyue/releases/tag/v${update.version}",
++              UpdateChannel.nightly =>
++                "https://github.com/mumu-lhl/Ciyue/releases/tag/nightly",
++            };
+             if (await canLaunchUrl(Uri.parse(url))) {
+               unawaited(launchUrl(Uri.parse(url)));
+             }
+diff --git a/lib/ui/pages/settings/update.dart b/lib/ui/pages/settings/update.dart
+index d4a8fa0..7758852 100644
+--- a/lib/ui/pages/settings/update.dart
++++ b/lib/ui/pages/settings/update.dart
+@@ -142,6 +142,7 @@ class CheckForUpdates extends StatelessWidget {
+               context,
+             );
+           }
++          return;
+         }
+         if (update.isUpdateAvailable) {
+           if (context.mounted) {

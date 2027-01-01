@@ -1,10 +1,8 @@
 # Builds Ciyue from a pinned commit with the change in patches/, using the steps of its release workflow, then installs and starts it. Publishes nothing.
-name: b4-ciyue
+name: Ciyue on Windows Arm64
+run-name: Ciyue on Windows Arm64
 'on':
   workflow_dispatch: null
-  push:
-    paths:
-    - .github/workflows/b4-ciyue.yml
 permissions:
   contents: read
 jobs:
@@ -231,13 +229,180 @@ jobs:
         if ($LASTEXITCODE) { exit 1 }
         flutter test test/database
         if ($LASTEXITCODE) { exit 1 }
-        flutter analyze lib/services/updater.dart
+        $changed = 'lib/services/updater.dart', 'lib/ui/core/update_available.dart', 'lib/ui/pages/settings/update.dart', 'test/services/updater_test.dart'
+        flutter analyze @changed
         if ($LASTEXITCODE) { exit 1 }
-        dart format --output=none --set-exit-if-changed lib/services/updater.dart
+        dart format --output=show --show=changed --set-exit-if-changed @changed
         if ($LASTEXITCODE) { exit 1 }
         cd packages/hunspell_ffi
         flutter test test/hunspell_ffi_test.dart
         if ($LASTEXITCODE) { exit 1 }
+    - name: Update check in the app
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |
+        Set-Content test/pw_update_test.dart @'
+        import "dart:typed_data";
+
+        import "package:ciyue/core/app_globals.dart";
+        import "package:ciyue/core/http_client.dart";
+        import "package:ciyue/repositories/settings.dart";
+        import "package:ciyue/services/updater.dart";
+        import "package:ciyue/src/generated/i18n/app_localizations.dart";
+        import "package:ciyue/ui/pages/settings/update.dart";
+        import "package:dio/dio.dart";
+        import "package:flutter_smart_dialog/flutter_smart_dialog.dart";
+        import "package:flutter_test/flutter_test.dart";
+        import "package:go_router/go_router.dart";
+        import "package:material_ui/material_ui.dart";
+        import "package:package_info_plus/package_info_plus.dart";
+        import "package:shared_preferences/shared_preferences.dart";
+        import "package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart";
+        import "package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart";
+        import "package:url_launcher_platform_interface/link.dart";
+        import "package:url_launcher_platform_interface/url_launcher_platform_interface.dart";
+
+        class FakeGitHub implements HttpClientAdapter {
+          int status = 200;
+          String body = "";
+
+          @override
+          Future<ResponseBody> fetch(
+            RequestOptions options,
+            Stream<Uint8List>? requestStream,
+            Future<void>? cancelFuture,
+          ) async => ResponseBody.fromString(
+            body,
+            status,
+            headers: {
+              "content-type": ["application/json"],
+            },
+          );
+
+          @override
+          void close({bool force = false}) {}
+        }
+
+        class FakeLauncher extends UrlLauncherPlatform {
+          final opened = <String>[];
+
+          @override
+          LinkDelegate? get linkDelegate => null;
+
+          @override
+          Future<bool> canLaunch(String url) async => true;
+
+          @override
+          Future<bool> launchUrl(String url, LaunchOptions options) async {
+            opened.add(url);
+            return true;
+          }
+        }
+
+        void main() {
+          TestWidgetsFlutterBinding.ensureInitialized();
+          final github = FakeGitHub();
+          final launcher = FakeLauncher();
+
+          setUpAll(() async {
+            SharedPreferencesAsyncPlatform.instance =
+                InMemorySharedPreferencesAsync.empty();
+            prefs = await SharedPreferencesWithCache.create(
+              cacheOptions: const SharedPreferencesWithCacheOptions(),
+            );
+            packageInfo = PackageInfo(
+              appName: "ciyue",
+              packageName: "ciyue",
+              version: "2.5.0-beta.1",
+              buildNumber: "1",
+            );
+            AppHttp.dio.httpClientAdapter = github;
+            UrlLauncherPlatform.instance = launcher;
+          });
+
+          // Presses "Check for updates" and returns every text that was shown.
+          Future<Set<String>> checkForUpdates(WidgetTester tester) async {
+            await tester.pumpWidget(
+              MaterialApp.router(
+                routerConfig: GoRouter(
+                  routes: [
+                    GoRoute(
+                      path: "/",
+                      builder: (_, _) => const Scaffold(body: CheckForUpdates()),
+                    ),
+                  ],
+                ),
+                builder: FlutterSmartDialog.init(),
+                localizationsDelegates: AppLocalizations.localizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                locale: const Locale("en"),
+              ),
+            );
+            await tester.pumpAndSettle();
+            await tester.tap(find.byType(CheckForUpdates));
+            final shown = <String>{};
+            for (var i = 0; i < 100; i++) {
+              await tester.pump(const Duration(milliseconds: 100));
+              shown.addAll(
+                tester.widgetList<Text>(find.byType(Text)).map((t) => t.data ?? ""),
+              );
+            }
+            print("SHOWN $shown");
+            return shown;
+          }
+
+          testWidgets("stable channel: an older release is not an update", (
+            tester,
+          ) async {
+            expect(Updater.supportsDesktopUpdates, isFalse);
+            settings.updateChannel = UpdateChannel.stable;
+            github.status = 200;
+            github.body = '{"tag_name": "v2.4.0", "name": "v2.4.0", "body": ""}';
+            final shown = await checkForUpdates(tester);
+            expect(shown, contains("No update available"));
+            expect(shown, isNot(contains("Update Available")));
+          });
+
+          testWidgets("preview channel: opens the page of the preview release", (
+            tester,
+          ) async {
+            settings.updateChannel = UpdateChannel.preview;
+            github.status = 200;
+            github.body =
+                '[{"tag_name": "nightly", "name": "Nightly Build", "prerelease": true},'
+                '{"tag_name": "v2.5.0-beta.2", "name": "v2.5.0-beta.2", "prerelease": true}]';
+            final shown = await checkForUpdates(tester);
+            expect(shown, contains("Update Available"));
+            await tester.tap(find.widgetWithText(TextButton, "Update"));
+            await tester.pumpAndSettle();
+            print("OPENED ${launcher.opened}");
+            expect(launcher.opened, [
+              "https://github.com/mumu-lhl/Ciyue/releases/tag/v2.5.0-beta.2",
+            ]);
+          });
+
+          testWidgets("failed check: shows only the failure", (tester) async {
+            settings.updateChannel = UpdateChannel.stable;
+            github.status = 500;
+            github.body = "{}";
+            final shown = await checkForUpdates(tester);
+            final l10n = await AppLocalizations.delegate.load(const Locale("en"));
+            expect(shown, contains(l10n.updateCheckFailed));
+            expect(shown, isNot(contains(l10n.noUpdateAvailable)));
+          });
+        }
+        '@
+        flutter test --reporter expanded test/pw_update_test.dart
+        if ($LASTEXITCODE) { exit 1 }
+        # Without the fix, all three must fail. Otherwise the test proves nothing.
+        git apply -R pw/patches/ciyue-fix-lib.patch
+        if ($LASTEXITCODE) { exit 1 }
+        $out = flutter test --reporter expanded test/pw_update_test.dart | Out-String
+        $code = $LASTEXITCODE
+        git apply pw/patches/ciyue-fix-lib.patch
+        $out
+        if ($code -eq 0 -or $out -notmatch '\+0 -3: Some tests failed') { throw "The old code did not fail in all three tests" }
+        exit 0
     - uses: ./pw/start-test
       if: ${{ !cancelled() }}
       with:

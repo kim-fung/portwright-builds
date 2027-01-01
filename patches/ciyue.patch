@@ -1,5 +1,5 @@
 diff --git a/.github/workflows/nightly.yml b/.github/workflows/nightly.yml
-index c7e5cf0a..27671666 100644
+index c7e5cf0..2767166 100644
 --- a/.github/workflows/nightly.yml
 +++ b/.github/workflows/nightly.yml
 @@ -74,6 +74,18 @@ jobs:
@@ -39,7 +39,7 @@ index c7e5cf0a..27671666 100644
            name: "Nightly Build"
            body: ${{ steps.release_body.outputs.body }}
 diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
-index 8aaa6a35..f9e73ede 100644
+index 8aaa6a3..f9e73ed 100644
 --- a/.github/workflows/release.yml
 +++ b/.github/workflows/release.yml
 @@ -45,6 +45,18 @@ jobs:
@@ -102,7 +102,7 @@ index 8aaa6a35..f9e73ede 100644
            bodyFile: RELEASE_NOTES.md
            generateReleaseNotes: false
 diff --git a/.github/workflows/windows-build.yml b/.github/workflows/windows-build.yml
-index 894ad723..d037c3a6 100644
+index 894ad72..d037c3a 100644
 --- a/.github/workflows/windows-build.yml
 +++ b/.github/workflows/windows-build.yml
 @@ -10,6 +10,10 @@ on:
@@ -247,7 +247,7 @@ index 894ad723..d037c3a6 100644
 +            ciyue-windows*.zip
            if-no-files-found: error
 diff --git a/docs/download.md b/docs/download.md
-index e177f536..9221382b 100644
+index e177f53..9221382 100644
 --- a/docs/download.md
 +++ b/docs/download.md
 @@ -24,7 +24,7 @@ Tip: [Obtainium](https://obtainium.imranr.dev/) tracks GitHub releases directly,
@@ -260,7 +260,7 @@ index e177f536..9221382b 100644
  ### Linux
  
 diff --git a/docs/zh/download.md b/docs/zh/download.md
-index bbed65b0..4c58039f 100644
+index bbed65b..4c58039 100644
 --- a/docs/zh/download.md
 +++ b/docs/zh/download.md
 @@ -24,7 +24,7 @@
@@ -273,7 +273,7 @@ index bbed65b0..4c58039f 100644
  ### Linux
  
 diff --git a/inno_setup.iss b/inno_setup.iss
-index 20165ace..1b5ea7d7 100644
+index 20165ac..1b5ea7d 100644
 --- a/inno_setup.iss
 +++ b/inno_setup.iss
 @@ -7,6 +7,10 @@
@@ -302,7 +302,7 @@ index 20165ace..1b5ea7d7 100644
  [Icons]
  Name: "{group}\Ciyue"; Filename: "{app}\Ciyue.exe"
 diff --git a/lib/services/updater.dart b/lib/services/updater.dart
-index 99dfd8e3..7d590d91 100644
+index 99dfd8e..fb46d8d 100644
 --- a/lib/services/updater.dart
 +++ b/lib/services/updater.dart
 @@ -1,4 +1,5 @@
@@ -311,7 +311,7 @@ index 99dfd8e3..7d590d91 100644
  import "dart:io";
  
  import "package:ciyue/core/app_globals.dart";
-@@ -37,9 +38,11 @@ class Updater {
+@@ -37,9 +38,14 @@ class Updater {
    ///
    /// macOS is excluded for now: the signed update feed and release packaging
    /// do not produce macOS entries yet, so macOS clients fall back to the
@@ -320,8 +320,124 @@ index 99dfd8e3..7d590d91 100644
 +  /// feed has no architectures and would replace the app with the x64 one.
    static bool get supportsDesktopUpdates =>
 -      Platform.isWindows || Platform.isLinux;
-+      Platform.isWindows && Abi.current() != Abi.windowsArm64 ||
-+      Platform.isLinux;
++      supportsDesktopUpdatesOn(Abi.current());
++
++  /// [supportsDesktopUpdates] for a given [abi], such as `windows_arm64`.
++  static bool supportsDesktopUpdatesOn(Abi abi) =>
++      abi == Abi.windowsX64 || "$abi".startsWith("linux_");
  
    /// Public feed URL used by the desktop updater.
    static Uri get appArchiveUrl {
+@@ -232,7 +238,30 @@ class Updater {
+         releaseBody: body,
+       );
+     }
+-    return latestVersion != packageInfo.version;
++    return isNewerVersion(
++      installedVersion: packageInfo.version,
++      latestVersion: latestVersion,
++    );
++  }
++
++  /// Whether [latestVersion] is newer than [installedVersion]. The latest
++  /// release can be older, for example after switching from preview to stable.
++  ///
++  /// On macOS, Flutter turns 2.0.0-beta.1 into 2.0.0.1, which cannot be
++  /// ordered. In that case, any different version counts as newer.
++  static bool isNewerVersion({
++    required String installedVersion,
++    required String latestVersion,
++  }) {
++    try {
++      final installed = desktop_updater.DesktopVersionInfo.parse(
++        installedVersion,
++      );
++      final latest = desktop_updater.DesktopVersionInfo.parse(latestVersion);
++      return latest.version!.compareTo(installed.version!) > 0;
++    } on FormatException {
++      return latestVersion != installedVersion;
++    }
+   }
+ 
+   static Future<void> _autoUpdateDesktop() async {
+diff --git a/lib/ui/core/update_available.dart b/lib/ui/core/update_available.dart
+index 7dc645b..3a874d8 100644
+--- a/lib/ui/core/update_available.dart
++++ b/lib/ui/core/update_available.dart
+@@ -26,9 +26,14 @@ class UpdateAvailable extends StatelessWidget {
+         ),
+         TextButton(
+           onPressed: () async {
+-            final url = settings.updateChannel == UpdateChannel.nightly
+-                ? "https://github.com/mumu-lhl/Ciyue/releases/tag/nightly"
+-                : "https://github.com/mumu-lhl/Ciyue/releases/latest";
++            final url = switch (settings.updateChannel) {
++              UpdateChannel.stable =>
++                "https://github.com/mumu-lhl/Ciyue/releases/latest",
++              UpdateChannel.preview =>
++                "https://github.com/mumu-lhl/Ciyue/releases/tag/v${update.version}",
++              UpdateChannel.nightly =>
++                "https://github.com/mumu-lhl/Ciyue/releases/tag/nightly",
++            };
+             if (await canLaunchUrl(Uri.parse(url))) {
+               unawaited(launchUrl(Uri.parse(url)));
+             }
+diff --git a/lib/ui/pages/settings/update.dart b/lib/ui/pages/settings/update.dart
+index d4a8fa0..7758852 100644
+--- a/lib/ui/pages/settings/update.dart
++++ b/lib/ui/pages/settings/update.dart
+@@ -142,6 +142,7 @@ class CheckForUpdates extends StatelessWidget {
+               context,
+             );
+           }
++          return;
+         }
+         if (update.isUpdateAvailable) {
+           if (context.mounted) {
+diff --git a/test/services/updater_test.dart b/test/services/updater_test.dart
+index fad0387..72d93c7 100644
+--- a/test/services/updater_test.dart
++++ b/test/services/updater_test.dart
+@@ -1,7 +1,42 @@
++import "dart:ffi" show Abi;
++
+ import "package:ciyue/services/updater.dart";
+ import "package:flutter_test/flutter_test.dart";
+ 
+ void main() {
++  test("signed desktop updates are for Windows x64 and Linux", () {
++    expect(Updater.supportsDesktopUpdatesOn(Abi.windowsX64), isTrue);
++    expect(Updater.supportsDesktopUpdatesOn(Abi.linuxX64), isTrue);
++    expect(Updater.supportsDesktopUpdatesOn(Abi.linuxArm64), isTrue);
++    // The feed would replace the Arm64 app with the x64 one.
++    expect(Updater.supportsDesktopUpdatesOn(Abi.windowsArm64), isFalse);
++    expect(Updater.supportsDesktopUpdatesOn(Abi.macosArm64), isFalse);
++  });
++
++  group("Updater.isNewerVersion", () {
++    bool isNewer(String latest, {required String than}) =>
++        Updater.isNewerVersion(installedVersion: than, latestVersion: latest);
++
++    test("reports newer releases only", () {
++      expect(isNewer("2.10.0", than: "2.9.0"), isTrue);
++      expect(isNewer("2.4.0", than: "2.4.0"), isFalse);
++      expect(isNewer("2.3.0", than: "2.4.0"), isFalse);
++    });
++
++    test("orders preview releases", () {
++      expect(isNewer("2.5.0-beta.1", than: "2.4.0"), isTrue);
++      expect(isNewer("2.5.0-beta.10", than: "2.5.0-beta.9"), isTrue);
++      expect(isNewer("2.5.0", than: "2.5.0-beta.1"), isTrue);
++      // Regression: after switching from preview to stable, the older stable
++      // release was reported as an update.
++      expect(isNewer("2.4.0", than: "2.5.0-beta.1"), isFalse);
++    });
++
++    test("falls back to inequality for macOS preview versions", () {
++      expect(isNewer("2.5.0-beta.2", than: "2.5.0.1"), isTrue);
++    });
++  });
++
+   group("Updater.displayVersion", () {
+     test("strips a leading v from stable and preview tags", () {
+       expect(Updater.displayVersion("v2.2.0"), "2.2.0");
