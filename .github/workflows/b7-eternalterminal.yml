@@ -141,14 +141,13 @@ jobs:
         window: 'false'
         expect: arm64
         artifact: eternalterminal-${{ matrix.version }}-start
-    - name: Start a Linux server in WSL
-      timeout-minutes: 15
+    - name: Start a Linux server in WSL and connect with the Arm64 version
+      timeout-minutes: 25
       shell: pwsh
-      run: ./scripts/b7-eternalterminal-server.ps1
-    - name: Connect with the Arm64 version
-      timeout-minutes: 15
-      shell: pwsh
-      run: ./scripts/b7-eternalterminal-connect.ps1 -Et "$PWD\arm64\et.exe" -Name arm64
+      run: |
+        # One step, because the server ends with the step that started it.
+        ./scripts/b7-eternalterminal-server.ps1
+        ./scripts/b7-eternalterminal-connect.ps1 -Et "$PWD\arm64\et.exe" -Name arm64
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       if: ${{ !cancelled() }}
       with:

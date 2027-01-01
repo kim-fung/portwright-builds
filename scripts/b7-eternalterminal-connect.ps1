@@ -72,5 +72,5 @@ if ("$answer" -notmatch 'through the tunnel') { $failed += 'tunnel' }
 Get-Process et -ErrorAction Ignore | Stop-Process -Force
 Stop-Process $web -Force -ErrorAction Ignore
 Get-ChildItem $env:TEMP -Filter 'et*' -ErrorAction Ignore | ForEach-Object { $_.Name }
-if ($failed) { Get-Content etserver.txt -Tail 60 -ErrorAction Ignore; Get-ChildItem $env:TEMP -Filter 'etclient*.log' | ForEach-Object { "== $($_.Name)"; Get-Content $_ -Tail 40 }; throw "Failed: $($failed -join ', ')" }
+if ($failed) { cmd /c "wsl -d server -- ps aux <nul 2>&1"; Get-Content etserver.txt, etserver-errors.txt -Tail 60 -ErrorAction Ignore; Get-ChildItem $env:TEMP -Filter 'etclient*.log' | ForEach-Object { "== $($_.Name)"; Get-Content $_ -Tail 40 }; throw "Failed: $($failed -join ', ')" }
 "All passed for $Name"

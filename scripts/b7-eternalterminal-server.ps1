@@ -41,7 +41,7 @@ if ($LASTEXITCODE) { throw 'The Linux setup failed' }
 # Its question window would cover the pictures.
 Set-NetFirewallProfile -All -NotifyOnListen False
 Start-Process wsl -ArgumentList '-d', 'server', '--', '/usr/sbin/sshd', '-D', '-e', '-p', '2222', '-o', 'ListenAddress=127.0.0.1' -WindowStyle Hidden -RedirectStandardError sshd.txt
-Start-Process wsl -ArgumentList '-d', 'server', '--', 'etserver', '--port', '2022', '--bindip', '127.0.0.1', '--logtostdout' -WindowStyle Hidden -RedirectStandardOutput etserver.txt
+Start-Process wsl -ArgumentList '-d', 'server', '--', 'etserver', '--port', '2022', '--bindip', '127.0.0.1', '--logtostdout' -WindowStyle Hidden -RedirectStandardOutput etserver.txt -RedirectStandardError etserver-errors.txt
 Start-Sleep 8
 @"
 Host wsltest
@@ -54,3 +54,9 @@ Host wsltest
 "@ | Set-Content "$HOME\.ssh\config"
 $answer = cmd /c "ssh wsltest `"uname -sm; which etterminal`" <nul 2>&1"; $answer
 if ("$answer" -notmatch 'aarch64.*etterminal') { Get-Content sshd.txt, etserver.txt; throw 'ssh does not reach the server' }
+# Both servers must still be there after a few seconds.
+Start-Sleep 5
+foreach ($port in 2222, 2022) {
+  $c = [Net.Sockets.TcpClient]::new()
+  try { $c.Connect('127.0.0.1', $port); "Port $port answers" } catch { cmd /c "wsl -d server -- ps aux <nul 2>&1"; Get-Content sshd.txt, etserver.txt, etserver-errors.txt; throw "Nothing answers on port $port" } finally { $c.Dispose() }
+}
