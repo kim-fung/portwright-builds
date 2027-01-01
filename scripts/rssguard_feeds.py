@@ -1,4 +1,4 @@
-"""Adds two feeds to a new RSS Guard database, or checks that the app has read them."""
+"""Adds two feeds to a new RSS Guard database, or checks that the app has read them, opened an article and asked for the video."""
 import os
 import re
 import sqlite3
@@ -19,7 +19,10 @@ if sys.argv[1:] == ['check']:
     local = [title for feed, title, _ in rows if feed == 1]
     remote = [title for feed, title, _ in rows if feed == 2]
     print(len(local), 'local and', len(remote), 'HTTPS articles')
-    sys.exit(0 if TITLE in local and remote else 1)
+    opened = db.execute('select count(*) from Messages where feed = 1 and is_read = 1').fetchone()[0]
+    played = 'GET /test.mp4' in open(r'C:\rssserver.txt', encoding='utf-8', errors='replace').read()
+    print('article opened:', bool(opened), '- video requested:', played)
+    sys.exit(0 if TITLE in local and remote and opened and played else 1)
 
 os.makedirs(r'C:\rssfeed', exist_ok=True)
 with open(r'C:\rssfeed\feed.xml', 'w', encoding='windows-1250') as file:

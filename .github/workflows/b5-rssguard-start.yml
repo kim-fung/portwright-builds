@@ -103,7 +103,7 @@ jobs:
         7z e ff.zip -off ffmpeg.exe -r | Select-Object -Last 2
         ./ff/ffmpeg.exe -hide_banner -loglevel error -f lavfi -i testsrc2=size=640x360:rate=25:duration=60 -f lavfi -i sine=duration=60 -c:v mpeg4 -q:v 3 -c:a aac -movflags +faststart C:\rssfeed\test.mp4
         Get-Item C:\rssfeed\*
-        Start-Process python -ArgumentList '-m','http.server','8123','--bind','127.0.0.1','--directory','C:\rssfeed' -WindowStyle Hidden
+        Start-Process python -ArgumentList '-m','http.server','8123','--bind','127.0.0.1','--directory','C:\rssfeed' -WindowStyle Hidden -RedirectStandardError C:\rssserver.txt -RedirectStandardOutput C:\rssserver-out.txt
     - name: Read feeds and play a video with the portable app
       if: ${{ !cancelled() }}
       uses: ./pw-tools/start-test
@@ -123,23 +123,27 @@ jobs:
             [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
             $bmp.Save("$env:RESULTS\$name.png")
           }
-          # GitHub's Arm64 machine opens a window about WSL that would get the keys.
-          if ('${{ matrix.expect }}' -eq 'arm64') { Get-Process WindowsTerminal, wsl -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2 }
+          Add-Type -Namespace Win -Name Input -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, System.IntPtr e);'
+          # GitHub's Arm64 machine opens a window about WSL that covers the app.
+          function Close-Wsl { if ('${{ matrix.expect }}' -eq 'arm64') { Get-Process WindowsTerminal, wsl -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1 } }
           $shell = New-Object -ComObject WScript.Shell
-          [void]$shell.AppActivate([int]$env:APP_PROCESS_ID)
-          Start-Sleep 2
-          $shell.SendKeys('^+j')
+          Close-Wsl
+          # The first article in the list.
+          [void][Win.Input]::SetCursorPos(560, 159); Start-Sleep -Milliseconds 300
+          [Win.Input]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [Win.Input]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
           Start-Sleep 8
+          Close-Wsl
           Save-Screen article
           $shell.SendKeys('^k'); Start-Sleep -Milliseconds 300
           $shell.SendKeys('a'); Start-Sleep -Milliseconds 300
           $shell.SendKeys('p')
           Start-Sleep 10
+          Close-Wsl
           Save-Screen video-1
           Start-Sleep 4
           Save-Screen video-2
           python "$env:GITHUB_WORKSPACE\pw-tools\scripts\rssguard_feeds.py" check
-          if ($LASTEXITCODE) { throw 'The feeds were not read.' }
+          if ($LASTEXITCODE) { throw 'The feeds were not read, or the article or the video was not opened.' }
     - name: Log of the app
       if: ${{ !cancelled() }}
       shell: pwsh
