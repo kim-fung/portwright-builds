@@ -7,8 +7,8 @@ import sys
 DB = r'C:\rssdata\database\database.db'
 CONFIG = r'C:\rssdata\config\config.ini'
 TITLE = 'Příliš žluťoučký kůň'
-FEEDS = (('Local feed (windows-1250)', 'http://127.0.0.1:8123/feed.xml'),
-         ('GitHub over HTTPS', 'https://github.com/martinrotter/rssguard/releases.atom'))
+FEEDS = (('Local feed (windows-1250)', 'http://127.0.0.1:8123/feed.xml', '{"type": 1}'),
+         ('GitHub over HTTPS', 'https://github.com/martinrotter/rssguard/releases.atom', '{"type": 3}'))
 
 if sys.argv[1:] == ['check']:
     db = sqlite3.connect(f'file:{DB}?mode=ro', uri=True)
@@ -25,7 +25,7 @@ os.makedirs(r'C:\rssfeed', exist_ok=True)
 with open(r'C:\rssfeed\feed.xml', 'w', encoding='windows-1250') as file:
     file.write(f'''<?xml version="1.0" encoding="windows-1250"?>
 <rss version="2.0"><channel><title>Local feed</title><link>http://127.0.0.1:8123/</link><description>Test</description>
-<item><title>{TITLE}</title><link>http://127.0.0.1:8123/1</link><guid>1</guid><pubDate>Thu, 31 Dec 2026 10:00:00 GMT</pubDate>
+<item><title>{TITLE}</title><link>http://127.0.0.1:8123/test.mp4</link><guid>1</guid><pubDate>Thu, 31 Dec 2026 10:00:00 GMT</pubDate>
 <description><![CDATA[<h1>{TITLE}</h1><p>úpěl ďábelské ódy. <b>Bold</b> and <i>italic</i>.</p><table border="1"><tr><td>one</td><td>two</td></tr></table>]]></description></item>
 <item><title>Second article</title><link>http://127.0.0.1:8123/2</link><guid>2</guid><pubDate>Thu, 31 Dec 2026 09:00:00 GMT</pubDate><description>Text</description></item>
 </channel></rss>''')
@@ -37,9 +37,9 @@ if not account:
     db.execute("insert into Accounts(id, ordr, type) values(1, 0, 'std-rss')")
     account = (1,)
 db.execute('delete from Feeds')
-for number, (title, source) in enumerate(FEEDS, 1):
-    db.execute('insert into Feeds(id, ordr, title, date_created, category, source, update_type, account_id, custom_id) '
-               'values(?, ?, ?, 0, -1, ?, 0, ?, ?)', (number, number - 1, title, source, account[0], str(number)))
+for number, (title, source, data) in enumerate(FEEDS, 1):
+    db.execute('insert into Feeds(id, ordr, title, date_created, category, source, update_type, account_id, custom_id, custom_data) '
+               'values(?, ?, ?, 0, -1, ?, 1, ?, ?, ?)', (number, number - 1, title, source, account[0], str(number), data))
 db.commit()
 db.close()
 
