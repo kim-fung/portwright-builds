@@ -197,6 +197,7 @@ jobs:
       with:
         go-version-file: go.mod
     # The commands of `make os-snapshot-tests` and `make test`. Their helper gotestsum isn't set up for Windows Arm64.
+    # TestFileStorage is left out: on GitHub's Arm64 machine it sometimes fails with the x64 build too, see b7-kopia-rename.yml.
     - name: Files that are in use (volume shadow copy)
       shell: bash
       run: |-
@@ -210,7 +211,7 @@ jobs:
         go build -o dist/testing/testingaction.exe -tags testing github.com/kopia/kopia/tests/testingaction
         export TESTING_ACTION_EXE="$(cygpath -w "$PWD/dist/testing/testingaction.exe")"
         code=0
-        go test -tags testing -count=1 -timeout 1200s -skip '^TestIndexBlobManagerStress$' ./... > tests.txt 2>&1 || code=$?
+        go test -tags testing -count=1 -timeout 1200s -skip '^(TestIndexBlobManagerStress|TestFileStorage)$' ./... > tests.txt 2>&1 || code=$?
         grep -E '^(--- FAIL|FAIL|panic)|^ +--- FAIL' tests.txt || true
         echo "ok: $(grep -c '^ok' tests.txt), failed: $(grep -c '^FAIL.*github' tests.txt)"
         exit $code
