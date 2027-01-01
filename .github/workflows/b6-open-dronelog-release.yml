@@ -1,0 +1,63 @@
+# One release of Open DroneLog with stand-ins for the builds. The conditions, limits and dependencies are those of the changed build.yml. Publishes nothing.
+name: Open DroneLog release stand-in
+'on':
+  workflow_call:
+    inputs:
+      case: { type: string, required: true }
+      x64: { type: string, default: ok }
+      arm64: { type: string, default: ok }
+permissions:
+  contents: read
+  actions: read
+jobs:
+  resolve-tag:
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo tag
+  build:
+    needs: resolve-tag
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { os: linux }
+        - { os: windows }
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.os == 'windows' && inputs.x64 == 'cancelled' && 1 || 10 }}
+    steps:
+    - if: matrix.os == 'windows' && inputs.x64 == 'failed'
+      run: exit 1
+    - if: matrix.os == 'windows' && inputs.x64 == 'cancelled'
+      run: sleep 300
+    - run: sleep 15
+  build-windows-arm64:
+    needs: resolve-tag
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.arm64 == 'cancelled' && 1 || 10 }}
+    continue-on-error: true
+    steps:
+    - name: Build Windows Arm64 Tauri app
+      timeout-minutes: ${{ inputs.arm64 == 'limit' && 1 || 5 }}
+      run: |-
+        case '${{ inputs.arm64 }}' in failed) exit 1;; limit|cancelled) sleep 280;; esac
+    - name: Upload Windows Arm64 installer to release (not signed)
+      run: echo arm64 > uploaded
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ${{ inputs.case }}-arm64
+        path: uploaded
+        retention-days: 1
+  checksums:
+    needs: [resolve-tag, build]
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+    - env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" -q '.jobs[]|select(.name|contains("${{ inputs.case }}") and contains("arm64"))|"Arm64 job now: \(.status)"' | tee checksums
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ${{ inputs.case }}-checksums
+        path: checksums
+        retention-days: 1

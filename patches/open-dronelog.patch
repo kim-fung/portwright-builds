@@ -1,0 +1,67 @@
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index b589ff0..cbaa348 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -273,6 +273,50 @@ jobs:
+             --clobber
+           echo "Uploaded Windows assets to release $TAG"
+ 
++  # Extra job on purpose: the other files and the checksums don't wait for it.
++  build-windows-arm64:
++    needs: resolve-tag
++    permissions:
++      contents: write
++    runs-on: windows-11-arm
++    timeout-minutes: 60
++    continue-on-error: true
++
++    steps:
++      - name: Checkout
++        uses: actions/checkout@v6
++        with:
++          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref || needs.resolve-tag.outputs.tag }}
++
++      - name: Setup Node
++        uses: actions/setup-node@v5
++        with:
++          node-version: '22'
++          cache: 'npm'
++
++      - name: Install frontend dependencies
++        run: npm ci
++
++      - name: Setup Rust
++        uses: dtolnay/rust-toolchain@stable
++
++      - name: Build Windows Arm64 Tauri app
++        timeout-minutes: 45
++        shell: bash
++        env:
++          CL: /std:c++17 /EHsc
++        run: npm run tauri build -- --bundles nsis --verbose
++
++      - name: Upload Windows Arm64 installer to release (not signed)
++        shell: bash
++        env:
++          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
++          TAG: ${{ needs.resolve-tag.outputs.tag }}
++        run: |
++          gh release upload "$TAG" src-tauri/target/release/bundle/nsis/*_arm64-setup.exe \
++            --repo "${{ github.repository }}" \
++            --clobber
++
+   checksums:
+     needs: [resolve-tag, build]
+     if: always() && needs.build.result == 'success'
+diff --git a/README.md b/README.md
+index 2a0211c..4a7e4d6 100644
+--- a/README.md
++++ b/README.md
+@@ -178,6 +178,7 @@ There is no installation step if you want to use the standalone binary builds, j
+ ###  Windows (64-bit)
+ * **`Open.DroneLog_(version)_x64-setup.exe`**: Standard installer. **Best for most users.**
+ * **`Open.DroneLog_(version)_x64_en-US.msi`**: Enterprise installer. For IT admins deploying to multiple PCs.
++* **`Open.DroneLog_(version)_arm64-setup.exe`**: Installer for Windows on Arm PCs. Not signed.
+ 
+ ###  macOS
+ *(Files available for both `aarch64` / Apple Silicon and `x64` / Intel)*
