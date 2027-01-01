@@ -1,0 +1,49 @@
+# Checks which files Freerouting's release and snapshot would get when the Arm64 build fails, hangs or is cancelled, and when the x64 build fails. Jobs fail on purpose, so this run is red; only the Check job must pass. Publishes nothing.
+name: Freerouting on Windows Arm64, release conditions
+'on':
+  workflow_dispatch: null
+permissions:
+  contents: read
+jobs:
+  release:
+    name: ${{ matrix.case }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { case: all-good, x64: ok, arm64: ok }
+        - { case: arm-failed, x64: ok, arm64: failed }
+        - { case: arm-step-limit, x64: ok, arm64: limit }
+        - { case: arm-cancelled, x64: ok, arm64: cancelled }
+        - { case: x64-failed, x64: failed, arm64: ok }
+        - { case: x64-cancelled, x64: cancelled, arm64: ok }
+    uses: ./.github/workflows/b8-freerouting-release.yml
+    with:
+      case: ${{ matrix.case }}
+      x64: ${{ matrix.x64 }}
+      arm64: ${{ matrix.arm64 }}
+  check:
+    name: Check
+    needs: release
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@v4
+      with:
+        path: got
+        pattern: result-*
+    - name: The patch has continue-on-error in both workflows and no condition on the jobs after it
+      run: |-
+        [ "$(grep -c '^+    continue-on-error: true' patches/freerouting-3.patch)" = 2 ]
+        [ "$(grep -c '^+      - build-windows-arm64' patches/freerouting-3.patch)" = 2 ]
+        ! grep '^+    if:' patches/freerouting-3.patch
+    - name: Compare
+      run: |-
+        got=$(cd got; for f in *; do echo "${f#result-}:$(cat "$f/result")"; done | sort | tr '\n' ' ')
+        cases='all-good:ARM64+X64 arm-failed:X64 arm-step-limit:X64'
+        if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then cases='all-good:ARM64+X64 arm-cancelled:ARM64+X64 arm-failed:X64 arm-step-limit:X64 x64-cancelled:ARM64+X64'; fi
+        want=$(for w in release snapshot; do for c in $cases; do echo "$w-$c"; done; done | sort | tr '\n' ' ')
+        echo "Got:  $got"; echo "Want: $want"; [ "$got" = "$want" ]

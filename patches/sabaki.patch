@@ -1,5 +1,5 @@
 diff --git a/.github/workflows/create-release.yml b/.github/workflows/create-release.yml
-index 6bf28b01..df09cd3a 100644
+index 6bf28b01..a7e4f083 100644
 --- a/.github/workflows/create-release.yml
 +++ b/.github/workflows/create-release.yml
 @@ -23,10 +23,15 @@ jobs:
@@ -31,7 +31,7 @@ index 6bf28b01..df09cd3a 100644
        - uses: actions/upload-artifact@v7
          with:
 -          name: dist-${{ runner.os }}
-+          name: dist-${{ runner.os }}-${{ runner.arch }}
++          name: dist-${{ matrix.os }}
            path: dist/sabaki-*
            if-no-files-found: error
  

@@ -1,0 +1,65 @@
+# Freerouting's publish-signed-release.yml downloads the release files to ./staging and later runs actions/checkout in the same folder. This shows what is left in ./staging, and compares two other ways. Publishes nothing.
+name: Freerouting, release files after a later checkout
+'on':
+  workflow_dispatch: null
+permissions:
+  contents: read
+jobs:
+  staged:
+    runs-on: ubuntu-latest
+    steps:
+    - run: |-
+        mkdir staging; echo jar > staging/freerouting-2.6.0.jar; echo msi > staging/freerouting-2.6.0-windows-x64.msi
+        echo cli > freerouting-cli.exe; zip -j -q staging/freerouting-cli-2.6.0-windows-x64.zip freerouting-cli.exe
+    - uses: actions/upload-artifact@v4
+      with:
+        name: release-staging-v2.6.0
+        path: ./staging
+        retention-days: 1
+  publish:
+    name: ${{ matrix.name }}
+    needs: staged
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { name: 'As in the workflow', order: last, clean: 'true', left: 'no' }
+        - { name: 'The same with clean false', order: last, clean: 'false', left: 'no' }
+        - { name: 'Checkout as the first step', order: first, clean: 'true', left: 'yes' }
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout repository first
+      if: matrix.order == 'first'
+      uses: actions/checkout@v5
+      with:
+        repository: freerouting/freerouting
+        ref: v2.6.0
+    - name: Download staged build artifacts
+      uses: actions/download-artifact@v4
+      with:
+        name: release-staging-v2.6.0
+        path: ./staging
+    - name: Before
+      run: ls -la ./staging
+    - name: Checkout repository for plugin packaging
+      if: matrix.order == 'last'
+      uses: actions/checkout@v5
+      with:
+        repository: freerouting/freerouting
+        ref: v2.6.0
+        clean: ${{ matrix.clean }}
+    - name: After
+      run: |-
+        ls -la ./staging || echo "There is no ./staging any more"
+        ls scripts/packaging
+    - name: First command of the packaging step
+      id: unzip
+      continue-on-error: true
+      run: |-
+        mkdir -p build/cli-bins/windows-x64
+        unzip -q -o "./staging/freerouting-cli-2.6.0-windows-x64.zip" -d build/cli-bins/windows-x64
+    - name: Check
+      run: |-
+        left=no; if [ -e staging/freerouting-2.6.0.jar ]; then left=yes; fi
+        echo "Files left: $left. The packaging step: ${{ steps.unzip.outcome }}"
+        [ "$left" = "${{ matrix.left }}" ]

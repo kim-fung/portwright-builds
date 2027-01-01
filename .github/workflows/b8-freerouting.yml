@@ -1,0 +1,181 @@
+# Builds Freerouting from a pinned commit with the change in patches/, with the steps of its release and snapshot workflows. Tries updates of installed versions, installs the new MSI, routes a board from the command line and opens it in the window. Publishes nothing.
+name: Freerouting on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-freerouting.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    name: build (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - {arch: arm64, runner: windows-11-arm, machine: aarch64, jdk: microsoft}
+        - {arch: x64, runner: windows-latest, machine: amd64, jdk: temurin}
+    defaults:
+      run:
+        shell: pwsh
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    env:
+      VERSION: 2.7.0
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: freerouting/freerouting
+        ref: 2e71fb2dff238be407acc616f888ea54f118d3ca
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/freerouting-3.patch
+        git diff --stat
+    - name: Set up JDK
+      uses: actions/setup-java@v5
+      with:
+        distribution: ${{ matrix.jdk }}
+        java-version: '25'
+    - name: Build with Gradle
+      timeout-minutes: 20
+      run: .\gradlew.bat dist --no-daemon
+    - name: Install WiX
+      if: matrix.arch == 'arm64'
+      timeout-minutes: 5
+      run: |
+        $ErrorActionPreference = 'Stop'
+        Invoke-WebRequest https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip -OutFile "$env:RUNNER_TEMP\wix.zip"
+        if ((Get-FileHash "$env:RUNNER_TEMP\wix.zip").Hash -ne '6AC824E1642D6F7277D0ED7EA09411A508F6116BA6FAE0AA5F2C7DAA2FF43D31') { throw 'Unexpected WiX checksum' }
+        Expand-Archive "$env:RUNNER_TEMP\wix.zip" "$env:RUNNER_TEMP\wix"
+        "$env:RUNNER_TEMP\wix" >> $env:GITHUB_PATH
+    - name: Create Distribution
+      timeout-minutes: 10
+      run: .\scripts\build\create-distribution-windows-${{ matrix.arch }}.bat $env:VERSION
+    - name: Create the snapshot distribution
+      timeout-minutes: 10
+      run: |-
+        Remove-Item "$env:JAVA_HOME\runtime" -Recurse -Force
+        .\scripts\build\create-distribution-SNAPSHOT-windows-${{ matrix.arch }}.bat SNAPSHOT-20270101_000000
+        Get-ChildItem scripts\build\*.msi | Format-Table Name, Length
+        foreach ($v in $env:VERSION, 'SNAPSHOT-20270101_000000') { if (-not (Test-Path "scripts\build\freerouting-$v-windows-${{ matrix.arch }}.msi")) { throw "No MSI for $v" } }
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: freerouting-${{ matrix.arch }}
+        path: scripts/build/*.msi
+        retention-days: 3
+    - name: Build a newer version for the update test
+      timeout-minutes: 10
+      run: |-
+        Remove-Item "$env:JAVA_HOME\runtime" -Recurse -Force
+        .\scripts\build\create-distribution-windows-${{ matrix.arch }}.bat 2.7.1
+        Move-Item scripts\build\freerouting-2.7.1-windows-${{ matrix.arch }}.msi "$env:RUNNER_TEMP\newer.msi"
+    - name: The new scripts stop on errors
+      if: matrix.arch == 'arm64'
+      run: |-
+        function Try($what, $unwanted) {
+          foreach ($script in 'windows-arm64', 'SNAPSHOT-windows-arm64') {
+            $text = & ".\scripts\build\create-distribution-$script.bat" 9.9.9 2>&1 | Out-String
+            "$what, ${script}: exit code $LASTEXITCODE"
+            if ($LASTEXITCODE -eq 0) { $text; throw 'The script went on' }
+            if ($unwanted -and $text -match $unwanted) { $text; throw "The script came to: $unwanted" }
+          }
+        }
+        Try 'jlink fails (the runtime folder exists)' 'Creating the installer package'
+        Rename-Item build\dist dist-away
+        foreach ($script in 'windows-arm64', 'SNAPSHOT-windows-arm64') {
+          Remove-Item "$env:JAVA_HOME\runtime" -Recurse -Force
+          $text = & ".\scripts\build\create-distribution-$script.bat" 9.9.9 2>&1 | Out-String
+          "jpackage fails (no input folder), ${script}: exit code $LASTEXITCODE"
+          if ($LASTEXITCODE -eq 0 -or $text -notmatch 'Creating the installer package' -or $text -match 'cannot find the file') { $text; throw 'The script did not stop at jpackage' }
+        }
+        Rename-Item build\dist-away dist
+        exit 0
+    - name: Update installed versions
+      run: |-
+        $ErrorActionPreference = 'Stop'
+        $exe = "$env:LOCALAPPDATA\freerouting\freerouting.exe"
+        function Installed { Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction Ignore | Where-Object DisplayName -match '^freerouting' }
+        function State { if (Test-Path $exe) { $b = [IO.File]::ReadAllBytes($exe); $m = '{0:X4}' -f [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4) } else { $m = 'no freerouting.exe' }; "  Installed: $((Installed).DisplayVersion -join ', '), machine type: $m" }
+        function Msi($what, $file) { $p = Start-Process msiexec -ArgumentList $what, $file, /qn, /norestart -Wait -PassThru; $script:code = $p.ExitCode; "msiexec $what $(Split-Path $file -Leaf): exit code $code"; State }
+        $new = (Get-Item scripts\build\freerouting-2.7.0-windows-${{ matrix.arch }}.msi).FullName
+        $old = "$env:RUNNER_TEMP\freerouting-2.6.0-windows-x64.msi"
+        Invoke-WebRequest https://github.com/freerouting/freerouting/releases/download/v2.6.0/freerouting-2.6.0-windows-x64.msi -OutFile $old
+        '## The new version over the released x64 version'
+        Msi /i $old; if ($code) { throw 'The released version was not installed' }
+        Msi /i $new
+        if ($code) {
+          if ('${{ matrix.arch }}' -eq 'x64') { throw 'The update failed' }
+          if ((Installed).DisplayVersion -notmatch '^2\.6\.0') { throw 'The old version is gone' }
+          '## The same after uninstalling the x64 version'
+          Msi /x $old; if ($code) { throw 'The old version was not removed' }
+          Msi /i $new; if ($code) { throw 'The new version was not installed' }
+        }
+        '## A newer version over the new version'
+        Msi /i "$env:RUNNER_TEMP\newer.msi"; if ($code -or @(Installed).Count -ne 1 -or (Installed).DisplayVersion -notmatch '^2\.7\.1') { throw 'The update failed' }
+        Msi /x "$env:RUNNER_TEMP\newer.msi"; if ($code) { throw 'It was not removed' }
+        Remove-Item (Split-Path $exe) -Recurse -Force -ErrorAction Ignore
+        New-Item -ItemType Directory C:\board | Out-Null
+        Copy-Item fixtures\Issue508-DAC2020_bm01.dsn, fixtures\Issue957-smoke-ldo-led.dsn C:\board
+    - uses: ./pw/start-test
+      with:
+        path: scripts/build/freerouting-2.7.0-windows-${{ matrix.arch }}.msi
+        main: freerouting.exe
+        window: 'true'
+        seconds: '40'
+        expect: ${{ matrix.arch }}
+        arguments: -de C:\board\Issue508-DAC2020_bm01.dsn --feature_flags.offline_mode=true
+        script: |-
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Get-Process | Where-Object MainWindowTitle | Format-Table Id, ProcessName, MainWindowTitle
+          $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $pic = [Drawing.Bitmap]::new($b.Width, $b.Height); $g = [Drawing.Graphics]::FromImage($pic)
+          $g.CopyFromScreen(0, 0, 0, 0, $pic.Size); $pic.Save("$env:RESULTS\board.png")
+          $env:APP_PATH
+          $env:APP_PATH > "$env:RUNNER_TEMP\app.txt"
+        artifact: freerouting-start-${{ matrix.arch }}
+    - name: Inspect the installed app
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect (Split-Path (Get-Content "$env:RUNNER_TEMP\app.txt").Trim())
+        exit 0
+    - name: Route two boards with the installed app
+      timeout-minutes: 15
+      run: |-
+        Get-Process freerouting -ErrorAction Ignore | Stop-Process -Force
+        $app = (Get-Content "$env:RUNNER_TEMP\app.txt").Trim(); $app
+        (Get-ChildItem "$env:LOCALAPPDATA\freerouting", "$env:ProgramFiles\freerouting" -Filter freerouting.exe -Recurse -ErrorAction Ignore).FullName
+        New-Item -ItemType Directory out | Out-Null
+        foreach ($board in 'Issue508-DAC2020_bm01', 'Issue957-smoke-ldo-led') {
+          $t = Get-Date
+          & $app -de "C:\board\$board.dsn" -do "$PWD\out\$board.ses" -mp 5 --gui.enabled=false --feature_flags.offline_mode=true 2>&1 | Tee-Object "out\$board.log" | Select-Object -Last 12
+          "$board took $([int]((Get-Date) - $t).TotalSeconds) s"
+          if (-not (Test-Path "out\$board.ses") -or (Get-Item "out\$board.ses").Length -lt 500) { throw "No routes for $board" }
+          $text = Get-Content "out\$board.ses" -Raw
+          $wires = [regex]::Matches($text, '[(]wire').Count; $vias = [regex]::Matches($text, '[(]via').Count
+          "${board}: $wires wires, $vias vias"
+        }
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: freerouting-routes-${{ matrix.arch }}
+        path: out
+        retention-days: 3
+  compare:
+    name: Compare the routes of x64 and Arm64
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: freerouting-routes-*
+    - run: |-
+        sha256sum */*.ses
+        for f in Issue508-DAC2020_bm01 Issue957-smoke-ldo-led; do
+          if cmp freerouting-routes-x64/$f.ses freerouting-routes-arm64/$f.ses; then echo "$f: the same routes"; else diff freerouting-routes-x64/$f.ses freerouting-routes-arm64/$f.ses | head -20; exit 1; fi
+        done

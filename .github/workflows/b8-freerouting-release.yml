@@ -1,0 +1,68 @@
+# Called by b8-freerouting-timeout.yml: the jobs around the Arm64 build in Freerouting's release and snapshot workflows with the change, with cheap stand-ins. Publishes nothing.
+name: Freerouting release jobs, stand-ins
+'on':
+  workflow_call:
+    inputs:
+      case: { type: string, required: true }
+      x64: { type: string, required: true }
+      arm64: { type: string, required: true }
+permissions:
+  contents: read
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+  build-windows-x64:
+    needs: [ setup ]
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.x64 == 'cancelled' && github.run_attempt == '1' && 1 || 30 }}
+    steps:
+      - if: inputs.x64 == 'cancelled' && github.run_attempt == '1'
+        run: sleep 600
+      - if: inputs.x64 == 'failed'
+        run: exit 1
+      - run: echo built > X64
+      - uses: actions/upload-artifact@v4
+        with: { name: 'dist-${{ inputs.case }}-x64', path: X64, retention-days: 1 }
+  build-windows-arm64:
+    needs: [ setup ]
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.arm64 == 'cancelled' && github.run_attempt == '1' && 1 || 60 }}
+    # A failed ARM64 build does not block the release.
+    continue-on-error: true
+    steps:
+      - if: inputs.arm64 == 'cancelled' && github.run_attempt == '1'
+        run: sleep 600
+      - if: inputs.arm64 == 'failed'
+        run: exit 1
+      - if: inputs.arm64 == 'limit'
+        timeout-minutes: 1
+        run: sleep 600
+      - run: echo built > ARM64
+      - uses: actions/upload-artifact@v4
+        with: { name: 'dist-${{ inputs.case }}-arm64', path: ARM64, retention-days: 1 }
+  submit-signing:
+    needs:
+      - setup
+      - build-windows-x64
+      - build-windows-arm64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: staging, pattern: 'dist-${{ inputs.case }}-*', merge-multiple: true }
+      - run: ls staging | paste -sd+ | tee result
+      - uses: actions/upload-artifact@v4
+        with: { name: 'result-release-${{ inputs.case }}', path: result, retention-days: 1, overwrite: true }
+  publish-snapshot:
+    needs:
+      - setup
+      - build-windows-x64
+      - build-windows-arm64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: staging, pattern: 'dist-${{ inputs.case }}-*', merge-multiple: true }
+      - run: ls staging | paste -sd+ | tee result
+      - uses: actions/upload-artifact@v4
+        with: { name: 'result-snapshot-${{ inputs.case }}', path: result, retention-days: 1, overwrite: true }
