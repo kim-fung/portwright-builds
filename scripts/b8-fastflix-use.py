@@ -9,7 +9,7 @@ out.mkdir(parents=True, exist_ok=True)
 def clear(): subprocess.run(['powershell', '-Command', 'Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost*, wsl, WindowsTerminal -ErrorAction Ignore | Stop-Process -Force'], capture_output=True)  # windows of a new machine that cover the screen
 log = open(out / 'console.txt', 'w', encoding='utf-8')
 clear()
-app = subprocess.Popen([str(exe)], stdout=log, stderr=subprocess.STDOUT, env=os.environ | {'PYTHONIOENCODING': 'utf-8'}, creationflags=subprocess.CREATE_NEW_CONSOLE)
+app = subprocess.Popen([str(exe)], stdout=log, stderr=subprocess.STDOUT, env=os.environ | {'PYTHONIOENCODING': 'utf-8'}, creationflags=subprocess.CREATE_NO_WINDOW)
 
 def picture(name):
     clear(); time.sleep(1)

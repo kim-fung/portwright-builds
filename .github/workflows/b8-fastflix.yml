@@ -62,7 +62,7 @@ jobs:
         & $env:TEST_PYTHON -m portwright inspect $zip
         & $env:TEST_PYTHON -m portwright inspect (Get-Item dist/*_${{ matrix.installer }}.exe).FullName
         exit 0
-    # Four tests compare paths with slashes and fail on Windows, on x64 too. The project runs its tests on Linux.
+    # These four tests compare paths with slashes and fail on Windows, on x64 too. The project runs its tests on Linux.
     - name: The project's tests
       env:
         PYTEST_QT_API: pyside6
