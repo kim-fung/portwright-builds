@@ -10,7 +10,7 @@ Get-ChildItem env: | Where-Object Name -Match '^(QT|QML|Qt\d|VC|VS)' | ForEach-O
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
 New-Item $Out -ItemType Directory -Force | Out-Null
 . "$PSScriptRoot\..\b6-window.ps1"
-Add-Type -Namespace Win -Name Front -MemberDefinition '[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr window, out uint id); [DllImport("user32.dll")] public static extern bool IsWindowEnabled(System.IntPtr window);'
+Add-Type -Namespace Win -Name Front -MemberDefinition '[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr window, out uint id); [DllImport("user32.dll")] public static extern bool IsWindowEnabled(System.IntPtr window); [DllImport("user32.dll")] public static extern System.IntPtr GetLastActivePopup(System.IntPtr window);'
 $exe = "$Dir\QOwnNotes.exe"
 $notes = "$Dir\Data\Notes"
 $script:failed = @()
@@ -52,8 +52,13 @@ function To-Front {
     Close-Wsl
     if (Is-Front) { return }
     Get-Process StartMenuExperienceHost -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore
-    $w = Windows-Of $script:app.Id | Where-Object { [Win.Front]::IsWindowEnabled([IntPtr]$_.Current.NativeWindowHandle) } | Select-Object -First 1
-    if ($w) { $b = $w.Current.BoundingRectangle; Click ([int]($b.Left + [Math]::Min(300, $b.Width / 2))) ([int]$b.Top + 15) }
+    $script:app.Refresh(); $w = $script:app.MainWindowHandle
+    if (![Win.Front]::IsWindowEnabled($w)) { $w = [Win.Front]::GetLastActivePopup($w) }
+    $r = New-Object Desk+Rect; [void][Desk]::GetWindowRect($w, [ref]$r)
+    $x = [int]($r.Left + ($r.Right - $r.Left) / 2); $y = $r.Top + 12
+    $id = [uint32]0; [void][Win.Front]::GetWindowThreadProcessId([Desk]::GetForegroundWindow(), [ref]$id)
+    "To the front, try $try`: $((Get-Process -Id $id -ErrorAction Ignore).Name) is in front, click at $x,$y" | Out-Host
+    Click $x $y; Start-Sleep 1
   }
   if (!(Is-Front)) { 'The app is not in front.' | Out-Host }
 }
@@ -82,10 +87,17 @@ Check 'the dictionary is found and spell checking stays on' ($LASTEXITCODE -eq 0
 Start-App
 $old = (Get-ChildItem $notes -Filter *.md).FullName
 Action 'action_New_note'
-Keys 'Zebra and quagga. Mispeled wrod here.'
-Set-Clipboard "`r`n`r`n## Häding 你好`r`n`r`n- [x] done`r`n- **bold** and *italic*`r`n"
-Keys '^v'; Keys '^s'; Start-Sleep 3
 $script:note = Get-ChildItem $notes -Filter *.md | Where-Object FullName -NotIn $old | Select-Object -First 1
+foreach ($typing in 1..3) {
+  To-Front; Start-Sleep 2; To-Front
+  Click 650 400
+  Keys '^{END}'; Keys 'Zebra and quagga. Mispeled wrod here.'
+  Set-Clipboard "`r`n`r`n## Häding 你好`r`n`r`n- [x] done`r`n- **bold** and *italic*`r`n"
+  Keys '^v'; Keys '^s'; Start-Sleep 3
+  if ((Get-Content $script:note.FullName -Raw -Encoding utf8) -match 'Zebra') { break }
+  Save-Screen "typing-$typing"; Keys '{ESC}'
+}
+"Typing worked at try $typing."
 Check 'a new note file exists' ($null -ne $script:note)
 "Note: $($script:note.Name)"
 $text = Get-Content $script:note.FullName -Raw -Encoding utf8
