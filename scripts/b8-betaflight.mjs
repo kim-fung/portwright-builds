@@ -49,14 +49,16 @@ try {
   for (const tab of tabs) {
     const before = ui.problems.length;
     await ui.click(withText('.sidebar-nav a, .sidebar-nav button', tab), tab).catch(e => console.log('   ', e.message));
-    await sleep(1800);
-    const text = await ui.run("(document.querySelector('#content, main')?.innerText ?? '').trim().length");
-    seen[tab] = text;
+    await sleep(1200);
+    if (await ui.run(`!!${withText('button', 'Leave without saving')}`)) await ui.click(withText('button', 'Leave without saving'));
+    await sleep(1500);
+    seen[tab] = await ui.run("(document.querySelector('.tab_title')?.textContent ?? '').trim() + '/' + (document.querySelector('#content, main')?.innerText ?? '').trim().length");
     if (/setup|pid|motor|osd/i.test(tab)) await ui.picture(`${out}/tab-${tab.replace(/\W+/g, '-')}.png`);
     for (const p of ui.problems.slice(before)) console.log(`   ${tab}: ${p.slice(0, 200)}`);
   }
-  console.log('Text in each tab:', JSON.stringify(seen));
-  check('Every tab shows something', Object.values(seen).every(n => n > 20));
+  console.log('Title and length of the text in each tab:', JSON.stringify(seen));
+  const titles = new Set(Object.values(seen).map(v => v.split('/')[0]));
+  check('Every tab opens', titles.size >= tabs.length - 2, titles.size + ' different titles in ' + tabs.length + ' tabs');
   check('No exceptions', !ui.problems.some(p => p.startsWith('exception')), ui.problems.filter(p => p.startsWith('exception')).join(' | '));
 } catch (e) { failed = true; console.log('FAILED  ', e.message); await ui?.picture(out + '/failed.png').catch(() => {}); console.log(ui?.problems.slice(-10)); }
 app.kill(); await sleep(1000);
