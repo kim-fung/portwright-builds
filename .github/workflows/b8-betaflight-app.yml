@@ -47,6 +47,8 @@ jobs:
     - uses: dtolnay/rust-toolchain@e081816240890017053eacbb1bdf337761dc5582
     - name: The release workflow's own steps
       run: python ../pw/scripts/b8-steps.py .github/workflows/tauri-release-assets.yml desktop matrix.label=${{ matrix.label }} -- 'Install dependencies' 'Sync bundle version to package.json' 'Build Tauri bundle' 'Stage desktop bundles'
+    - name: The nightly workflow also needs the AWS command line tool
+      run: aws --version
     - name: Inspect
       run: |-
         Get-ChildItem staging | Format-Table Name, Length
