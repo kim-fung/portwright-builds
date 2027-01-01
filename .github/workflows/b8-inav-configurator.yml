@@ -8,7 +8,7 @@ name: INAV Configurator on Windows Arm64
 permissions:
   contents: read
 env:
-  REF: 7f6a442f5460053c317ad3180412e8eb7d4691eb
+  REF: feeeb1b10343283cd8c6487e9b3a47ba87730c4d
 jobs:
   build:
     name: The Windows job of ci.yml
@@ -60,6 +60,20 @@ jobs:
         diff ../before.txt ../after.txt | tee ../diff.txt || true
         [ "$(grep -c '^<' ../diff.txt)" = 0 ]
         [ "$(grep '^>' ../diff.txt | sed 's/.*[ *]out/out/')" = "out/make/zip/win32/arm64/INAV-Configurator_WinArm64_10.0.0.zip" ]
+    - name: The upload step finds the ZIP, and both new steps have a time limit
+      run: |-
+        python - <<'EOF'
+        import glob, yaml
+        steps = yaml.safe_load(open('.github/workflows/ci.yml', encoding='utf-8'))['jobs']['build-windows']['steps']
+        build, upload = (next(s for s in steps if s.get('name') == n) for n in ('Build Win arm64', 'Upload Windows arm64 zip'))
+        for s in (build, upload):
+            print(s['name'], '| continue-on-error:', s['continue-on-error'], '| timeout-minutes:', s['timeout-minutes'])
+            assert s['continue-on-error'] is True
+        assert (build['timeout-minutes'], upload['timeout-minutes']) == (30, 10)
+        files = glob.glob(upload['with']['path'])
+        print(files)
+        assert len(files) == 1
+        EOF
     - name: Architecture of each file
       run: |-
         cat > ../machine.cjs <<'EOF'

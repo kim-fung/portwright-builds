@@ -1,5 +1,5 @@
 diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
-index edcb9cc6..4feaf726 100644
+index edcb9cc6..d49b1512 100644
 --- a/.github/workflows/ci.yml
 +++ b/.github/workflows/ci.yml
 @@ -464,6 +464,7 @@ jobs:
@@ -10,12 +10,12 @@ index edcb9cc6..4feaf726 100644
                shell: bash
              - uses: actions/setup-node@v4
                with:
-@@ -495,6 +496,21 @@ jobs:
+@@ -495,6 +496,22 @@ jobs:
                  name: ${{env.BUILD_NAMEx64}}_MSI
                  path: ./out/make/wix/x64/*.msi
                  if-no-files-found: error
 +            # ZIP only: electron-wix-msi cannot make an arm64 MSI.
-+            # A failure here must not hold back the x64 files or the nightly release.
++            # A failure here must not stop the nightly release.
 +            - name: Build Win arm64
 +              id: arm64
 +              continue-on-error: true
@@ -24,6 +24,7 @@ index edcb9cc6..4feaf726 100644
 +            - name: Upload Windows arm64 zip
 +              if: steps.arm64.outcome == 'success'
 +              continue-on-error: true
++              timeout-minutes: 10
 +              uses: actions/upload-artifact@v4
 +              with:
 +                name: ${{env.BUILD_NAMEarm64}}_ZIP
@@ -32,21 +33,8 @@ index edcb9cc6..4feaf726 100644
  
      build-windows-win32:
          runs-on: windows-latest
-diff --git a/.github/workflows/pr-test-builds.yml b/.github/workflows/pr-test-builds.yml
-index 1ac445bc..1ad4e68f 100644
---- a/.github/workflows/pr-test-builds.yml
-+++ b/.github/workflows/pr-test-builds.yml
-@@ -65,7 +65,7 @@ jobs:
-               `[Download build artifacts for PR #${prNumber}](${artifactsUrl})`,
-               '',
-               'Available platforms (scroll to the Artifacts section at the bottom of the run page):',
--              '- **Windows** x64 (ZIP, MSI) and x32 (ZIP, MSI)',
-+              '- **Windows** x64 (ZIP, MSI), x32 (ZIP, MSI) and arm64 (ZIP)',
-               '- **macOS** arm64 (ZIP, DMG) and x64 (ZIP, DMG)',
-               '- **Linux** x64 (DEB, RPM, ZIP) and aarch64 (DEB, RPM, ZIP)',
-               '',
 diff --git a/README.md b/README.md
-index 8c6101df..f6927eec 100644
+index 8c6101df..afeecf15 100644
 --- a/README.md
 +++ b/README.md
 @@ -194,7 +194,7 @@ everything, the hardware is not working, or you have any other _support_ problem
@@ -58,15 +46,6 @@ index 8c6101df..f6927eec 100644
  3. Install
      * Extract ZIP archive and run the INAV Configurator app from the unpacked folder
      * OR just use the setup program `INAV-Configurator_win32_arch_x.y.z.exe`, **arch** is your computer architecture (ia32 (32bit) or x64 (64bit)), **x.y.z** is the INAV Configurator version number.
-@@ -265,7 +265,7 @@ See [Electron Forge CLI Documentation](https://www.electronforge.io/cli#options-
- 
- Note: Not all architectures are available for all platforms. For example, ia32 (32bit) support is not available for Linux. 
- Tested architectures:
--- Windows: x64 and ia32
-+- Windows: x64, ia32 and arm64
- - Linux: x64 and armv7l
- - MacOS: x64 and arm64
- 
 diff --git a/forge.config.js b/forge.config.js
 index 86074b4d..f7331077 100644
 --- a/forge.config.js
