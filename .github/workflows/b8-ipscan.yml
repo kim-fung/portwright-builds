@@ -54,6 +54,8 @@ jobs:
         $ErrorActionPreference = 'Stop'
         Get-ChildItem build\libs | Format-Table Name, Length
         $version = git describe --tags; "Version: $version"
+        # Gradle names the stand-alone file after the folder, which is not "ipscan" here
+        Get-Item "build\libs\*-$version-${{ matrix.exe }}.exe" | Rename-Item -NewName "ipscan-$version-${{ matrix.exe }}.exe"
         foreach ($f in "ipscan-$version${{ matrix.suffix }}-setup.exe", "ipscan-$version-${{ matrix.exe }}.exe") { if (-not (Test-Path "build\libs\$f")) { throw "$f is missing" } }
         "DLLs in the jar:"; tar -tf ext\win-installer\AppFiles\ipscan.jar | Select-String '\.dll$'
         Get-ChildItem build\test-results\test\*.xml | ForEach-Object { ([xml](Get-Content $_)).testsuite } | Measure-Object tests, failures, errors, skipped -Sum | Format-Table Property, Sum
