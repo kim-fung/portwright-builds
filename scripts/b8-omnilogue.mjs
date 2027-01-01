@@ -24,11 +24,11 @@ for (const [n, question, answer] of [[1, 'How do I sort a list in Python?', 'Use
 
 // The stand-in for the release page: the latest.json that the workflow step made, with a higher version and local addresses
 const asked = [], manifest = JSON.parse(fs.readFileSync(latest));
-manifest.version = '99.0.0';
+const current = manifest.version; let offer = false;  // the same version first, so that no update window is in the way
 for (const p of Object.values(manifest.platforms)) p.url = 'http://127.0.0.1:8123/' + p.url.split('/').pop();
 http.createServer((q, s) => {
   asked.push(q.url);
-  if (q.url === '/latest.json') return s.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(manifest));
+  if (q.url === '/latest.json') return s.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ...manifest, version: offer ? '99.0.0' : current }));
   const wanted = decodeURIComponent(q.url.slice(1)), suffix = wanted.match(/_[^_]+-setup\.exe$/)?.[0];
   const file = suffix && fs.readdirSync(files).find(f => f.endsWith(suffix));
   if (!file) return s.writeHead(404).end();
@@ -52,15 +52,16 @@ try {
   await clickText('semaphore').catch(() => clickText('sort a list')); await sleep(4000); await ui.picture(out + '/3-messages.png');
   const shown = await text();
   check('The conversation is shown', shown.includes('limits how many tasks') || shown.includes('to sort in place'), shown.slice(0, 200).replace(/\s+/g, ' '));
-  const update = await invoke('plugin:updater|check', {});
-  check('The app finds the update', update?.version === '99.0.0', JSON.stringify(update ?? null).slice(0, 200));
-  const before = fs.statSync(exe).mtimeMs, old = execFileSync('powershell', ['-Command', '(Get-Process claude-code-history-viewer).Id -join ","']).toString().trim();
-  ui.run(`(async () => { const c = window.__TAURI_INTERNALS__; window.updateError = null; try { await c.invoke('plugin:updater|download_and_install', { rid: ${update.rid}, onEvent: '__CHANNEL__:' + c.transformCallback(() => {}) }); } catch (e) { window.updateError = String(e); } })()`).catch(() => {});
+  const before = execFileSync('powershell', ['-Command', '(Get-Process claude-code-history-viewer).Id -join ","']).toString().trim();
+  offer = true; await ui.send('Page.reload');
+  const found = await ui.until("document.body.innerText.includes('New Update Available')", 90, 'the update window').catch(() => false);
+  check('The app offers the update', found); await ui.picture(out + '/4-update.png');
+  await ui.click("[...document.querySelectorAll('button')].find(b => b.textContent.includes('Download & Install'))", 'Download & Install');
   await sleep(45000);
   const setup = asked.filter(a => a.endsWith('.exe')); console.log('The app asked for:', [...new Set(asked)].join(', '));
   check(`It downloads only the ${target} installer`, setup.length > 0 && setup.every(a => a.endsWith(`_${target}-setup.exe`)));
   const now = execFileSync('powershell', ['-Command', '(Get-Process claude-code-history-viewer -ErrorAction SilentlyContinue).Id -join ","']).toString().trim();
-  check('The installer ran: the app was closed and started again', old !== now && now !== '', `process ${old} -> ${now}, file ${new Date(before).toISOString()} -> ${new Date(fs.statSync(exe).mtimeMs).toISOString()}`);
+  check('The installer ran: the app was closed and started again', before !== now && now !== '', `process ${before} -> ${now}`);
 } catch (e) { failed = true; console.log('FAILED  ', e.message); await ui?.picture(out + '/failed.png').catch(() => {}); }
 console.log(ui?.problems.slice(-10));
 process.exit(failed ? 1 : 0);
