@@ -1,0 +1,723 @@
+# Builds Clementine's Windows installers for Arm64 and x64 from a pinned commit with the change in patches/ and the steps of its own workflow, which also run its tests. Then it installs each one and plays generated sound files. Publishes nothing.
+name: Clementine on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-clementine.yml
+permissions:
+  contents: read
+env:
+  LANG: C.UTF-8
+  # Crash reporting, in the macOS, Windows, deb and RPM builds: the
+  # sentry-native they're built with, and where their reports go,
+  # Clementine's Sentry project. A DSN only lets you send events, so it isn't secret. Builds made
+  # elsewhere leave it empty, the default, so they never send reports to a
+  # project that has none of their symbols.
+  SENTRY_NATIVE_VERSION: 0.17.6
+  SENTRY_DSN: https://655f8ef3c58fb344dd15e72df0d50f95@o4512210144526336.ingest.de.sentry.io/4512210147606608
+
+jobs:
+  build_mingw:
+    name: Build Windows Installer
+    runs-on: windows-latest
+    outputs:
+      signing-policy: ${{ steps.signing.outputs.policy }}
+      version: ${{ steps.signing.outputs.version }}
+      binaries-artifact-id: ${{ steps.unsigned-binaries.outputs.artifact-id }}
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      # A Windows path: actions/cache runs outside the MSYS2 shell, and the
+      # clang64 ccache is a native Win32 binary, so both understand this one.
+      # Under the workspace rather than runner.temp, because the runner
+      # context isn't available at job level.
+      CCACHE_DIR: ${{ github.workspace }}\.ccache
+      CCACHE_MAXSIZE: 250M
+      CCACHE_SLOPPINESS: include_file_mtime,include_file_ctime
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      # These two are what build_mingw_arm64, which runs the same steps, has
+      # different.
+      MSYS2_CPU: x86_64
+      ARCH_SUFFIX: ""
+    steps: &mingw_steps
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: clementine-player/Clementine
+          ref: 0d4dbec5b0ed76c9cbf78b599c3f80dc45b6d33e
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          path: pw-tools
+      - name: Apply the patch
+        shell: bash
+        run: |
+          git apply --verbose pw-tools/patches/clementine.patch
+          git diff --stat
+
+      # windows-latest has dropped NSIS from its preinstalled software list
+      # on some recent runner images, so install it explicitly rather than
+      # relying on it being there.
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          choco install nsis --no-progress -y
+          # The choco package doesn't register makensis on PATH itself, so
+          # do it here - GITHUB_PATH additions apply to every later step in
+          # the job regardless of which shell that step uses.
+          $nsisDir = "${env:ProgramFiles(x86)}\NSIS"
+          if (-not (Test-Path "$nsisDir\makensis.exe")) {
+            throw "makensis.exe not found under $nsisDir after choco install"
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $nsisDir
+
+      # CLANG64 rather than MINGW64 or UCRT64: like UCRT64 it links against
+      # the Universal C Runtime instead of MINGW64's legacy msvcrt.dll, and
+      # it builds with clang, lld and libc++ - the same compiler family as
+      # the macOS build.
+      - name: Set up MSYS2 (clang64)
+        uses: msys2/setup-msys2@v2.35.0
+        with:
+          msystem: ${{ runner.arch == 'ARM64' && 'CLANGARM64' || 'CLANG64' }}
+          update: true
+          install: >-
+            base-devel
+            git
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-toolchain
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-ccache
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-cmake
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-ninja
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-ntldd
+            ${{ runner.arch != 'ARM64' && 'mingw-w64-clang-x86_64-uasm' || '' }}
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-nasm
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-python
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-pkgconf
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-qt6-base
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-qt6-5compat
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-qt6-tools
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-qt6-svg
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-taglib
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-boost
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-protobuf
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-sqlite3
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-glew
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-fftw
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-chromaprint
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-libcdio
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-sparsehash
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-gettext
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-gstreamer
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-gst-plugins-base
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-gst-plugins-good
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-gst-plugins-bad
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-gst-plugins-ugly
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-gst-libav
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-glib-networking
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-openssl
+            mingw-w64-clang-${{ env.MSYS2_CPU }}-gtest
+
+      # These aren't confirmed to exist as MSYS2 clang64 packages (libmtp in
+      # particular). Failing softly here just means CMake's optional_component
+      # machinery disables the corresponding feature instead of failing the
+      # whole build - see the job summary in the PR/commit this came from.
+      # libgpod isn't attempted at all: it's not packaged for MSYS2 clang64,
+      # so iPod classic support is disabled on this build variant for now.
+      # (Last.fm scrobbling talks directly to the web service API now - see
+      # src/internet/lastfm/lastfmws.* - so it needs no package here at all.)
+      - name: Install optional dependencies (best-effort)
+        run: pacman --noconfirm -S --needed "$MINGW_PACKAGE_PREFIX-libmtp" || true
+
+      - name: git hackery
+        run: git config --global --add safe.directory "$(cygpath -u "$GITHUB_WORKSPACE")"
+
+      # libcdio's Windows driver takes an empty reply to READ DVD STRUCTURE
+      # for a DVD-ROM, both when a drive rejects the command for a CD (the
+      # driver doesn't check the SCSI status) and when it claims success.
+      # GStreamer's cdiocddasrc then refuses every audio CD (#7662). Rebuild
+      # MSYS2's package with a fix until a libcdio release has one.
+      - name: Rebuild libcdio with the Windows disc mode fix
+        run: |
+          set -e
+          mkdir -p /tmp/libcdio && cd /tmp/libcdio
+          base=https://raw.githubusercontent.com/msys2/MINGW-packages/master/mingw-w64-libcdio
+          curl -fsSLO "$base/PKGBUILD"
+          curl -fsSLO "$base/libcdio-0.83-linking.patch"
+          cp "$(cygpath -u "$GITHUB_WORKSPACE")/dist/windows/libcdio-win32-discmode.patch" .
+          # Apply it in prepare(), after MSYS2's own patch.
+          sed -i 's|^  autoreconf -fiv$|  patch -Np1 -i "${startdir}/libcdio-win32-discmode.patch"\n&|' PKGBUILD
+          grep -q libcdio-win32-discmode.patch PKGBUILD
+          MINGW_ARCH="${MSYSTEM,,}" makepkg-mingw --noconfirm --syncdeps --nocheck
+          pacman --noconfirm -U ./"$MINGW_PACKAGE_PREFIX"-libcdio-*.pkg.tar.zst
+
+      - name: Download projectM presets
+        run: |
+          # pinned so every platform ships the same presets
+          PRESETS_SHA=0180df21f5e0bd39b9060cc5de420ed2f1f9e509
+          git init -q 3rdparty/libprojectm/presets-cream
+          git -C 3rdparty/libprojectm/presets-cream fetch -q --depth=1 \
+            https://github.com/projectM-visualizer/presets-cream-of-the-crop.git \
+            "$PRESETS_SHA"
+          git -C 3rdparty/libprojectm/presets-cream checkout -q FETCH_HEAD
+          rm -rf 3rdparty/libprojectm/presets-cream/.git
+
+      # Crash reporting: sentry-native with its Crashpad backend, built
+      # static so there's no sentry DLL to ship. Only crashpad_handler.exe
+      # goes in the installer, next to clementine.exe where Clementine looks
+      # for it. Cached per version, since it takes a while to build.
+      - name: Restore sentry-native
+        id: sentry_cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ runner.temp }}\sentry-native
+          key: b8-clementine-sentry-native-${{ env.SENTRY_NATIVE_VERSION }}-${{ github.job }}-${{ runner.arch }}-pdb
+      - name: Build sentry-native
+        if: steps.sentry_cache.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          temp="$(cygpath -m "$RUNNER_TEMP")"
+          git clone -q --depth 1 --branch "$SENTRY_NATIVE_VERSION" \
+            --recurse-submodules --shallow-submodules \
+            https://github.com/getsentry/sentry-native.git "$temp/sentry-src"
+          # Debug info as CodeView in PDBs, like Clementine's below.
+          cmake -S "$temp/sentry-src" -B "$temp/sentry-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_FLAGS=-gcodeview \
+            -DCMAKE_CXX_FLAGS=-gcodeview \
+            -DCMAKE_EXE_LINKER_FLAGS=-Wl,--pdb= \
+            -DCMAKE_INSTALL_PREFIX="$temp/sentry-native" \
+            -DSENTRY_BACKEND=crashpad \
+            -DSENTRY_BUILD_SHARED_LIBS=OFF \
+            -DSENTRY_BUILD_TESTS=OFF \
+            -DSENTRY_BUILD_EXAMPLES=OFF
+          cmake --build "$temp/sentry-build"
+          cmake --install "$temp/sentry-build"
+          # The handler's PDB isn't installed, and the build directory
+          # isn't cached, so keep it beside the handler.
+          find "$temp/sentry-build" -name crashpad_handler.pdb \
+            -exec cp {} "$temp/sentry-native/bin/" \;
+          test -f "$temp/sentry-native/bin/crashpad_handler.pdb"
+      - name: Save sentry-native
+        if: steps.sentry_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}\sentry-native
+          key: ${{ steps.sentry_cache.outputs.cache-primary-key }}
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ github.workspace }}\.ccache
+          key: b8-clementine-ccache-${{ github.job }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: b8-clementine-ccache-${{ github.job }}-${{ runner.arch }}-
+      - name: Reset ccache statistics
+        run: ccache --zero-stats
+      - name: cmake
+        working-directory: bin
+        run: |
+          set -e
+          # Line tables in a PDB beside each .exe, for crash reports:
+          # enough for Sentry to show functions and lines, and nothing is
+          # added to what's installed.
+          cmake .. -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS="-gline-tables-only -gcodeview" \
+            -DCMAKE_CXX_FLAGS="-gline-tables-only -gcodeview" \
+            -DCMAKE_EXE_LINKER_FLAGS=-Wl,--pdb= \
+            -DENABLE_SENTRY=ON \
+            -Dsentry_DIR="$(cygpath -m "$RUNNER_TEMP")/sentry-native/lib/cmake/sentry" \
+            -DSENTRY_DSN="$SENTRY_DSN"
+          # optional_component turns Sentry off quietly if it can't find it,
+          # and without a DSN it's built in but never starts.
+          grep -q '^#define HAVE_SENTRY' include/clementine-config.h
+          grep -q '^#define CLEMENTINE_SENTRY_DSN "https://' include/clementine-config.h
+
+      - name: build
+        working-directory: bin
+        run: cmake --build .
+
+      # The same tests as the Test job, built with this job's clang64
+      # toolchain, so the Windows-only code is tested too. They come after
+      # the app so a test that breaks here still leaves a build to look at,
+      # and before anything is packaged or signed. MSYS2's shell has
+      # /clang64/bin on PATH, so the tests find their DLLs, and Qt's
+      # offscreen plugin, there.
+      - name: Build tests
+        working-directory: bin
+        run: |
+          set -e
+          # Without googletest, CMake leaves the tests out quietly.
+          grep -q '^GTest_DIR:PATH=' CMakeCache.txt
+          cmake --build . --target build_tests
+      - name: Run tests
+        working-directory: bin/tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          status=0
+          for test in $(find . -maxdepth 1 -type f -name '*_test.exe' | sort); do
+            echo "::group::${test#./}"
+            # A test that hangs fails, and the rest still run.
+            timeout 10m ./"${test}" || status=1
+            echo "::endgroup::"
+          done
+          exit ${status}
+
+      - name: Copy build outputs
+        working-directory: dist/windows
+        run: |
+          cp ../../bin/*.exe ../../bin/projectm-presets.rcc .
+          cp "$(cygpath -u "$RUNNER_TEMP")/sentry-native/bin/crashpad_handler.exe" .
+
+      # What Sentry needs to turn crash reports from this build into
+      # function names and lines: each .exe Clementine ships that's built
+      # here, with its PDB.
+      - name: Collect debug symbols
+        run: |
+          set -e
+          mkdir -p symbols
+          cp bin/clementine.exe bin/clementine.pdb \
+            bin/clementine-tagreader.exe bin/clementine-tagreader.pdb \
+            "$(cygpath -u "$RUNNER_TEMP")"/sentry-native/bin/crashpad_handler.{exe,pdb} \
+            symbols/
+      - uses: astral-sh/setup-uv@v10.4.2
+        timeout-minutes: 5
+      # Against what the installer ships, so the PDBs are for these.
+      - name: Check debug symbols
+        timeout-minutes: 5
+        shell: bash
+        run: >
+          uv run --only-group sentry dist/sentry_symbols.py check symbols
+          dist/windows/clementine.exe dist/windows/clementine-tagreader.exe
+          dist/windows/crashpad_handler.exe
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: symbols-windows${{ env.ARCH_SUFFIX }}
+          path: symbols/
+          retention-days: 1
+
+      - name: Copy Qt plugin DLLs
+        working-directory: dist/windows
+        run: |
+          set -e
+          mkdir -p platforms sqldrivers styles imageformats tls
+          cp "$MINGW_PREFIX"/share/qt6/plugins/platforms/qwindows.dll platforms/
+          cp "$MINGW_PREFIX"/share/qt6/plugins/sqldrivers/qsqlite.dll sqldrivers/
+          # Qt6 replaced the old per-style qwindowsvistastyle.dll plugin with
+          # a single qmodernwindowsstyle.dll that covers both the
+          # "windowsvista" and "windows11" styles.
+          cp "$MINGW_PREFIX"/share/qt6/plugins/styles/qmodernwindowsstyle.dll styles/
+          cp "$MINGW_PREFIX"/share/qt6/plugins/imageformats/qgif.dll \
+             "$MINGW_PREFIX"/share/qt6/plugins/imageformats/qjpeg.dll \
+             "$MINGW_PREFIX"/share/qt6/plugins/imageformats/qsvg.dll \
+             imageformats/
+          # Qt6 moved TLS support out of QtNetwork and into a plugin. Ship
+          # only the OpenSSL one: Windows' own Secure Channel needs Windows 11
+          # for TLS 1.3, and leaves post-quantum key exchange off unless an
+          # administrator turns it on, while OpenSSL offers TLS 1.3 and
+          # X25519MLKEM768 on every Windows version. It reads the trusted
+          # roots from Windows' certificate store. There's no fallback, so
+          # a missing plugin fails this copy rather than quietly costing
+          # TLS 1.3.
+          cp "$MINGW_PREFIX"/share/qt6/plugins/tls/qopensslbackend.dll tls/
+          # The plugin loads libssl and libcrypto at run time, so ntldd below
+          # can't see that it needs them.
+          cp -v "$MINGW_PREFIX"/bin/libssl-*.dll "$MINGW_PREFIX"/bin/libcrypto-*.dll .
+
+      # GStreamer's HTTPS goes through GIO's TLS backend. MSYS2 builds both
+      # of glib-networking's: GnuTLS has no post-quantum key exchange there,
+      # OpenSSL offers X25519MLKEM768. GIO picks GnuTLS when it finds both,
+      # so only the OpenSSL one is shipped. It trusts what Windows' ROOT
+      # certificate store trusts.
+      - name: Copy GIO modules
+        working-directory: dist/windows
+        run: |
+          mkdir -p gio-modules
+          cp "$MINGW_PREFIX"/lib/gio/modules/libgioopenssl.dll gio-modules/
+
+      # Only the plugins Clementine uses, out of MSYS2's 250. The rest, and
+      # the libraries they need, would add 35 MB. Some of them also probe the
+      # graphics driver when GStreamer scans its plugins, which has crashed
+      # inside Intel's driver (CLEMENTINE-S, libgstqsv; CLEMENTINE-B, D3D11
+      # decoder). A plugin that's gone from MSYS2 fails the copy.
+      - name: Copy GStreamer plugins
+        working-directory: dist/windows
+        run: |
+          set -e
+          plugins=(
+            # What Clementine's pipelines are built from. debugutilsbad has
+            # fakeaudiosink, for --screenshots, and audiotestsrc and audiofx
+            # make some of the background streams.
+            app audioconvert audiofx audioresample audiotestsrc autodetect
+            coreelements debugutilsbad equalizer pbtypes playback rawparse
+            replaygain typefindfunctions volume
+
+            # Every output, because the user can choose any of them, and
+            # nothing plays if the one they chose is missing.
+            directsound openal wasapi wasapi2 waveform
+
+            # Sources: files, CDs, HTTP, HLS, DASH, RTSP and RTMP.
+            cdio dash gio hls icydemux rtmp2 rtp rtpmanager rtpmanagerbad
+            rtsp soup udp
+
+            # Containers and tags.
+            aiff apetag asf auparse avi flv id3demux isomp4 matroska
+            mpegpsdemux mpegtsdemux ogg realmedia wavparse
+
+            # Codecs. libav has those that aren't here, such as ALAC and WMA.
+            a52dec adpcmdec alaw amrnb amrwbdec audioparsers dsd dtsdec faad
+            fdkaac flac gme gsm lame libav mpg123 mulaw musepack openmpt opus
+            opusparse sndfile speex vorbis wavpack
+
+            # Containers and tags that Transcoder writes, besides those above.
+            asfmux taglib wavenc xingmux
+          )
+          mkdir -p gstreamer-plugins
+          for plugin in "${plugins[@]}"; do
+            cp "$MINGW_PREFIX/lib/gstreamer-1.0/libgst${plugin}.dll" \
+              gstreamer-plugins/
+          done
+
+      # Replaces the DLLs in /clang64/bin, for the next step to collect.
+      - name: Build an audio-only FFmpeg
+        timeout-minutes: 30
+        run: bash dist/windows/build-audio-ffmpeg.sh /tmp/ffmpeg
+
+      # Direct + transitive linked DLL dependencies are discovered from the
+      # built binaries themselves rather than hardcoded by name/version, since
+      # exact clang64 package sonames drift with every MSYS2 update. This has
+      # to run after every plugin-copying step above, and walk those plugin
+      # DLLs too, not just the .exes - a plugin loaded via dlopen() at
+      # runtime (Qt platform plugins, GStreamer elements, GIO modules) can
+      # depend on a clang64 DLL nothing else in the app needs (eg.
+      # gstreamer-plugins/libgstaudiofx.dll needs liborc, which no .exe here
+      # links against), and that DLL then silently isn't there at runtime -
+      # GStreamer just drops the one plugin that needed it rather than
+      # erroring at startup, which is a much more confusing failure to debug
+      # than a missing DLL would be.
+      - name: Collect runtime DLL dependencies
+        working-directory: dist/windows
+        run: |
+          set -x
+          which ntldd
+          ls -la
+          : > raw_deps.txt
+          for dll in *.exe platforms/*.dll sqldrivers/*.dll styles/*.dll imageformats/*.dll \
+              tls/*.dll gio-modules/*.dll gstreamer-plugins/*.dll; do
+            [ -e "$dll" ] || continue
+            echo "== ntldd -R $dll =="
+            ntldd -R "$dll" >> raw_deps.txt 2>&1 \
+              || echo "ntldd exited non-zero for $dll (continuing, see output above/below)"
+          done
+          echo "---- raw ntldd output ----"
+          cat raw_deps.txt
+          # ntldd prints native Windows paths (backslash-separated, drive
+          # letter, e.g. D:\a\_temp\msys64\clang64\bin\libfoo.dll) rather than
+          # the /clang64/... POSIX path - match on "clang64\bin" or
+          # "clang64/bin" regardless of separator, then re-resolve each hit
+          # against the canonical POSIX /clang64/bin path rather than passing
+          # the raw backslash path to cp.
+          grep '=>' raw_deps.txt | awk '{print $3}' \
+            | grep -i "${MINGW_PREFIX#/}"'[\\/]bin[\\/]' \
+            | sed 's/^.*[\\/]//' \
+            | sort -u > mingw_deps.txt || true
+          echo "---- clang64 DLLs to bundle ----"
+          cat mingw_deps.txt
+          if [ ! -s mingw_deps.txt ]; then
+            echo "::error::No clang64 DLL dependencies were resolved - ntldd likely isn't finding the exes' dependencies. See raw ntldd output above." >&2
+            exit 1
+          fi
+          while IFS= read -r name; do
+            cp -n -v "$MINGW_PREFIX/bin/$name" .
+          done < mingw_deps.txt
+          rm -f raw_deps.txt mingw_deps.txt
+
+      # The DLLs and plugins come from MSYS2 without debug info, but Sentry
+      # can still name their exported functions and walk the stack through
+      # them from the files themselves, so they're uploaded too.
+      - name: Check library symbols
+        timeout-minutes: 10
+        shell: bash
+        run: uv run --only-group sentry dist/sentry_symbols.py libraries dist/windows
+      - name: Upload debug symbols to Sentry
+        timeout-minutes: 30
+        if: inputs.release || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+        shell: bash
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
+        run: uv run --only-group sentry dist/sentry_symbols.py upload symbols dist/windows
+
+      # Runs the actual packaged binary (not a dev build) end to end through
+      # real playback, so a plugin/dependency that's missing or broken only
+      # in the *packaged* app - which a successful build can't catch, and
+      # which is exactly how both the libsoup rpath bug and the missing
+      # liborc/libgstfft dependencies above were found - fails CI instead of
+      # surfacing later as a user report. See --play-and-exit in
+      # src/core/commandlineoptions.cpp/src/main.cpp.
+      - name: Smoke test - local playback
+        timeout-minutes: 5
+        working-directory: dist/windows
+        run: |
+          set -e
+          # Of these, only the audio-only FFmpeg plays beep.wma.
+          for ext in mp3 flac m4a ogg spx wav wma; do
+            echo "beep.$ext"
+            ./clementine.exe --play-and-exit 30 "../../tests/data/beep.$ext"
+          done
+      - name: Smoke test - HTTPS playback
+        timeout-minutes: 5
+        working-directory: dist/windows
+        run: >
+          ../smoke-test-https.sh ./clementine.exe
+          https://raw.githubusercontent.com/clementine-player/Clementine/0d4dbec5b0ed76c9cbf78b599c3f80dc45b6d33e/tests/data/beep.mp3
+
+      # Always, signed or not, so the uninstaller every build ships comes
+      # the same way. See the note at OutFile in clementine.nsi.in.
+      - name: Write the uninstaller
+        # makensis was installed via choco onto the Windows-wide PATH, not
+        # the MSYS2 one (MSYS2's shell rebuilds its own minimal PATH rather
+        # than inheriting the runner's), so run this step outside msys2.
+        shell: pwsh
+        working-directory: dist/windows
+        run: |
+          makensis /DUNINSTALLER_ONLY clementine.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Start-Process -Wait -FilePath .\WriteUninstaller.exe
+          if (-not (Test-Path Uninstall.exe)) {
+            throw "WriteUninstaller.exe didn't write Uninstall.exe"
+          }
+          # Windows (most likely its virus scanner) can still hold the file
+          # for a moment after it exits. Nothing later needs it gone: the
+          # installer doesn't pack it, so a leftover is only a warning.
+          for ($i = 0; Test-Path WriteUninstaller.exe; $i++) {
+            try {
+              Remove-Item WriteUninstaller.exe -ErrorAction Stop
+            } catch {
+              if ($i -ge 9) {
+                Write-Warning "Couldn't delete WriteUninstaller.exe: $_"
+                break
+              }
+              Start-Sleep -Seconds 1
+            }
+          }
+
+      # Numbered releases are signed with the policy the
+      # SIGNPATH_RELEASE_POLICY variable names (release-signing), which waits
+      # for a maintainer to approve each request on SignPath; with it unset,
+      # releases aren't signed. Pull requests from
+      # branches in this repository are signed with test-signing, which signs
+      # straight away with a certificate nobody trusts, so the signing steps
+      # are tested before they reach master. Development builds from master
+      # aren't signed, and nor is anything run without the token: pull
+      # requests from forks, which get no secrets, and Dependabot's, which
+      # get only Dependabot's secrets. See dist/windows/signpath/README.md.
+      #
+      # What's signed is uploaded as an artifact of this run, and SignPath
+      # fetches it from here and checks it was built here. The signed files
+      # are Clementine's own - clementine.exe, clementine-tagreader.exe, the
+      # uninstaller and then the installer holding them - never the DLLs and
+      # crashpad_handler.exe it bundles, which other projects' code builds.
+      # Signing leaves the PDBs' debug IDs as they are, so the symbols
+      # uploaded above still match.
+      #
+      # Each request waits in a job of its own, which can wait for up to the
+      # six hours GitHub gives a job: the binaries' in sign_binaries_mingw,
+      # then the installer, built around them in installer_mingw, in
+      # sign_installer_mingw. Unsigned, this job builds the installer itself.
+      - name: Choose the signing policy
+        id: signing
+        shell: bash
+        env:
+          ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          # A step can't read secrets in its condition, so this says whether
+          # the token is set.
+          HAS_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+          POLICY: >-
+            ${{ inputs.release && vars.SIGNPATH_RELEASE_POLICY
+              || !inputs.release && github.event_name == 'pull_request'
+                && github.event.pull_request.head.repo.full_name == github.repository
+                && 'test-signing'
+              || '' }}
+        run: |
+          # Nothing is signed until SignPath is set up, or without the token.
+          # Nor is the Arm64 build, which has no signing jobs.
+          if [[ -z "$ORGANIZATION_ID" || "$HAS_TOKEN" != true || -n "$ARCH_SUFFIX" ]]; then
+            POLICY=
+          fi
+          echo "policy=$POLICY" >> "$GITHUB_OUTPUT"
+          # The version every signed file carries, which SignPath checks
+          # them against.
+          version=$(sed -n 's/^!define PRODUCT_DISPLAY_VERSION "\(.*\)"$/\1/p' dist/windows/clementine.nsi)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Signing policy: ${POLICY:-none}, version: $version"
+
+      - name: Build Windows installer
+        if: steps.signing.outputs.policy == ''
+        shell: pwsh
+        run: makensis /DPREBUILT_UNINSTALLER "/DARCH_SUFFIX=$env:ARCH_SUFFIX" clementine.nsi
+        working-directory: dist/windows
+      - uses: actions/upload-artifact@v7.0.2
+        if: steps.signing.outputs.policy == ''
+        with:
+          name: release_mingw${{ env.ARCH_SUFFIX }}
+          path: dist/windows/ClementineSetup*.exe
+          retention-days: 5
+
+      - name: Upload the binaries to sign
+        id: unsigned-binaries
+        if: steps.signing.outputs.policy != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: signpath-binaries-unsigned
+          path: |
+            dist/windows/clementine.exe
+            dist/windows/clementine-tagreader.exe
+            dist/windows/Uninstall.exe
+      # Everything the installer is built from, for installer_mingw.
+      - name: Upload the installer's contents
+        if: steps.signing.outputs.policy != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: windows-installer-contents
+          path: dist/windows/
+          retention-days: 1
+      # The packaged app, with the runner's own profile: nobody else uses it.
+      - name: Take screenshots
+        if: runner.arch != 'ARM64'
+        timeout-minutes: 10
+        run: |
+          tools/screenshots/generate-music.sh showcase-music
+          for theme in light dark; do
+            dist/windows/clementine.exe --screenshots screenshots/windows \
+              --screenshot-theme $theme showcase-music
+          done
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: screenshots-windows
+          path: screenshots/
+          retention-days: 5
+          if-no-files-found: ignore
+      - name: ccache statistics
+        if: always()
+        run: ccache --show-stats || true
+      # Only for pushes to master: see the Test job.
+      - name: Save ccache
+        if: >
+          always()
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ github.workspace }}\.ccache
+          key: b8-clementine-ccache-${{ github.job }}-${{ runner.arch }}-${{ github.sha }}
+
+  build_mingw_arm64:
+    name: Build Windows Arm64 Installer
+    runs-on: windows-11-arm
+    # A release doesn't wait longer for this build, or fail with it: it's
+    # published without the Arm64 installer.
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      CCACHE_DIR: ${{ github.workspace }}\.ccache
+      CCACHE_MAXSIZE: 250M
+      CCACHE_SLOPPINESS: include_file_mtime,include_file_ctime
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      MSYS2_CPU: aarch64
+      ARCH_SUFFIX: -arm64
+    steps: *mingw_steps
+
+  use:
+    name: Install and use it (${{ matrix.arch }})
+    needs: [build_mingw, build_mingw_arm64]
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            os: windows-latest
+            artifact: release_mingw
+          - arch: arm64
+            os: windows-11-arm
+            artifact: release_mingw-arm64
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          path: pw-tools
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          path: installer
+      - name: Install the released x64 version 1.4.12 first
+        if: matrix.arch == 'arm64'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download 1.4.12 -R clementine-player/Clementine -p 'ClementineSetup-*.exe' -D released
+          Get-ChildItem released, installer | ForEach-Object { '{0} {1}' -f $_.Name, $_.Length }
+          Start-Process -Wait (Get-Item released/*.exe).FullName /S
+          Get-ChildItem "$env:ProgramFiles\Clementine" | Measure-Object | ForEach-Object Count
+      - name: Install it and start it
+        uses: ./pw-tools/start-test
+        with:
+          path: installer/*.exe
+          main: clementine.exe
+          window: 'true'
+          expect: ${{ matrix.arch }}
+          artifact: clementine-${{ matrix.arch }}-start
+      - name: Inspect what is installed
+        if: ${{ !cancelled() }}
+        run: |
+          python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+          python -m portwright inspect "$env:ProgramFiles\Clementine"
+          Get-ChildItem "$env:ProgramFiles\Clementine" -Recurse -File | ForEach-Object { '{0} {1}' -f $_.FullName.Substring("$env:ProgramFiles\Clementine\".Length), $_.Length } | Tee-Object files-${{ matrix.arch }}.txt
+          Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* |
+            Where-Object DisplayName -Match 'Clementine' | Format-Table DisplayName, DisplayVersion, UninstallString -AutoSize | Out-String -Width 160
+          exit 0
+      - name: Play generated sound files
+        if: ${{ !cancelled() }}
+        run: |
+          Get-Process clementine* -ErrorAction Ignore | Stop-Process -Force
+          python -m pip install -q numpy
+          python pw-tools/scripts/clementine/play.py "$env:ProgramFiles\Clementine\clementine.exe" results
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: results-${{ matrix.arch }}
+          path: |
+            results
+            files-*.txt
+          retention-days: 5
+  compare:
+    name: Compare Arm64 with x64
+    needs: use
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: results-*
+          path: all
+      - run: |
+          python3 -m pip install -q --break-system-packages numpy
+          for a in x64 arm64; do sed 's/ .*//' all/results-$a/files-$a.txt | sort > $a.txt; done
+          diff x64.txt arm64.txt || true
+          python3 scripts/clementine/compare.py all/results-x64 all/results-arm64
