@@ -1,0 +1,72 @@
+# Short test of the software OpenGL with the released x64 Doriax editor. Publishes nothing.
+name: b5-doriax-try
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b5-doriax-try.yml
+permissions:
+  contents: read
+jobs:
+  x64-released:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - name: Download the released x64 editor
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        gh release download v0.9 -R doriaxengine/doriax -p "*windows-x64.zip"
+        Expand-Archive Doriax-v0.9-windows-x64.zip x64
+    - name: Put a software OpenGL next to a copy of the app
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        Invoke-WebRequest https://github.com/mmozeiko/build-mesa/releases/download/26.3.3/mesa-llvmpipe-x64-26.3.3.7z -OutFile mesa.7z
+        if ((Get-FileHash mesa.7z).Hash -ne '4c4480b7378bc82658dcc7c78a8e0a2cff74490f7738e06771678b3f897fae47') { throw 'Wrong checksum' }
+        7z x mesa.7z -omesa | Out-Null
+        Copy-Item x64 gl -Recurse
+        Get-ChildItem mesa -Recurse -File -Filter *.dll | ForEach-Object { $_.Name; Copy-Item $_ gl }
+    - if: ${{ !cancelled() }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: doriaxengine/lostslime
+        ref: 0d0eeeab08739d7a0932e4f9d84fe310aa7b8188
+        persist-credentials: false
+        path: lostslime
+    - uses: ./pw-tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: gl
+        main: doriax-editor.exe
+        window: 'true'
+        seconds: '30'
+        expect: x64
+        artifact: doriax-x64-new-project
+        script: Start-Sleep 60; $p = "$env:TEMP\MyDoriaxProject"; Get-ChildItem $p -Recurse -File | Select-Object -First 30 | ForEach-Object { $_.FullName }; Get-Content "$p\project.yaml"
+    - name: Run a scene of a sample game
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        $p = Start-Process gl\doriax-editor-cmd.exe -ArgumentList 'benchmark','--project',"$PWD\lostslime",'--scene','"Level One.scene"','--frames','60','--warmup','30','--out',"$PWD\bench.json" -NoNewWindow -PassThru
+        $null = $p.Handle
+        if (!$p.WaitForExit(900000)) { $p.Kill(); throw 'Timeout' }
+        "Exit code: $($p.ExitCode)"
+        Get-Content bench.json
+        exit $p.ExitCode
+    - uses: ./pw-tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: gl
+        main: doriax-editor.exe
+        window: 'true'
+        seconds: '30'
+        expect: x64
+        artifact: doriax-x64-sample-game
+        arguments: --project "${{ github.workspace }}\lostslime"
+        script: Start-Sleep 90
