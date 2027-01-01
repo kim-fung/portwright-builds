@@ -3,6 +3,7 @@ import ctypes, pathlib, subprocess, sys, time
 import tkinter as tk
 from ctypes import wintypes
 
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 app, dll, out = sys.argv[1:4]
 out = pathlib.Path(out); out.mkdir(parents=True, exist_ok=True)
 user32 = ctypes.windll.user32
