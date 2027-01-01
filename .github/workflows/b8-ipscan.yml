@@ -127,7 +127,7 @@ jobs:
           $rows = @(Import-Csv "C:\out\$f.csv" | Sort-Object IP); if ($rows.Count -ne 5) { throw "$f has $($rows.Count) rows" }
           $ports = ($rows[0].PSObject.Properties | Where-Object Name -like 'Ports*').Value
           "$($rows[0].IP) | $($rows[0].Ping) | $ports | $($rows[0].'Web detect')"
-          if ($rows[0].Ping -notmatch '\d ms' -or $ports -ne '80,8080' -or $rows[0].'Web detect' -notmatch 'SimpleHTTP') { throw "Unexpected result in $f" }
+          if ($rows[0].Ping -notmatch '^\d+\sms' -or $ports -ne '80,8080' -or $rows[0].'Web detect' -notmatch 'SimpleHTTP') { throw "Unexpected result in $f" }
         }
         # The name of the machine and its address are different on every run
         (Get-Content C:\out\own.csv -Raw).Replace($own, 'OWN') -replace '(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}', 'MAC' > C:\out\own-clean.csv; Get-Content C:\out\own-clean.csv
@@ -158,7 +158,7 @@ jobs:
             rows = list(csv.DictReader(open(f'ipscan-scans-{arch}/{name}.csv', encoding='utf-8', errors='replace')))
             rows.sort(key=lambda row: row['IP'])  # threads finish in any order
             for row in rows:
-                row['Ping'] = re.sub(r'\d+ ms', 'N ms', row['Ping'])
+                row['Ping'] = re.sub(r'\d+\sms', 'N ms', row['Ping'])
                 row['Web detect'] = re.sub(r'Python/[\d.]+', 'Python', row['Web detect'])
                 row.pop('Hostname')
             return rows
