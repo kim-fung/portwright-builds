@@ -1,0 +1,197 @@
+# Builds the Prowl editor for Windows Arm64 and x64 from a pinned commit with the change in patches/, with the lines of its own release workflow, then makes, plays and builds a small game with it. Publishes nothing.
+name: Prowl on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b7-prowl.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build the editor (${{ matrix.runtime }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [win-arm64, win-x64]
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: ProwlEngine/Prowl
+        ref: 5f262395386fc303e36ba928ad28dc16d8ca2e59
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        path: pw-tools
+        persist-credentials: false
+    - name: Apply the patch
+      run: |
+        mv pw-tools ../pw-tools
+        git apply --index --verbose ../pw-tools/patches/prowl.patch
+        git diff --cached --stat
+        git -c user.name=test -c user.email=test@example.com commit -qm "The change"
+        python3 -c 'import yaml' || pip install pyyaml
+    - uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: 11.0.x
+    - name: Mark the packages as released, only in this copy
+      run: |
+        # The release workflow makes these tags before it builds the editor.
+        dotnet build PackageCompiler/prowl-pkg/prowl-pkg.csproj -c Release
+        pkg="dotnet Build/PackageTool/prowl-pkg.dll"
+        $pkg verify --strict
+        for name in $($pkg list); do git tag "pkg/$name/$($pkg version "$name")"; done
+        git tag -l 'pkg/*'
+    - name: Publish and zip with the lines of the release workflow
+      run: |
+        python3 ../pw-tools/scripts/b7_run_steps.py .github/workflows/release.yml build publish.sh \
+          matrix.runtime=${{ matrix.runtime }} github.ref_name=v1.0-test -- 'Publish ($'"{{ matrix.runtime }})" Zip
+        bash publish.sh
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: Prowl-${{ matrix.runtime }}
+        path: Prowl-v1.0-test-${{ matrix.runtime }}.zip
+        if-no-files-found: error
+        retention-days: 5
+  miniaudioex:
+    name: miniaudioex.dll (win-arm64)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: ProwlEngine/Prowl
+        ref: 5f262395386fc303e36ba928ad28dc16d8ca2e59
+        path: prowl
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        path: pw-tools
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: japajoe/miniaudioex
+        ref: 9f85b56157027cc57c7cd0a13fea7fee3f1e167e
+        path: source
+        persist-credentials: false
+    - name: Build it again with the changed workflow, and compare it with the file in the patch
+      run: |
+        git -C prowl apply --verbose ../pw-tools/patches/prowl.patch
+        python -m pip install -q pyyaml pefile
+        python - <<'EOF'
+        import yaml
+        w = yaml.safe_load(open('prowl/.github/workflows/miniaudioex.yml', encoding='utf-8'))
+        assert w['env']['MINIAUDIOEX_5f262395386fc303e36ba928ad28dc16d8ca2e59'] == '9f85b56157027cc57c7cd0a13fea7fee3f1e167e'
+        row = next(r for r in w['jobs']['build']['strategy']['matrix']['include'] if r['rid'] == 'win-arm64')
+        print(row); open('args.txt', 'w', newline='\n').write(row['args'])
+        EOF
+        python pw-tools/scripts/b7_run_steps.py prowl/.github/workflows/miniaudioex.yml build build.sh \
+          "matrix.args=$(cat args.txt)" matrix.rid=win-arm64 matrix.abi= matrix.zig= -- Build Collect
+        cd source; bash ../build.sh; cd ..
+        python - <<'EOF'
+        import pefile
+        def read(p):
+            pe = pefile.PE(p); text = next(s for s in pe.sections if s.Name.startswith(b'.text'))
+            return hex(pe.FILE_HEADER.Machine), sorted(e.name.decode() for e in pe.DIRECTORY_ENTRY_EXPORT.symbols), sorted(i.dll.decode() for i in pe.DIRECTORY_ENTRY_IMPORT), text.get_data()
+        root = 'prowl/Packages/prowl.audio/Plugins/runtimes/'
+        ours, again, x64 = read(root + 'win-arm64/native/miniaudioex.dll'), read('source/out/win-arm64/native/miniaudioex.dll'), read(root + 'win-x64/native/miniaudioex.dll')
+        print('machine', ours[0], 'exports', len(ours[1]), 'imports', ours[2])
+        print('same code as the new build:', ours[3] == again[3])
+        print('same exports as x64:', ours[1] == x64[1])
+        assert ours[0] == '0xaa64' and ours[:3] == again[:3] and ours[1] == x64[1]
+        EOF
+  tests:
+    name: Runtime tests (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { arch: arm64, os: windows-11-arm }
+        - { arch: x64, os: windows-latest }
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: ProwlEngine/Prowl
+        ref: 5f262395386fc303e36ba928ad28dc16d8ca2e59
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        path: pw-tools
+        persist-credentials: false
+    - name: Apply the patch
+      shell: bash
+      run: git apply --verbose pw-tools/patches/prowl.patch
+    - uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: 11.0.x
+    - name: Audio tests, which load miniaudioex.dll
+      run: |
+        dotnet --info | Select-String 'RID|Architecture'
+        dotnet test --project Prowl.Runtime.Test/Prowl.Runtime.Test.csproj -c Debug --filter-class Prowl.Runtime.Test.AudioTests
+    - name: All runtime tests
+      run: dotnet test --project Prowl.Runtime.Test/Prowl.Runtime.Test.csproj -c Debug --no-build
+  editor:
+    name: Make, play and build a game (${{ matrix.runtime }})
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { runtime: win-arm64, arch: arm64, os: windows-11-arm, target: windows-arm64 }
+        - { runtime: win-x64, arch: x64, os: windows-latest, target: windows-x64 }
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: Prowl-${{ matrix.runtime }}
+        path: package
+    - name: Unpack and inspect
+      shell: pwsh
+      run: |
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        $zip = (Get-Item package/*.zip).FullName; (Get-Item $zip).Length
+        python -m portwright inspect $zip
+        Expand-Archive $zip C:\editor
+        Get-ChildItem C:\editor\Prowl -Recurse -File -Include *.exe, *.dll | ForEach-Object {
+          $b = [IO.File]::ReadAllBytes($_); $o = [BitConverter]::ToInt32($b, 60); $m = '{0:X4}' -f [BitConverter]::ToUInt16($b, $o + 4)
+          if ($m -ne '014C') { "$m $($_.FullName.Substring(16))" } } | Group-Object { $_.Substring(0, 4) } | ForEach-Object { "$($_.Name): $($_.Count) files, for example $($_.Group | Select-Object -First 12)" }
+        Get-ChildItem C:\editor\Prowl\Packages | ForEach-Object { $_.Name }
+    - name: Add a software Vulkan, only for the test
+      shell: pwsh
+      run: ./scripts/b7-software-vulkan.ps1 -Arch ${{ matrix.arch }}
+    - name: Start the editor with a new project
+      uses: ./start-test
+      with:
+        path: C:\editor\Prowl
+        main: Prowl.Editor.exe
+        arguments: --create C:\games\First
+        window: 'true'
+        seconds: '120'
+        expect: ${{ matrix.arch }}
+        artifact: prowl-${{ matrix.arch }}-start
+    - uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: 11.0.x
+    - name: Make, play and build a game
+      timeout-minutes: 45
+      shell: pwsh
+      run: ./scripts/b7-prowl-game.ps1 -Arch ${{ matrix.arch }} -Target ${{ matrix.target }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: prowl-${{ matrix.arch }}-game
+        path: results
+        retention-days: 5

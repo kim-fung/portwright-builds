@@ -10,7 +10,8 @@ $p = Start-Process msiexec -ArgumentList '/i', 'wsl.msi', '/qn', '/norestart' -W
 Get-Checked https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts/c6456e3451089a15330de6fa33c75d47fa1ef247/trixie/slim/oci/blobs/rootfs.tar.gz rootfs.tar.gz 9ECB652BE573C707BD41B8B97F2597C2EDD52A5CA421B966F5C8FC8A118BA6ED
 cmd /c "wsl --import server C:\server rootfs.tar.gz --version 1 <nul 2>&1"
 if ($LASTEXITCODE) { throw 'WSL import failed' }
-ssh-keygen -q -t ed25519 -N '""' -f "$HOME\.ssh\wsl_key" *>&1 | Out-Null
+New-Item -ItemType Directory "$HOME\.ssh" -Force | Out-Null
+ssh-keygen -q -t ed25519 -N '' -f "$HOME\.ssh\wsl_key"
 Copy-Item "$HOME\.ssh\wsl_key.pub" key.pub
 @"
 set -ex
