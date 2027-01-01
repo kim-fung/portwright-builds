@@ -151,6 +151,11 @@ jobs:
       run: dotnet --info | Select-String 'Architecture|RID'
     - name: Test the data layer
       run: dotnet test --project src/TEdit.Terraria.Tests -c Release --show-test-results failed
+    - name: Build the WPF editor for Arm64 in the tests, its project file says win-x64
+      shell: bash
+      run: |-
+        sed -i 's/<RuntimeIdentifier>win-x64</<RuntimeIdentifier>win-arm64</' src/TEdit/TEdit.csproj
+        git diff --stat
     - name: Test the WPF editor
       if: ${{ !cancelled() }}
       run: dotnet test --project src/TEdit.Tests -c Release --show-test-results failed
