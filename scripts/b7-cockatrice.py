@@ -3,6 +3,7 @@ import ctypes, os, pathlib, re, subprocess, sys, time
 from PIL import ImageGrab
 from pywinauto import Application, keyboard
 
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 exe, out, want_update = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]).resolve(), sys.argv[3]
 out.mkdir(parents=True, exist_ok=True)
 data = pathlib.Path(os.environ['LOCALAPPDATA']) / 'Cockatrice/Cockatrice'
@@ -31,9 +32,19 @@ def main(p):
 
 def tidy():
     """The Arm64 machine starts with a full-screen window about privacy settings"""
-    subprocess.run(['powershell', '-NoProfile', '-Command', 'Get-Process StartMenuExperienceHost, WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost*, wsl, WindowsTerminal -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore'])
+    # Not on windows-2025: ending WindowsTerminal shuts that machine down
+    if os.environ.get('RUNNER_ARCH') == 'ARM64': subprocess.run(['powershell', '-NoProfile', '-Command', 'Get-Process StartMenuExperienceHost, WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost*, wsl, WindowsTerminal -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore'])
 
 def picture(name): tidy(); time.sleep(1); ImageGrab.grab().save(out / f'{name}.png')
+
+def dialogs(p):
+    """Answers the message boxes of the first start with OK"""
+    for _ in range(3):
+        for w in Application(backend='uia').connect(process=p.pid).windows():
+            for b in w.descendants(control_type='Button'):
+                if b.window_text() == 'OK' and b.is_visible():
+                    print('Closing:', [t.window_text()[:90] for t in b.parent().descendants(control_type='Text')][:2], flush=True)
+                    b.invoke(); time.sleep(2); break
 
 def close(p, name):
     subprocess.run(['taskkill', '/pid', str(p.pid)], capture_output=True)
@@ -67,10 +78,12 @@ card = '<card><name>{0}</name><text>{1}</text><prop><layout>normal</layout><side
 deck = out / 'test.cod'
 deck.write_text('<?xml version="1.0" encoding="UTF-8"?>\n<cockatrice_deck version="1"><deckname>Test deck</deckname><comments></comments><zone name="main"><card number="24" name="Test Forest"/><card number="36" name="Test Bear"/></zone></cockatrice_deck>\n', 'utf-8')
 ini('personal.ini', 'personal', tipOfDay__showTips='false', showTips='false', crashReportingMode='2')
+ini('deck_editor.ini', 'deckeditor', defaultDeckEditorType='0')
 ini('updates.ini', 'updates', startupUpdateCheck='true', cardUpdateCheckInterval='9999', startupCardUpdateCheckPromptForUpdate='false')
 
 # A deck: open it, add a card with the search field, save it
-p = start(deck, seconds=40); w = main(p); picture('2-deck')
+p = start(); dialogs(p); picture('2-with-cards'); close(p, 'with cards')
+p = start(deck, seconds=40); dialogs(p); w = main(p); picture('2-deck')
 new = log()[before:]
 update = re.findall(r'Got reply from release server.*?url=\s*"([^"]*)"', new)
 check('update check', len(update) > 0 and (want_update in update[0] if want_update else update[0] == ''), update)
@@ -78,7 +91,8 @@ if want_update == '': check('no x64 file is offered', 'Best compatible asset' no
 search = [e for e in w.descendants(control_type='Edit') if e.element_info.automation_id.endswith('searchEdit')]
 print([(e.element_info.automation_id, e.is_visible()) for e in search])
 if search:
-    search[0].click_input(); keyboard.send_keys('Dragon'); time.sleep(3); keyboard.send_keys('{ENTER}'); time.sleep(3)
+    search = [e for e in search if e.is_visible()] or search
+    search[0].set_focus(); search[0].click_input(); keyboard.send_keys('Dragon'); time.sleep(3); keyboard.send_keys('{ENTER}'); time.sleep(3)
     picture('3-deck-changed'); keyboard.send_keys('^s'); time.sleep(5)
 picture('4-deck-saved')
 saved = deck.read_text('utf-8'); print(saved)
