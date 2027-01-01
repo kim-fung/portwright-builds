@@ -238,9 +238,8 @@ jobs:
         ls -l sf
         cat > helpers.sh <<'END'
         set +e -u
-        export QT_QPA_PLATFORM=offscreen
         py=$(command -v python || command -v python3)
-        p=deploy/polyphone.exe; [ -e $p ] || p=build/appimage/bin/polyphone
+        p='timeout 300 deploy/polyphone.exe'
         mkdir -p hashes
         bad=0
         render() { # <output directory> [mode]
@@ -577,9 +576,8 @@ jobs:
         ls -l sf
         cat > helpers.sh <<'END'
         set +e -u
-        export QT_QPA_PLATFORM=offscreen
         py=$(command -v python || command -v python3)
-        p=deploy/polyphone.exe; [ -e $p ] || p=build/appimage/bin/polyphone
+        p='timeout 300 deploy/polyphone.exe'
         mkdir -p hashes
         bad=0
         render() { # <output directory> [mode]
