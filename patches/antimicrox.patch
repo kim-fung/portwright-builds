@@ -61,10 +61,10 @@ index 4c212ffe..1fc72678 100644
 +                  files: build/antimicrox*.exe;build/antimicrox*.zip
 +                  repo-token: ${{ github.token }}
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 0c5a01e0..e722ba03 100644
+index 0c5a01e0..000519c6 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -729,10 +729,14 @@ if(WIN32)
+@@ -729,13 +729,17 @@ if(WIN32)
          "${CMAKE_CURRENT_BINARY_DIR}/bin/Qt6Network.dll"
          "${CMAKE_CURRENT_BINARY_DIR}/bin/Qt6Widgets.dll"
          "${SDL2_DLL_LOCATION_DIR}/SDL2.dll"
@@ -81,7 +81,32 @@ index 0c5a01e0..e722ba03 100644
 +    endif()
      
  
-     if(CHECK_FOR_UPDATES)
+-    if(CHECK_FOR_UPDATES)
++    if(CHECK_FOR_UPDATES AND NOT COMPILER_IS_MSVC)
+         message("Searching for SSL DLLs.")
+ 
+         find_file(LIBCRYPTO_DLL_FILE
+@@ -757,7 +761,7 @@ if(WIN32)
+             message(WARNING "CHECK_FOR_UPDATES is enabled, but required OpenSSL DLL(s) were not found. "
+                             "Package will be built without libcrypto/libssl files.")
+         endif()
+-    endif(CHECK_FOR_UPDATES)
++    endif()
+ 
+     install(FILES ${DLL_FILES} TYPE BIN )
+ 
+@@ -767,6 +771,11 @@ if(WIN32)
+     install(FILES
+         ${QT_DLL_DIR}/../plugins/platforms/qwindows.dll
+         DESTINATION ./bin/platforms/)
++    if(CHECK_FOR_UPDATES AND COMPILER_IS_MSVC) # uses the TLS of Windows instead of OpenSSL
++        install(FILES
++            ${QT_DLL_DIR}/../plugins/tls/qschannelbackend.dll
++            DESTINATION ./bin/tls/)
++    endif()
+ endif(WIN32)
+ 
+ # uninstall target
 diff --git a/README.md b/README.md
 index af9f441f..45f93e81 100644
 --- a/README.md
