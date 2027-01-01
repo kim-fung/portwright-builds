@@ -121,9 +121,15 @@ close(p, 'deck')
 
 # A local game with that deck
 ini('debug.ini', 'localgame', onStartup='true', playerCount='1', **{'deck__Player%201': str(deck).replace('\\', '/')})
-p = start(seconds=30); w = main(p); dialogs(p); picture('5-game')
-check('local game', any('game' in (t.window_text() or '').lower() for t in w.descendants(control_type='TabItem')), [t.window_text() for t in w.descendants(control_type='TabItem')])
+p = start(seconds=30); dialogs(p); picture('5-game')
+before_cards = ImageGrab.grab()
+# Windows can't describe the table to the test (the same with x64), so use the mouse, the keyboard and the picture
+u = ctypes.windll.user32
+u.SetCursorPos(560, 300); u.mouse_event(2, 0, 0, 0, 0); u.mouse_event(4, 0, 0, 0, 0); time.sleep(1)
 press(CTRL, D); time.sleep(2); press(CTRL, D); time.sleep(3); picture('6-game-two-cards')
+hand = (230, 552, 730, 655)
+colors = [len(i.crop(hand).convert('RGB').getcolors(60000) or []) for i in (before_cards, ImageGrab.grab())]
+check('game: two cards came into the hand', colors[1] > colors[0] + 20, f'colors in the hand area before and after: {colors}')
 close(p, 'game')
 ini('debug.ini', 'localgame', onStartup='false')
 
