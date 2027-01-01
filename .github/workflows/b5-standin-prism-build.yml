@@ -1,0 +1,19 @@
+# The two jobs of b5-standin-prism.yml: x64 works, Arm64 runs into the time limit of its step on purpose.
+name: b5-standin-prism-build
+'on':
+  workflow_call: null
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build installer (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.arch == 'arm64' }}
+    steps:
+    - name: Build
+      timeout-minutes: ${{ matrix.arch == 'arm64' && 1 || 360 }}
+      run: if [ "${{ matrix.arch }}" = arm64 ]; then sleep 600; fi
