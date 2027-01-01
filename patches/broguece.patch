@@ -42,16 +42,17 @@ index 0000000..0ba42b1
 +# The game only loads PNG files
 +Build-Library $sdlImage @("-DCMAKE_PREFIX_PATH=$target", "-DSDL2IMAGE_VENDORED=OFF", "-DSDL2IMAGE_AVIF=OFF", "-DSDL2IMAGE_TIF=OFF", "-DSDL2IMAGE_WEBP=OFF")
 diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
-index 8173054..d463748 100644
+index 8173054..3d9e259 100644
 --- a/.github/workflows/build.yml
 +++ b/.github/workflows/build.yml
-@@ -172,3 +172,30 @@ jobs:
+@@ -172,3 +172,31 @@ jobs:
        with:
          name: windows-x86_64
          path: BrogueCE-windows
 +
 +  windows-arm64:
 +    runs-on: windows-11-arm
++    timeout-minutes: 60
 +    steps:
 +    - name: "Checkout sources"
 +      uses: actions/checkout@v4
