@@ -133,7 +133,14 @@ jobs:
         if (-not $ok) { '## After uninstalling the x64 version'; Clean; Add .\new.msix; if (-not $ok) { exit 1 } }
         '## Higher version number'
         Clean; Add .\released-x64.msix
+        # The released app runs once, so that there are settings to keep.
+        function Settings { Get-ChildItem "$env:LOCALAPPDATA\Packages\com.unicornsonlsd.finamp_*" -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.(hive|isar)$' } | ForEach-Object { "  $($_.Name) $($_.Length) created $($_.CreationTime.ToString('HH:mm:ss'))" } }
+        function Start-App { $i = Get-AppxPackage com.unicornsonlsd.finamp; Start-Process explorer.exe "shell:AppsFolder\$($i.PackageFamilyName)!$(($i | Get-AppxPackageManifest).Package.Applications.Application.Id)"; Start-Sleep 30; "  Running: $((Get-Process finamp).Path)"; Get-Process finamp | Stop-Process -Force; Start-Sleep 3 }
+        Start-App; 'Settings of the released version:'; $before = @(Settings); $before
         Add .\newer.msix
+        'Settings after the update:'; $after = @(Settings); $after
+        if ($before.Count -eq 0 -or (Compare-Object $before $after)) { 'The settings changed'; exit 1 }
+        Start-App; 'Settings after the first start of the new version:'; Settings
         $p = @(Get-AppxPackage com.unicornsonlsd.finamp)
         if (-not $ok -or $p.Count -ne 1 -or "$($p[0].Architecture)" -ne '${{ matrix.arch }}') { 'The update failed'; exit 1 }
         Clean

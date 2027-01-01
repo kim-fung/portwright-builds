@@ -101,14 +101,14 @@ index c6057ab..6835040 100644
      - name: Upload release archive
        if: *do_release
 diff --git a/README.md b/README.md
-index ecab736..19251ac 100644
+index ecab736..d0bc667 100644
 --- a/README.md
 +++ b/README.md
 @@ -64,6 +64,8 @@ We post release notes and announcements there too, and you'll likely get a reply
  Since the app is not available via the Microsoft Store yet, you'll have to install a self-signed certificate before you can install the [`.msix` file attached to each release](https://github.com/finamp-app/finamp/releases/latest).
  **You'll only have to do this once!**
  
-+On a PC with an Arm processor (Snapdragon X, for example), use the files with `Windows-arm64` in the name. If Windows refuses to install the `.msix` because the x64 version is installed, uninstall the x64 version first.
++On a PC with an Arm processor (Snapdragon X, for example), use the files with `Windows-arm64` in the name. If Windows refuses to install the `.msix` because the x64 version is installed, uninstall the x64 version first. This deletes the settings and downloads that Finamp keeps in its own folder.
 +
  1. Download the latest `.msix` file from the [release page](https://github.com/jmshrv/finamp/releases), then navigate to the folder you downloaded it to in File Explorer
  2. Right-click the package and select *Properties*
