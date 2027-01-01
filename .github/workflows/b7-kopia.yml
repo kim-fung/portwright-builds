@@ -1,0 +1,222 @@
+# Builds Kopia from a pinned commit with the change in patches/, with the steps of its build workflow, then backs up and restores files with it. Publishes nothing.
+name: Kopia on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b7-kopia.yml
+permissions:
+  contents: read
+env:
+  UNIX_SHELL_ON_WINDOWS: true
+jobs:
+  build:
+    name: Build the Windows files
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: kopia/kopia
+        ref: 3d1d8ae53ab25c1983153a58048f4b6d6b1be736
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/kopia.patch
+        git diff --stat
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+    - name: Install Windows-specific packages
+      run: "choco install --no-progress -y make zip unzip curl"
+    - name: Setup
+      run: make -j4 ci-setup
+    - name: Build
+      run: make ci-build GITHUB_REPOSITORY=kopia/kopia
+      timeout-minutes: 40
+    - name: Files before the Arm64 step
+      shell: bash
+      run: find dist -type f \( -name '*.zip' -o -name '*.exe' -o -name '*.yml' \) -not -path '*unpacked*' -exec sha256sum {} + | sort -k2 | tee before.txt
+    - name: Arm64 step without a signing tool (has to fail and leave no ZIP)
+      shell: bash
+      run: |-
+        if make dist/kopia_windows_arm64/kopia.exe GITHUB_REPOSITORY=kopia/kopia WINDOWS_SIGN_TOOL=signtool.exe WINDOWS_CERT_SHA1=0; then exit 1; fi
+        ls dist/*.zip
+        if ls dist/*arm64*.zip; then exit 1; fi
+        rm -rf dist/kopia_windows_arm64
+    - name: Build Windows ARM64 CLI
+      run: make dist/kopia_windows_arm64/kopia.exe GITHUB_REPOSITORY=kopia/kopia
+      timeout-minutes: 20
+    - name: Compare the files with before and with the newest test build
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        find dist -type f \( -name '*.zip' -o -name '*.exe' -o -name '*.yml' \) -not -path '*unpacked*' -exec sha256sum {} + | sort -k2 > after.txt
+        diff before.txt after.txt > diff.txt || true
+        cat diff.txt
+        [ "$(grep -c '^>' diff.txt)" = 2 ]
+        if grep '^<' diff.txt; then exit 1; fi
+        ls dist/*.zip dist/kopia-ui/*.zip dist/kopia-ui/*.exe dist/kopia-ui/latest.yml | xargs -n1 basename | sort > names.txt
+        gh release view v20261230.0.1529 --repo kopia/kopia-test-builds --json assets --jq '.assets[].name' | grep -i -E 'windows|-win\.zip|\.exe|^latest\.yml' | sort > released.txt
+        diff released.txt names.txt > names-diff.txt || true
+        cat names-diff.txt
+        [ "$(grep '^[<>]' names-diff.txt)" = '> kopia-20261230.0.1529-windows-arm64.zip' ]
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect (Get-Item dist/kopia-*-windows-arm64.zip).FullName
+        exit 0
+    - name: Upload Kopia Artifacts
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: kopia-windows-latest
+        path: |
+          dist/*.zip
+          dist/*.exe
+          dist/kopia-ui/*.zip
+          dist/kopia-ui/*.exe
+          dist/kopia-ui/*.yml
+        retention-days: 3
+        if-no-files-found: error
+  stage:
+    name: Checksums and Scoop, as in the publish job
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: kopia/kopia
+        ref: 3d1d8ae53ab25c1983153a58048f4b6d6b1be736
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: kopia-*
+        merge-multiple: true
+        path: dist
+    - name: Stand-ins for gpg and for the push to the Scoop repository
+      run: |-
+        mkdir stub
+        printf '#!/bin/sh\ntouch "$2"\n' > stub/gpg
+        printf '#!/bin/sh\ncase "$1" in clone) mkdir -p "$3";; add) cat kopia.json;; -c) ;; *) exec /usr/bin/git "$@";; esac\n' > stub/git
+        chmod +x stub/*
+        echo "$PWD/stub" >> "$GITHUB_PATH"
+    - name: Stage Release
+      run: |-
+        make stage-release
+        grep -E 'windows-(x64|arm64)\.zip$' .release/checksums.txt | tee zips.txt
+        [ "$(wc -l < zips.txt)" = 2 ]
+    - name: The Scoop package still points to the x64 file
+      env:
+        GITHUB_TOKEN: none
+        CI_TAG: v0.0.0
+        REPO_OWNER: kopia
+      run: |-
+        tools/scoop-publish.sh .release 20261230.0.1529 | tee scoop.txt
+        if grep -i arm64 scoop.txt; then exit 1; fi
+        grep "$(sha256sum .release/kopia-20261230.0.1529-windows-x64.zip | cut -d ' ' -f 1)" scoop.txt
+  use:
+    name: Back up and restore (${{ matrix.arch }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { os: windows-11-arm, arch: arm64 }
+        - { os: windows-latest, arch: x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: kopia-windows-latest
+        path: build
+    - name: Unpack, and get the released x64 version
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'
+        $zip = Get-ChildItem build -Recurse -Filter 'kopia-*-windows-${{ matrix.arch }}.zip'
+        Expand-Archive $zip.FullName new
+        "ZIP=$($zip.FullName)" >> $env:GITHUB_ENV
+        Invoke-WebRequest https://github.com/kopia/kopia/releases/download/v0.23.1/kopia-0.23.1-windows-x64.zip -OutFile old.zip
+        if ((Get-FileHash old.zip).Hash -ne 'f0369d9657dbe47a1b8b6ff4e308c5958a4813b405d4e32ae9d81b3f2b3d8251') { throw 'Wrong checksum' }
+        Expand-Archive old.zip old
+        Get-ChildItem new -Recurse | Select-Object FullName, Length
+        "KOPIA=$((Get-ChildItem new -Recurse -Filter kopia.exe).FullName)" >> $env:GITHUB_ENV
+        "KOPIA_OLD=$((Get-ChildItem old -Recurse -Filter kopia.exe).FullName)" >> $env:GITHUB_ENV
+    - name: Back up, restore and compare
+      shell: pwsh
+      run: ./pw/scripts/b7-kopia.ps1 -Kopia $env:KOPIA -Old $env:KOPIA_OLD
+    - uses: ./pw/start-test
+      with:
+        path: ${{ env.ZIP }}
+        main: kopia.exe
+        arguments: server start --insecure --without-password --address=127.0.0.1:51515
+        window: 'false'
+        expect: ${{ matrix.arch }}
+        seconds: '20'
+        script: |-
+          $page = Invoke-WebRequest http://127.0.0.1:51515/ -UseBasicParsing
+          "$($page.StatusCode) $([regex]::Match($page.Content, '<title>.*?</title>').Value)"
+          if ($page.Content -notmatch '<title>.*Kopia') { throw 'The web page is missing' }
+        artifact: kopia-start-${{ matrix.arch }}
+  tests:
+    name: Its own tests (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { os: windows-11-arm, arch: arm64 }
+        - { os: windows-latest, arch: x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: kopia/kopia
+        ref: 3d1d8ae53ab25c1983153a58048f4b6d6b1be736
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+    # The commands of `make os-snapshot-tests` and `make test`. Their helper gotestsum isn't set up for Windows Arm64.
+    - name: Files that are in use (volume shadow copy)
+      shell: bash
+      run: |-
+        go env GOARCH
+        go build -o dist/testing/kopia.exe -tags testing github.com/kopia/kopia
+        KOPIA_EXE="$(cygpath -w "$PWD/dist/testing/kopia.exe")" go test -v -count=1 github.com/kopia/kopia/tests/os_snapshot_test
+    - name: Tests
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |-
+        go build -o dist/testing/testingaction.exe -tags testing github.com/kopia/kopia/tests/testingaction
+        export TESTING_ACTION_EXE="$(cygpath -w "$PWD/dist/testing/testingaction.exe")"
+        code=0
+        go test -tags testing -count=1 -timeout 1200s -skip '^TestIndexBlobManagerStress$' ./... > tests.txt 2>&1 || code=$?
+        grep -E '^(--- FAIL|FAIL|panic)|^ +--- FAIL' tests.txt || true
+        echo "ok: $(grep -c '^ok' tests.txt), failed: $(grep -c '^FAIL.*github' tests.txt)"
+        exit $code
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: kopia-tests-${{ matrix.arch }}
+        path: tests.txt
+        retention-days: 3
