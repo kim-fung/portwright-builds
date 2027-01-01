@@ -1,0 +1,35 @@
+# Checks whether GCC on Linux Arm64 fuses multiplications and additions in C++ with -std=c++17. Publishes nothing.
+name: b5-gcc-contract
+run-name: GCC and fused operations on Linux Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b5-gcc-contract.yml
+permissions:
+  contents: read
+jobs:
+  gcc:
+    runs-on: ubuntu-24.04-arm
+    container: debian:12
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: davy7125/polyphone
+        ref: e8cfba73241575b1b7a8217d8f3b58b7ee7d2494
+        persist-credentials: false
+    - name: Count the fused instructions
+      shell: bash
+      run: |
+        apt-get update -qq && apt-get install -y -qq g++ > /dev/null
+        g++ --version | head -n 1
+        echo 'float f(float a, float b, float c) { return a * b + c; }' > t.cpp
+        cp t.cpp t.c
+        count() { grep -cE '\s(fn?m(add|sub)|fml[as])\s' || true; }
+        for o in -std=c++17 -std=gnu++17 '-std=c++17 -ffp-contract=off'; do echo "C++ $o: $(g++ $o -O3 -S -o - t.cpp | count)"; done
+        for o in -std=c17 -std=gnu17; do echo "C $o: $(gcc $o -O3 -S -o - t.c | count)"; done
+        for f in voice fastmaths osctriangle voiceparam parametermodulator enveloppevol; do
+          for o in '' -ffp-contract=off; do echo "$f.cpp -std=c++17 $o: $(g++ -std=c++17 $o -O3 -DNDEBUG -S -o - sources/synth_core/$f.cpp | count)"; done
+        done
+        echo "sfarkextractor:"; grep -c . sources/core/input/sfark/sfarkextractor1.cpp
