@@ -87,7 +87,7 @@ jobs:
         python - <<'EOF'
         import yaml
         w = yaml.safe_load(open('prowl/.github/workflows/miniaudioex.yml', encoding='utf-8'))
-        assert w['env']['MINIAUDIOEX_5f262395386fc303e36ba928ad28dc16d8ca2e59'] == '9f85b56157027cc57c7cd0a13fea7fee3f1e167e'
+        assert w['env']['MINIAUDIOEX_COMMIT'] == '9f85b56157027cc57c7cd0a13fea7fee3f1e167e'
         row = next(r for r in w['jobs']['build']['strategy']['matrix']['include'] if r['rid'] == 'win-arm64')
         print(row); open('args.txt', 'w', newline='\n').write(row['args'])
         EOF
@@ -133,10 +133,12 @@ jobs:
     - uses: actions/setup-dotnet@v6
       with:
         dotnet-version: 11.0.x
+    - name: Build
+      run: dotnet build Prowl.slnx -c Debug
     - name: Audio tests, which load miniaudioex.dll
       run: |
         dotnet --info | Select-String 'RID|Architecture'
-        dotnet test --project Prowl.Runtime.Test/Prowl.Runtime.Test.csproj -c Debug --filter-class Prowl.Runtime.Test.AudioTests
+        dotnet test --project Prowl.Runtime.Test/Prowl.Runtime.Test.csproj -c Debug --no-build --filter-class Prowl.Runtime.Test.AudioTests
     - name: All runtime tests
       run: dotnet test --project Prowl.Runtime.Test/Prowl.Runtime.Test.csproj -c Debug --no-build
   editor:

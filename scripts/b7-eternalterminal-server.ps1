@@ -16,10 +16,12 @@ Copy-Item "$HOME\.ssh\wsl_key.pub" key.pub
 @"
 set -ex
 uname -a
+export DEBIAN_FRONTEND=noninteractive
+printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d; chmod +x /usr/sbin/policy-rc.d
 apt-get update -qq
-apt-get install -y -qq openssh-server curl ca-certificates procps python3-minimal >/dev/null 2>&1
+apt-get install -y -qq openssh-server curl ca-certificates procps python3-minimal >apt.log 2>&1 || { tail -n 40 apt.log; exit 1; }
 curl -fsSLO https://raw.githubusercontent.com/MisterTea/debian-et/6825b00b9cb7d8e68d5da91cd0bb0586bb79ad62/debian-source/pool/main/e/et/et_7.1.1-trixie1_arm64.deb
-apt-get install -y -qq ./et_7.1.1-trixie1_arm64.deb >/dev/null 2>&1 || apt-get install -y ./et_7.1.1-trixie1_arm64.deb
+apt-get install -y -qq ./et_7.1.1-trixie1_arm64.deb >apt.log 2>&1 || { tail -n 40 apt.log; exit 1; }
 etserver --version
 mkdir -p /srv/w; echo through the tunnel > /srv/w/a.txt
 useradd -m -s /bin/bash tester
