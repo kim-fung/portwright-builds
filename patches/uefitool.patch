@@ -1,18 +1,18 @@
 diff --git a/.claude/skills/uefitool-harness/references/setup.md b/.claude/skills/uefitool-harness/references/setup.md
-index b701f30..005740f 100644
+index b701f30..d7bc4a0 100644
 --- a/.claude/skills/uefitool-harness/references/setup.md
 +++ b/.claude/skills/uefitool-harness/references/setup.md
 @@ -112,6 +112,8 @@ run in its folder: read the last line for the count of jobs.
    - FreeBSD 14 with bash, CMake and qt6-base.
    - Windows with Visual Studio 2022 or its Build Tools and the v141_xp toolset, CMake, and both static Qts. For
      MinGW: Qt 6.5.0 for MinGW and its compiler, put on `PATH` through `env`.
-+  - Windows on Arm with Visual Studio 2022 or later, CMake, and the official Qt 6.12.1 for it, put on `PATH` through
-+    `env`.
++  - Windows on Arm with Visual Studio 2022 or later and the v143 toolset, CMake, and the official Qt 6.12.1 for it,
++    put on `PATH` through `env`.
    - macOS with Xcode's tools and the static Qt.
    - `s390x_system`, which isn't one of CI's: a big-endian Linux with CMake, Ninja and Qt 6.
  - **Trying a fix there:** the folder of a job stays as a ready build, with the sources in `UEFITool/` and the
 diff --git a/.claude/skills/uefitool-harness/scripts/platforms.py b/.claude/skills/uefitool-harness/scripts/platforms.py
-index 5a5c1f8..8fb5031 100644
+index 5a5c1f8..f56de63 100644
 --- a/.claude/skills/uefitool-harness/scripts/platforms.py
 +++ b/.claude/skills/uefitool-harness/scripts/platforms.py
 @@ -156,6 +156,20 @@ JOBS = {
@@ -21,26 +21,26 @@ index 5a5c1f8..8fb5031 100644
      ], 'ed92e58101e8abd396c665d83f77b50a5c89fe18c60b0c440eb80cec79cd6ecd'),
 +    # Qt comes from install-qt-action in CI: the config puts it on the PATH
 +    'build_release_windows_arm64': Job('powershell', {'CL': '-MP'}, [
-+        Step('Configure UEFITool', TREE, 'cmake -A ARM64 -S UEFITool -B build/UEFITool'),
++        Step('Configure UEFITool', TREE, 'cmake -A ARM64 -T v143 -S UEFITool -B build/UEFITool'),
 +        Step('Build UEFITool', TREE, 'cmake --build build/UEFITool --config Release'),
 +        Step('Configure UEFIExtract', TREE,
-+             'cmake -A ARM64 -S UEFIExtract -B build/UEFIExtract -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded"'),
++             'cmake -A ARM64 -T v143 -S UEFIExtract -B build/UEFIExtract -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded"'),
 +        Step('Build UEFIExtract', TREE, 'cmake --build build/UEFIExtract --config Release'),
 +        Step('Configure UEFIBuild', TREE,
-+             'cmake -A ARM64 -S UEFIBuild -B build/UEFIBuild -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded"'),
++             'cmake -A ARM64 -T v143 -S UEFIBuild -B build/UEFIBuild -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded"'),
 +        Step('Build UEFIBuild', TREE, 'cmake --build build/UEFIBuild --config Release'),
-+        Step('Configure unit tests', TREE, 'cmake -A ARM64 -S tests -B build/tests'),
++        Step('Configure unit tests', TREE, 'cmake -A ARM64 -T v143 -S tests -B build/tests'),
 +        Step('Build unit tests', TREE, 'cmake --build build/tests --config Release --parallel 4'),
 +        Step('Run unit tests', TREE, 'ctest --test-dir build/tests -C Release --output-on-failure'),
-+    ], '957edca5dd722619aae2fb8fcc61d73259afdfe484558aa693241b144b6307af'),
++    ], 'b4b5709bfa13a6390844124390f54f3d9a4b3ecbc75a216cdbad17cd84c1426c'),
      'build_test_linux_meson': Job('bash', {}, [
          Step('Configure build', TREE, 'mkdir build-meson && meson ./build-meson'),
          Step('Build everything', TREE, 'ninja -C build-meson'),
 diff --git a/.github/workflows/main.yml b/.github/workflows/main.yml
-index d7e05ed..b41040a 100644
+index d7e05ed..7728010 100644
 --- a/.github/workflows/main.yml
 +++ b/.github/workflows/main.yml
-@@ -466,6 +466,73 @@ jobs:
+@@ -466,6 +466,76 @@ jobs:
            tag: ${{ github.ref }}
            file_glob: true
  
@@ -48,6 +48,7 @@ index d7e05ed..b41040a 100644
 +    name: Release build (Windows Arm64, shared Qt 6.12.1)
 +    # There is no static Qt for Arm64 here, so the package of UEFITool holds the libraries of the official Qt
 +    runs-on: windows-11-arm
++    timeout-minutes: 60
 +    permissions:
 +      contents: write
 +    env:
@@ -61,16 +62,18 @@ index d7e05ed..b41040a 100644
 +          host: 'windows_arm64'
 +          target: 'desktop'
 +          arch: 'win64_msvc2022_arm64'
++      # v143 is the compiler of the x64 packages too. With the newer one of this machine, a unit test of the brute-force
++      # search fails
 +      - name: Configure UEFITool
-+        run: cmake -A ARM64 -S UEFITool -B build/UEFITool
++        run: cmake -A ARM64 -T v143 -S UEFITool -B build/UEFITool
 +      - name: Build UEFITool
 +        run: cmake --build build/UEFITool --config Release
 +      - name: Configure UEFIExtract
-+        run: cmake -A ARM64 -S UEFIExtract -B build/UEFIExtract -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded"
++        run: cmake -A ARM64 -T v143 -S UEFIExtract -B build/UEFIExtract -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded"
 +      - name: Build UEFIExtract
 +        run: cmake --build build/UEFIExtract --config Release
 +      - name: Configure UEFIBuild
-+        run: cmake -A ARM64 -S UEFIBuild -B build/UEFIBuild -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded"
++        run: cmake -A ARM64 -T v143 -S UEFIBuild -B build/UEFIBuild -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded"
 +      - name: Build UEFIBuild
 +        run: cmake --build build/UEFIBuild --config Release
 +      # Qt's libraries need the C++ runtime as DLLs, which Windows doesn't have
@@ -92,7 +95,7 @@ index d7e05ed..b41040a 100644
 +          7z a dist/UEFIBuild_${UEFITOOL_VER}_winarm64.zip ./build/UEFIBuild/Release/UEFIBuild.exe LICENSE.md THIRD-PARTY-LICENSES.txt common/changelist.md
 +          7z a dist/UEFITool_${UEFITOOL_VER}_winarm64.zip ./package/*
 +      - name: Configure unit tests
-+        run: cmake -A ARM64 -S tests -B build/tests
++        run: cmake -A ARM64 -T v143 -S tests -B build/tests
 +      - name: Build unit tests
 +        run: cmake --build build/tests --config Release --parallel 4
 +      - name: Run unit tests

@@ -39,15 +39,15 @@ jobs:
           target: 'desktop'
           arch: 'win64_msvc2022_arm64'
       - name: Configure UEFITool
-        run: cmake -A ARM64 -S UEFITool -B build/UEFITool
+        run: cmake -A ARM64 -T v143 -S UEFITool -B build/UEFITool
       - name: Build UEFITool
         run: cmake --build build/UEFITool --config Release
       - name: Configure UEFIExtract
-        run: cmake -A ARM64 -S UEFIExtract -B build/UEFIExtract -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded"
+        run: cmake -A ARM64 -T v143 -S UEFIExtract -B build/UEFIExtract -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded"
       - name: Build UEFIExtract
         run: cmake --build build/UEFIExtract --config Release
       - name: Configure UEFIBuild
-        run: cmake -A ARM64 -S UEFIBuild -B build/UEFIBuild -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded"
+        run: cmake -A ARM64 -T v143 -S UEFIBuild -B build/UEFIBuild -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded"
       - name: Build UEFIBuild
         run: cmake --build build/UEFIBuild --config Release
       - name: Add Qt and the C++ runtime to UEFITool
@@ -75,7 +75,7 @@ jobs:
           retention-days: 5
           if-no-files-found: error
       - name: Configure unit tests
-        run: cmake -A ARM64 -S tests -B build/tests
+        run: cmake -A ARM64 -T v143 -S tests -B build/tests
       - name: Build unit tests
         run: cmake --build build/tests --config Release --parallel 4
       - name: Run unit tests
