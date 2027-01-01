@@ -101,6 +101,9 @@ jobs:
     - name: Settings for the test
       shell: pwsh
       run: |-
+        # Its indexing started in the same second in which the sound stood still
+        Stop-Service WSearch -Force -ErrorAction Ignore; Set-Service WSearch -StartupType Disabled -ErrorAction Ignore
+        Get-Service WSearch -ErrorAction Ignore | Format-Table Name, Status, StartType
         $folder = "$env:APPDATA\teamclouday\AndroidMic\config"
         New-Item -ItemType Directory -Force $folder | Out-Null
         Set-Content "$folder\AndroidMic.toml" "connection_mode = `"Tcp`"`nip = `"127.0.0.1`"`nport = 54345`nauto_connect = true`ntarget_latency_ms = 100"

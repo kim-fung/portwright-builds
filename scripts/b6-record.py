@@ -129,8 +129,10 @@ if rms < 0.001:
     sys.exit('Nothing was heard')
 if args:
     want, limit = map(float, args)
-    if stops:
+    # Not counted: the pause the app makes itself 3 s after the start (PROBE in playout.rs), and gaps too short to change the speed
+    real = [s for s in stops if s[0] > 5 and s[1] >= 0.02]
+    if real:
         limit = want * 0.02
-    print(f'{len(stops)} standstills, so {limit:.0f} Hz difference are allowed')
+    print(f'{len(real)} standstills that count, so {limit:.0f} Hz difference are allowed')
     if abs(peak - want) > limit or share < 0.9:
         sys.exit(f'Expected a clean {want} Hz tone')
