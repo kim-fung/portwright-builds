@@ -1,0 +1,97 @@
+diff --git a/.github/workflows/cut-release.yml b/.github/workflows/cut-release.yml
+index 388ad75e..b7549def 100644
+--- a/.github/workflows/cut-release.yml
++++ b/.github/workflows/cut-release.yml
+@@ -61,6 +61,16 @@ jobs:
+         env:
+           CHANNEL: ${{ steps.tag.outputs.channel }}
+         run: ./build.ps1 -Version $env:GITHUB_REF_NAME -Channel $env:CHANNEL
++      # A failure here leaves the release without the Arm64 ZIP.
++      - name: Package WPF for Arm64
++        continue-on-error: true
++        timeout-minutes: 20
++        shell: pwsh
++        env:
++          CHANNEL: ${{ steps.tag.outputs.channel }}
++        run: |
++          ./build.ps1 -Version $env:GITHUB_REF_NAME -Channel $env:CHANNEL -Platform win-arm64 -ReleasePath release-arm64
++          Move-Item "release-arm64/TEdit-$env:GITHUB_REF_NAME-arm64.zip" release
+       - name: Generate API reference
+         run: dotnet run --project tools/DocExport -- release/API_REFERENCE.md
+       - name: Generate release notes
+@@ -236,6 +246,8 @@ jobs:
+           Add-Asset "wpf/TEdit-$tag.zip"
+           Add-Asset "wpf/TEdit-$env:CHANNEL-Portable.zip"
+           Add-Installer wpf TEdit $env:CHANNEL
++          $arm64 = "wpf/TEdit-$tag-arm64.zip"
++          if (Test-Path -LiteralPath "artifacts/$arm64") { Add-Asset $arm64 }
+           if ($env:AVALONIA -eq 'true') {
+             foreach ($rid in 'linux-x64','win-x64','osx-x64','osx-arm64') {
+               Add-Asset "portable-$rid/TEditAvalonia-$tag-$rid.zip"
+diff --git a/build-legacy.ps1 b/build-legacy.ps1
+index 04ae81cb..edc56a64 100644
+--- a/build-legacy.ps1
++++ b/build-legacy.ps1
+@@ -2,7 +2,9 @@ param(
+     [string] $ReleasePath = ".\release",
+     [string] $VersionPrefix = "5.1.0",
+     [string] $VersionSuffix = $null,
+-    [string] $Channel = "stable"
++    [string] $Channel = "stable",
++    [ValidateSet("win-x64", "win-arm64")]
++    [string] $Platform = "win-x64"
+ )
+ 
+ $velopackPublishPath = "publish\velopack"
+@@ -15,8 +17,7 @@ $platforms = $(
+     # "linux-x64",
+     # "linux-musl-arm64",
+     ## windows ##
+-    "win-x64"
+-    #"win-arm64",
++    $Platform
+     ## mac ##
+     # "osx-x64",
+     # "osx-arm64"
+@@ -85,7 +86,8 @@ $platforms | ForEach-Object {
+     if (Test-Path -Path ".\schematics") { Copy-Item -Path ".\schematics" -Destination ".\$zipPublishPath\$_\" -Recurse }
+ 
+     # 3. Create ZIP release (portable)
+-    $filename = ".\$ReleasePath\TEdit-$archiveVersion.zip"
++    $archiveSuffix = if ($_ -eq "win-arm64") { "-arm64" } else { "" }
++    $filename = ".\$ReleasePath\TEdit-$archiveVersion$archiveSuffix.zip"
+ 
+     Compress-Archive -Path ".\$zipPublishPath\$_\*" -DestinationPath $filename
+ 
+@@ -105,6 +107,9 @@ $platforms | ForEach-Object {
+         }
+     } finally { $archive.Dispose() }
+ 
++    # The update channels contain only x64 packages, so Arm64 is a portable zip without updates.
++    if ($_ -eq "win-arm64") { return }
++
+     # 4. Pack with Velopack
+     Write-Host "Packing with Velopack (channel: $Channel)..."
+     vpk pack -u TEdit -v $fullVersion -p ".\$velopackPublishPath\$_" --channel $Channel --icon ".\src\TEdit\Images\tedit.ico" --packAuthors "BinaryConstruct" -o ".\$ReleasePath"
+diff --git a/build.ps1 b/build.ps1
+index 679c67ac..655d2efe 100644
+--- a/build.ps1
++++ b/build.ps1
+@@ -1,7 +1,9 @@
+ param(
+     [string] $ReleasePath = ".\release",
+     [string] $Version = "",
+-    [string] $Channel = ""
++    [string] $Channel = "",
++    [ValidateSet("win-x64", "win-arm64")]
++    [string] $Platform = "win-x64"
+ )
+ 
+ # Derive version from git tags if not explicitly provided
+@@ -53,5 +55,5 @@ if ($versionSplit.Length -gt 1) {
+ if (Test-Path -Path ".\$ReleasePath") { Remove-Item -Path ".\$ReleasePath" -Force -Recurse }
+ New-Item -Path ".\$ReleasePath\" -Force -ItemType "directory"
+ 
+-.\build-legacy.ps1 -ReleasePath $ReleasePath -VersionPrefix $VersionPrefix -VersionSuffix $VersionSuffix -Channel $Channel
++.\build-legacy.ps1 -ReleasePath $ReleasePath -VersionPrefix $VersionPrefix -VersionSuffix $VersionSuffix -Channel $Channel -Platform $Platform
+ # .\build-avalonia.ps1 -ReleasePath $ReleasePath -VersionPrefix $VersionPrefix -VersionSuffix $VersionSuffix
