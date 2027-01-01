@@ -1,0 +1,211 @@
+# Checks the `if:` line in the change for Anx Reader, with called workflows as in the project. Jobs fail or are cancelled on purpose; only the Check jobs must pass. Publishes nothing.
+name: Anx Reader release jobs with a failing Arm64 build
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-anx-reader-timeout.yml
+permissions:
+  contents: read
+jobs:
+  arm-step-limit-setup:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-step-limit-build-windows:
+    needs:
+    - arm-step-limit-setup
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-step-limit-build-windows-arm64:
+    needs:
+    - arm-step-limit-setup
+    uses: ./.github/workflows/b6-anx-reader-arm-stub.yml
+    with:
+      mode: step-limit
+  arm-step-limit-build-macos:
+    needs:
+    - arm-step-limit-setup
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-step-limit-release:
+    needs:
+    - arm-step-limit-setup
+    - arm-step-limit-build-windows
+    - arm-step-limit-build-windows-arm64
+    - arm-step-limit-build-macos
+    if: '!cancelled() && needs.arm-step-limit-setup.result == ''success'' && needs.arm-step-limit-build-windows.result == ''success'' && needs.arm-step-limit-build-macos.result == ''success'''
+    uses: ./.github/workflows/b6-anx-reader-release-stub.yml
+    with:
+      is_alpha: 'false'
+  arm-step-limit-check:
+    name: Check arm-step-limit
+    if: always()
+    needs:
+    - arm-step-limit-build-windows
+    - arm-step-limit-build-windows-arm64
+    - arm-step-limit-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        RELEASED: ${{ needs.arm-step-limit-release.outputs.released }}
+        WANT: 'yes'
+      run: |-
+        echo "$NEEDS"
+        echo "Released: ${RELEASED:-no}. Expected: ${WANT:-no}."
+        [ "$RELEASED" = "$WANT" ]
+  arm-cancelled-setup:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-cancelled-build-windows:
+    needs:
+    - arm-cancelled-setup
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-cancelled-build-windows-arm64:
+    needs:
+    - arm-cancelled-setup
+    uses: ./.github/workflows/b6-anx-reader-arm-stub.yml
+    with:
+      mode: cancelled
+  arm-cancelled-build-macos:
+    needs:
+    - arm-cancelled-setup
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-cancelled-release:
+    needs:
+    - arm-cancelled-setup
+    - arm-cancelled-build-windows
+    - arm-cancelled-build-windows-arm64
+    - arm-cancelled-build-macos
+    if: '!cancelled() && needs.arm-cancelled-setup.result == ''success'' && needs.arm-cancelled-build-windows.result == ''success'' && needs.arm-cancelled-build-macos.result == ''success'''
+    uses: ./.github/workflows/b6-anx-reader-release-stub.yml
+    with:
+      is_alpha: 'false'
+  arm-cancelled-check:
+    name: Check arm-cancelled
+    if: always()
+    needs:
+    - arm-cancelled-build-windows
+    - arm-cancelled-build-windows-arm64
+    - arm-cancelled-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        RELEASED: ${{ needs.arm-cancelled-release.outputs.released }}
+        WANT: 'yes'
+      run: |-
+        echo "$NEEDS"
+        echo "Released: ${RELEASED:-no}. Expected: ${WANT:-no}."
+        [ "$RELEASED" = "$WANT" ]
+  x64-failed-setup:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  x64-failed-build-windows:
+    needs:
+    - x64-failed-setup
+    runs-on: ubuntu-24.04
+    steps:
+    - run: exit 1
+  x64-failed-build-windows-arm64:
+    needs:
+    - x64-failed-setup
+    uses: ./.github/workflows/b6-anx-reader-arm-stub.yml
+    with:
+      mode: ok
+  x64-failed-build-macos:
+    needs:
+    - x64-failed-setup
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  x64-failed-release:
+    needs:
+    - x64-failed-setup
+    - x64-failed-build-windows
+    - x64-failed-build-windows-arm64
+    - x64-failed-build-macos
+    if: '!cancelled() && needs.x64-failed-setup.result == ''success'' && needs.x64-failed-build-windows.result == ''success'' && needs.x64-failed-build-macos.result == ''success'''
+    uses: ./.github/workflows/b6-anx-reader-release-stub.yml
+    with:
+      is_alpha: 'false'
+  x64-failed-check:
+    name: Check x64-failed
+    if: always()
+    needs:
+    - x64-failed-build-windows
+    - x64-failed-build-windows-arm64
+    - x64-failed-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        RELEASED: ${{ needs.x64-failed-release.outputs.released }}
+        WANT: ''
+      run: |-
+        echo "$NEEDS"
+        echo "Released: ${RELEASED:-no}. Expected: ${WANT:-no}."
+        [ "$RELEASED" = "$WANT" ]
+  x64-cancelled-setup:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  x64-cancelled-build-windows:
+    needs:
+    - x64-cancelled-setup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+    - run: sleep 500
+  x64-cancelled-build-windows-arm64:
+    needs:
+    - x64-cancelled-setup
+    uses: ./.github/workflows/b6-anx-reader-arm-stub.yml
+    with:
+      mode: ok
+  x64-cancelled-build-macos:
+    needs:
+    - x64-cancelled-setup
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  x64-cancelled-release:
+    needs:
+    - x64-cancelled-setup
+    - x64-cancelled-build-windows
+    - x64-cancelled-build-windows-arm64
+    - x64-cancelled-build-macos
+    if: '!cancelled() && needs.x64-cancelled-setup.result == ''success'' && needs.x64-cancelled-build-windows.result == ''success'' && needs.x64-cancelled-build-macos.result == ''success'''
+    uses: ./.github/workflows/b6-anx-reader-release-stub.yml
+    with:
+      is_alpha: 'false'
+  x64-cancelled-check:
+    name: Check x64-cancelled
+    if: always()
+    needs:
+    - x64-cancelled-build-windows
+    - x64-cancelled-build-windows-arm64
+    - x64-cancelled-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        RELEASED: ${{ needs.x64-cancelled-release.outputs.released }}
+        WANT: ''
+      run: |-
+        echo "$NEEDS"
+        echo "Released: ${RELEASED:-no}. Expected: ${WANT:-no}."
+        [ "$RELEASED" = "$WANT" ]

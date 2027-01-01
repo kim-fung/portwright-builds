@@ -1,0 +1,27 @@
+# Stands in for release.yaml of Anx Reader: the same jobs and conditions, nothing is released. Called by b6-anx-reader-timeout.yml.
+name: Anx Reader release stand-in
+'on':
+  workflow_call:
+    inputs:
+      is_alpha:
+        required: true
+        type: string
+    outputs:
+      released:
+        value: ${{ jobs.create-release.outputs.released }}
+permissions:
+  contents: read
+jobs:
+  upload-artifacts:
+    if: inputs.is_alpha == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  create-release:
+    if: inputs.is_alpha != 'true'
+    runs-on: ubuntu-24.04
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - id: r
+      run: echo "Here the release would be created."; echo released=yes >> "$GITHUB_OUTPUT"

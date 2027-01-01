@@ -1,0 +1,18 @@
+# Stands in for build-windows-arm64.yaml of Anx Reader. Called by b6-anx-reader-timeout.yml.
+name: Anx Reader Arm64 stand-in
+'on':
+  workflow_call:
+    inputs:
+      mode:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  build-windows-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.mode == 'cancelled' && 1 || 10 }}
+    continue-on-error: true
+    steps:
+    - timeout-minutes: ${{ inputs.mode == 'step-limit' && 1 || 9 }}
+      run: if [ '${{ inputs.mode }}' != ok ]; then sleep 500; fi
