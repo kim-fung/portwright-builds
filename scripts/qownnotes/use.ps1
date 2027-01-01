@@ -2,6 +2,7 @@
 param([string]$Dir, [string]$Expect, [string]$Out = 'C:\qon-out')
 $ErrorActionPreference = 'Stop'
 $python = (Get-Command python).Source
+$git = (Get-Command git).Source
 $data = "$PSScriptRoot\data.py"
 # No Qt, Visual Studio or other tools from this machine.
 $env:PATH = 'C:\Windows\System32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0'
@@ -81,6 +82,15 @@ Check 'a change is saved' ((Get-Content $script:note.FullName -Raw -Encoding utf
 Start-Sleep 3
 Save-Screen 'note'
 
+# The app commits every 30 seconds. Git itself is only used here to check the result.
+function Commits { @(& $git -C $notes -c safe.directory=* log --format=%h -- "$($script:note.Name)" 2>$null).Count }
+foreach ($i in 1..20) { if ((Commits) -ge 1) { break }; Start-Sleep 3 }
+$before = Commits
+Keys '^{END}'; Keys ' Third version.'; Keys '^s'
+foreach ($i in 1..20) { if ((Commits) -gt $before) { break }; Start-Sleep 3 }
+"Commits of the new note: $before, then $(Commits)"
+Check 'the app commits the new note and its change' ($before -ge 1 -and (Commits) -gt $before)
+
 # Modules of the running app: only from its folder and from Windows.
 $script:app.Refresh()
 $modules = $script:app.Modules.FileName
@@ -112,11 +122,20 @@ $pdf = Get-Item "$Out\export.pdf" -ErrorAction SilentlyContinue
 Check "PDF export ($($pdf.Length) bytes)" ($pdf -and [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($pdf)[0..3]) -eq '%PDF')
 Start-Sleep 2
 Stop-App 'writing'
-"Git: $(if (Test-Path "$notes\.git\refs\heads\*") { 'the notes were committed' } else { 'no commit' })"
+$tree = @(& $git -C $notes -c safe.directory=* -c core.quotepath=off ls-tree -r --name-only HEAD | Where-Object { $_ -like '*.md' })
+"Git: $($tree -join ' | ')"
+Check 'all notes are in the last commit' ($tree.Count -eq @(Get-ChildItem $notes -Filter *.md).Count)
 
 # After a restart the note is found again.
 Start-App
 Search 'search-after-restart'
+Keys '{ENTER}'; Start-Sleep 2
+Action 'actionShow_note_git_versions'; Start-Sleep 5
+Save-Screen 'git-versions'
+$titles = Windows-Of $script:app.Id | ForEach-Object { $_; Names-Of $_ 'Window' } | ForEach-Object { $_.Current.Name }
+"Windows: $($titles -join ' | ')"
+Check 'the version history of a note opens' (@($titles | Where-Object { $_ -match 'git versions of note' }).Count -gt 0)
+Keys '{ESC}'
 Stop-App 'restart'
 
 # The app says that it's an old version and looks for updates at the start.

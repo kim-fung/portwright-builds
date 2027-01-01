@@ -23,7 +23,7 @@ def settings(values):
 if what == 'start':
     notes = os.path.join(data, 'Notes')
     os.makedirs(notes, exist_ok=True)
-    for name in ('Alpha', 'Beta'):
+    for name in ('Alpha', 'Beta', 'Übung 日本語 Привет'):
         with open(os.path.join(notes, name + '.md'), 'w', encoding='utf-8') as f:
             f.write(f'{name}\n=====\n\nA note that is not searched for.\n')
     settings({('General', 'notesPath'): 'Notes', ('General', 'demoNotesCreated'): 'true',

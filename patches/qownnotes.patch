@@ -191,6 +191,23 @@ index fd8c0ee..72eabbe 100644
          ui->buttonBox->removeButton(_updateButton);
          button->setText(tr("&Download latest"));
          button->setToolTip(tr("Open the download of the new version in your browser"));
+diff --git a/src/utils/git.cpp b/src/utils/git.cpp
+index d6b8a67..c620ac6 100644
+--- a/src/utils/git.cpp
++++ b/src/utils/git.cpp
+@@ -374,8 +374,10 @@ bool Utils::Git::commitAll(const QString &path, const QString &message) {
+         parent_count = parent ? 1 : 0;
+     }
+ 
+-    int error = git_commit_create_v(&commit_oid, repo, "HEAD", sig, sig, nullptr,
+-                                    message.toUtf8().constData(), tree, parent_count, parent);
++    // MSVC miscompiles the variadic git_commit_create_v() for Windows ARM64, which then crashes
++    const git_commit *parents[] = {parent};
++    int error = git_commit_create(&commit_oid, repo, "HEAD", sig, sig, nullptr,
++                                  message.toUtf8().constData(), tree, parent_count, parents);
+ 
+     git_signature_free(sig);
+     git_tree_free(tree);
 diff --git a/webpage/src/installation/windows.md b/webpage/src/installation/windows.md
 index 517313c..c35c5dc 100644
 --- a/webpage/src/installation/windows.md
