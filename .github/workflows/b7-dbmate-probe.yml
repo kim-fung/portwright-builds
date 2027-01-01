@@ -1,0 +1,55 @@
+# Looks at which C compilers GitHub's Windows Arm64 machine has, and which of them can build dbmate. Publishes nothing.
+name: C compilers on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b7-dbmate-probe.yml
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: amacneil/dbmate
+        ref: 10b8a439e87b3e05d32d388a223817b28c90d3f5
+        persist-credentials: false
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version-file: go.mod
+    - name: What is there
+      shell: pwsh
+      run: |-
+        foreach ($name in 'gcc', 'clang', 'cc', 'make', 'file', 'ls', 'sqlite3', 'choco', 'go', 'zig', 'pacman', 'aarch64-w64-mingw32-gcc') {
+          "$name -> " + ((Get-Command $name -All -ErrorAction SilentlyContinue | ForEach-Object Source) -join ' | ')
+        }
+        gcc -dumpmachine
+        clang -dumpmachine
+        go env GOARCH GOOS CC CGO_ENABLED
+        Get-ChildItem C:\msys64, C:\mingw64, 'C:\Program Files\LLVM' -ErrorAction SilentlyContinue | Select-Object FullName
+        $global:LASTEXITCODE = 0
+    - name: Its own gcc
+      continue-on-error: true
+      shell: bash
+      run: |-
+        make build
+        file dist/dbmate.exe
+    - name: llvm-mingw
+      shell: bash
+      run: |-
+        curl -fsSLo "$RUNNER_TEMP/llvm-mingw.zip" https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-aarch64.zip
+        echo "229e7ee3a76c1a8a1814691508bbd1671976262f7b63b9c260aeac3bad047bc6 *$RUNNER_TEMP/llvm-mingw.zip" | sha256sum -c
+        time unzip -q "$RUNNER_TEMP/llvm-mingw.zip" -d "$RUNNER_TEMP"
+        ls "$RUNNER_TEMP"/llvm-mingw-*/bin | grep -i -E 'aarch64.*(gcc|clang)|^(gcc|clang|cc)' || true
+        export CC="$(cygpath -m "$RUNNER_TEMP")/llvm-mingw-20261215-ucrt-aarch64/bin/aarch64-w64-mingw32-gcc"
+        time make build ls
+        dist/dbmate.exe --version
+        objdump -p dist/dbmate.exe 2>/dev/null | grep 'DLL Name' || "$RUNNER_TEMP"/llvm-mingw-20261215-ucrt-aarch64/bin/llvm-objdump -p dist/dbmate.exe | grep 'DLL Name'
+    - name: choco install sqlite
+      continue-on-error: true
+      run: |
+        choco install sqlite
+        sqlite3 --version
