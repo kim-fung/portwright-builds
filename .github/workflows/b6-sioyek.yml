@@ -115,9 +115,12 @@ jobs:
         $null = Sioyek 'wait_for_indexing_to_finish'
         $null = Sioyek 'search' 'portal'
         $null = Sioyek 'wait_for_search_to_finish'
+        $null = Sioyek 'next_item'
+        $null = Sioyek 'wait_for_renders_to_finish'
         Start-Sleep 2
         $null = Sioyek 'framebuffer_screenshot' ("$PWD\results\search.png".Replace('\', '/'))
-        $state = Sioyek 'get_state_json'
+        # Sioyek prints its folders before the answer
+        $state = (Sioyek 'get_state_json') -split '\r?\n' | Where-Object { $_.StartsWith('[{') } | Select-Object -Last 1
         $state
         $s = ($state | ConvertFrom-Json)[0]
         "Search results: $($s.num_search_results), page $($s.page_number)"
@@ -129,6 +132,7 @@ jobs:
         Get-ChildItem results | Format-Table Name, Length
         if ($app.HasExited) { "The app ended with code $($app.ExitCode)"; exit 1 }
         Stop-Process $app
+        if ((Get-FileHash results\search.png).Hash -eq (Get-FileHash results\page-6.png).Hash) { 'The search did not move to a result'; exit 1 }
         if (!$s.num_search_results -or (Get-ChildItem results\*.png).Count -ne 5) { exit 1 }
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       if: ${{ !cancelled() }}
@@ -251,9 +255,12 @@ jobs:
         $null = Sioyek 'wait_for_indexing_to_finish'
         $null = Sioyek 'search' 'portal'
         $null = Sioyek 'wait_for_search_to_finish'
+        $null = Sioyek 'next_item'
+        $null = Sioyek 'wait_for_renders_to_finish'
         Start-Sleep 2
         $null = Sioyek 'framebuffer_screenshot' ("$PWD\results\search.png".Replace('\', '/'))
-        $state = Sioyek 'get_state_json'
+        # Sioyek prints its folders before the answer
+        $state = (Sioyek 'get_state_json') -split '\r?\n' | Where-Object { $_.StartsWith('[{') } | Select-Object -Last 1
         $state
         $s = ($state | ConvertFrom-Json)[0]
         "Search results: $($s.num_search_results), page $($s.page_number)"
@@ -265,6 +272,7 @@ jobs:
         Get-ChildItem results | Format-Table Name, Length
         if ($app.HasExited) { "The app ended with code $($app.ExitCode)"; exit 1 }
         Stop-Process $app
+        if ((Get-FileHash results\search.png).Hash -eq (Get-FileHash results\page-6.png).Hash) { 'The search did not move to a result'; exit 1 }
         if (!$s.num_search_results -or (Get-ChildItem results\*.png).Count -ne 5) { exit 1 }
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       if: ${{ !cancelled() }}
