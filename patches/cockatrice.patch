@@ -1,0 +1,83 @@
+diff --git a/.ci/release_template.md b/.ci/release_template.md
+index 96acd08fe..1e155b58d 100644
+--- a/.ci/release_template.md
++++ b/.ci/release_template.md
+@@ -10,6 +10,7 @@ Available pre-compiled binaries for installation:
+ 
+   <b>Windows</b>
+    • <kbd>Windows 10+</kbd>
++   • <kbd>Windows 11+</kbd> <sub><i>(ARM)</i></sub>
+ 
+   <b>macOS</b>
+    • <kbd>macOS 15+</kbd> <sub><i>Sequoia</i></sub>
+diff --git a/.github/workflows/desktop-build.yml b/.github/workflows/desktop-build.yml
+index 0ef58e608..51e72264f 100644
+--- a/.github/workflows/desktop-build.yml
++++ b/.github/workflows/desktop-build.yml
+@@ -850,7 +850,7 @@ jobs:
+         if: matrix.os == 'Windows'
+         uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8 # v4.1.1
+         with:
+-          arch: x64
++          arch: ${{ matrix.soc == 'ARM' && 'arm64' || 'x64' }}
+ 
+       - name: "Setup vcpkg cache"
+         id: vcpkg-cache
+@@ -1304,12 +1304,28 @@ jobs:
+             vcpkg_scope: 'vcpkg/macos13-x64-xcode26/'
+             vcpkg_upload: 1    # only one leg per vcpkg_scope hands its archives over
+ 
++          - os: Windows
++            target: 11
++            runner: windows-11-arm    # https://github.com/actions/partner-runner-images/blob/main/images/arm-windows-11-image.md
++
++            allow-failure: yes
++            cmake_generator: Ninja
++            make_package: 1
++            package_suffix: "-Win11_ARM"
++            qt_version: 6.11.*
++            qt_modules: qtimageformats qtmultimedia qtshadertools qtwebsockets
++            soc: ARM
++            type: Release
++            vcpkg_scope: 'vcpkg/windows11-arm64-vs2026/'
++            vcpkg_upload: 1    # only one leg per vcpkg_scope hands its archives over
++
+     name: ${{ matrix.os }} ${{ matrix.target }}${{ matrix.soc == 'Intel' && ' Intel' || '' }}${{ matrix.type == 'Debug' && ' Debug' || '' }}
+     needs: configure
+     # The EOL target on the slowest runner is too slow to gate a change, so it runs in the
+     # nightly and on tags only, where the vcpkg cache import also has to accept schedule runs.
+     if: github.event_name == 'schedule' || github.ref_type == 'tag'
+     runs-on: ${{ matrix.runner }}
++    continue-on-error: ${{ matrix.allow-failure == 'yes' }}
+     timeout-minutes: 100
+     steps: *vcpkg-steps
+ 
+@@ -1355,7 +1371,7 @@ jobs:
+           # Must list every vcpkg_scope of the build-vcpkg and build-vcpkg-nightly
+           # matrices above, or the entries of a scope that is still in use get deleted
+           # on the next run.
+-          LIVE_VCPKG_SCOPES: 'vcpkg/macos13-x64-xcode26/ vcpkg/macos14-arm64-xcode27/ vcpkg/windows10-x64-vs2026/'
++          LIVE_VCPKG_SCOPES: 'vcpkg/macos13-x64-xcode26/ vcpkg/macos14-arm64-xcode27/ vcpkg/windows10-x64-vs2026/ vcpkg/windows11-arm64-vs2026/'
+           # Must list the ccache key of every leg that keeps a compiler cache
+           # (PERSIST_CCACHE in build-linux and build-vcpkg), or a live entry is deleted.
+           # The nightly legs and the pull-request legs that finish under the Windows leg
+diff --git a/cockatrice/src/client/network/update/client/release_channel.cpp b/cockatrice/src/client/network/update/client/release_channel.cpp
+index eccc6ab3a..8b0ebaf60 100644
+--- a/cockatrice/src/client/network/update/client/release_channel.cpp
++++ b/cockatrice/src/client/network/update/client/release_channel.cpp
+@@ -124,9 +124,15 @@ std::optional<int> ReleaseChannel::getTargetVersionForCurrentOS(const QString &f
+ 
+ #elif defined(Q_OS_WIN)
+     // Windows (x86) --> Cockatrice-3.0.0-Windows10.exe
++    // Windows (ARM) --> Cockatrice-3.0.0-Win11_ARM.exe
++#if defined(Q_PROCESSOR_ARM)
++    static const QRegularExpression winArmRegex(R"(-Win(\d+)_ARM\.[^.]+$)", QRegularExpression::CaseInsensitiveOption);
++    regex = &winArmRegex;
++#else
+     static const QRegularExpression winRegex(R"(-(?:Win|Windows)(\d+)\.[^.]+$)",
+                                              QRegularExpression::CaseInsensitiveOption);
+     regex = &winRegex;
++#endif
+ 
+ #else // if the OS doesn't fit one of the above #defines, then it will never match
+     Q_UNUSED(fileName);

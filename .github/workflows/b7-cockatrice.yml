@@ -1,0 +1,252 @@
+# Builds Cockatrice for Arm64 and x64 from a pinned commit with the change in patches/, with the build steps of its own workflow, installs it and uses it. Publishes nothing.
+name: Cockatrice on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b7-cockatrice.yml
+permissions:
+  contents: read
+env:
+  REF: ef1c9a5e7
+  QT_ARCHIVES: qtbase qtdeclarative qtsvg qttools qttranslations
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - arch: arm64
+          runner: windows-11-arm
+          suffix: -Win11_ARM
+        - arch: x64
+          runner: windows-2025
+          suffix: -Win10
+    name: Build the installer (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: Cockatrice/Cockatrice
+        ref: master
+        fetch-depth: 50
+        submodules: recursive
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        path: pw-tools
+        persist-credentials: false
+    - name: Use the pinned commit and apply the patch
+      shell: bash
+      run: |
+        git checkout -q "$REF"
+        git submodule update --init --recursive
+        git apply --verbose pw-tools/patches/cockatrice.patch
+        git diff --stat
+        mv pw-tools ../pw-tools
+    - name: Add msbuild to PATH
+      uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57
+      with:
+        msbuild-architecture: x64
+    - name: Install Qt
+      uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06
+      with:
+        aqtsource: git+https://github.com/miurahr/aqtinstall.git
+        archives: ${{ env.QT_ARCHIVES }}
+        cache: false
+        modules: qtimageformats qtmultimedia qtshadertools qtwebsockets
+        version: 6.11.*
+    - name: Install NSIS
+      shell: bash
+      run: choco install nsis --no-progress
+    - name: Set up MSVC environment
+      uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8
+      with:
+        arch: ${{ matrix.arch }}
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ github.workspace }}/.vcpkg-cache
+        key: b7-cockatrice-${{ matrix.arch }}-${{ github.run_id }}
+        restore-keys: b7-cockatrice-${{ matrix.arch }}-
+    - name: Create vcpkg cache directory
+      shell: bash
+      run: mkdir -p "$GITHUB_WORKSPACE/.vcpkg-cache"
+    - name: Build Cockatrice
+      id: build
+      shell: bash
+      env:
+        BUILDTYPE: Release
+        CMAKE_GENERATOR: Ninja
+        GITHUB_TOKEN: ${{ github.token }}
+        MAKE_PACKAGE: '1'
+        PACKAGE_SUFFIX: ${{ matrix.suffix }}
+        VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/.vcpkg-cache,readwrite
+        VCPKG_DISABLE_METRICS: 1
+        WITH_CRASH_REPORTING: 'ON'
+      run: .ci/compile.sh --server --test --vcpkg
+    - name: What is in the installer
+      shell: bash
+      env:
+        FILE: ${{ steps.build.outputs.path }}
+      run: |
+        7z l "$FILE" | grep -v -i 'translations\|themes\|sounds\|countries' | tail -n 90
+        mkdir out; cp "$FILE" out; cp servatrice/servatrice.ini.example out/servatrice.ini
+    - name: Dump NSIS compile log
+      if: failure()
+      shell: bash
+      run: find . -name NSISOutput.log -exec cat {} +
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: installer-${{ matrix.arch }}
+        path: out
+        retention-days: 5
+        if-no-files-found: error
+  names:
+    name: Which file each updater and the website take
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Try the patterns on the files of the newest releases
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        git clone -q https://github.com/Cockatrice/Cockatrice app
+        git -C app checkout -q "$REF"; git -C app apply --verbose ../patches/cockatrice.patch
+        gh api 'repos/Cockatrice/Cockatrice/releases?per_page=6' > releases.json
+        python3 - <<'END'
+        import json, re
+        code = open('app/cockatrice/src/client/network/update/client/release_channel.cpp').read()
+        rx = {n: re.compile(re.search(n + r'\(R"\((.*?)\)"', code)[1], re.I) for n in ('winRegex', 'winArmRegex', 'macRegex', 'macIntelRegex')}
+        for r in json.load(open('releases.json')):
+            names = [a['name'] for a in r['assets']]
+            win = [n for n in names if n.endswith('-Win10.exe')]
+            if not win: continue
+            names = sorted(names + [win[0].replace('-Win10.exe', '-Win11_ARM.exe')])
+            got = {n: [x for x in names if p.search(x)] for n, p in rx.items()} | {'website': [x for x in names if 'Win10' in x]}
+            print(r['tag_name'], json.dumps(got, indent=1))
+            assert got['winRegex'] == win == got['website'] and got['winArmRegex'] == [win[0].replace('-Win10.exe', '-Win11_ARM.exe')]
+            assert not any('.exe' in x for x in got['macRegex'] + got['macIntelRegex'])
+        END
+  start-arm64:
+    name: Install and start it (Arm64)
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: windows-11-arm
+    timeout-minutes: 40
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        path: pw-tools
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: installer-arm64
+        path: packages
+    - name: Remove the Visual C++ runtime for Arm64 from this machine
+      shell: pwsh
+      run: |
+        $keys = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+        Get-ItemProperty $keys -ErrorAction Ignore | Where-Object DisplayName -Match 'Visual C\+\+ (2015|2017|2019|2022|v14).*Redistributable' | ForEach-Object {
+          "$($_.DisplayName): $($_.QuietUninstallString)"
+          if ($_.QuietUninstallString) { $exe, $rest = $_.QuietUninstallString -split '(?<=\.exe")\s*', 2; $p = Start-Process $exe.Trim('"') "$rest /norestart" -Wait -PassThru; "  exit code $($p.ExitCode)" }
+        }
+        Get-ItemProperty $keys -ErrorAction Ignore | Where-Object DisplayName -Match 'Visual C\+\+' | ForEach-Object { "Still there: $($_.DisplayName)" }
+        "vcruntime140.dll is $(if (Test-Path C:\Windows\System32\vcruntime140.dll) { 'still there' } else { 'gone' })"
+    - name: Inspect the installer
+      run: |
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        python -m portwright inspect (Get-Item packages/*Win11_ARM.exe).FullName
+    - uses: ./pw-tools/start-test
+      with:
+        path: packages/*Win11_ARM.exe
+        main: cockatrice.exe
+        window: 'true'
+        seconds: '30'
+        expect: arm64
+        artifact: cockatrice-arm64-start
+    - name: The Visual C++ runtime after the installation
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |
+        $f = 'C:\Windows\System32\vcruntime140.dll', 'C:\Windows\System32\msvcp140.dll'
+        $f | ForEach-Object { if (!(Test-Path $_)) { throw "$_ is missing" }; "$_ $((Get-Item $_).VersionInfo.FileVersion)" }
+        Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\*' -ErrorAction Ignore | Format-Table PSChildName, Installed, Version
+  use:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - arch: arm64
+          runner: windows-11-arm
+          update: ''
+        - arch: x64
+          runner: windows-2025
+          update: -Win10.exe
+    name: Use it with a deck, a game and a server (${{ matrix.arch }})
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        path: pw-tools
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: installer-${{ matrix.arch }}
+        path: packages
+    - name: Install it
+      shell: pwsh
+      run: |
+        $p = Start-Process (Get-ChildItem packages -Recurse -Filter Cockatrice*.exe).FullName /S -Wait -PassThru
+        "Exit code $($p.ExitCode)"
+        Get-ChildItem "$env:ProgramFiles\Cockatrice" -Filter *.exe | Format-Table Name, Length
+        python -m pip install -q pywinauto pillow
+    - name: Use it
+      shell: pwsh
+      run: |
+        $ini = (Get-ChildItem packages -Recurse -Filter servatrice.ini).FullName
+        python pw-tools/scripts/b7-cockatrice.py "$env:ProgramFiles\Cockatrice\cockatrice.exe" results "$env:UPDATE" $ini
+        if ($LASTEXITCODE) { exit 1 }
+      env:
+        UPDATE: ${{ matrix.update }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: cockatrice-use-${{ matrix.arch }}
+        path: results
+        retention-days: 5
+  over-x64:
+    name: Install the Arm64 version over the released x64 version
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        path: pw-tools
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: installer-arm64
+        path: packages
+    - name: Install both
+      id: over
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: ./pw-tools/scripts/b6-p-over.ps1 -Repo Cockatrice/Cockatrice -Tag '' -Pattern '*-Win10.exe' -New (Get-ChildItem packages -Recurse -Filter *Win11_ARM.exe).FullName -Exe cockatrice.exe
+    - uses: ./pw-tools/start-test
+      with:
+        path: ${{ steps.over.outputs.path }}
+        main: cockatrice.exe
+        window: 'true'
+        seconds: '30'
+        expect: arm64
+        artifact: cockatrice-over-x64-start
