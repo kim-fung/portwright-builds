@@ -7,7 +7,7 @@ import sys
 DB = r'C:\rssdata\database\database.db'
 CONFIG = r'C:\rssdata\config\config.ini'
 TITLE = 'Příliš žluťoučký kůň'
-FEEDS = (('Local feed (windows-1250)', 'http://127.0.0.1:8123/feed.xml', '{"type": 1}'),
+FEEDS = (('Local feed (windows-1250)', 'http://127.0.0.1:8123/feed.xml', '{"type": 1, "encoding": "windows-1250"}'),
          ('GitHub over HTTPS', 'https://github.com/martinrotter/rssguard/releases.atom', '{"type": 3}'))
 
 if sys.argv[1:] == ['check']:

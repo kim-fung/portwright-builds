@@ -104,7 +104,6 @@ jobs:
         ./ff/ffmpeg.exe -hide_banner -loglevel error -f lavfi -i testsrc2=size=640x360:rate=25:duration=60 -f lavfi -i sine=duration=60 -c:v mpeg4 -q:v 3 -c:a aac -movflags +faststart C:\rssfeed\test.mp4
         Get-Item C:\rssfeed\*
         Start-Process python -ArgumentList '-m','http.server','8123','--bind','127.0.0.1','--directory','C:\rssfeed' -WindowStyle Hidden
-        Get-Process WindowsTerminal, wsl -ErrorAction SilentlyContinue | Stop-Process -Force
     - name: Read feeds and play a video with the portable app
       if: ${{ !cancelled() }}
       uses: ./pw-tools/start-test
@@ -124,10 +123,12 @@ jobs:
             [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
             $bmp.Save("$env:RESULTS\$name.png")
           }
+          # GitHub's Arm64 machine opens a window about WSL that would get the keys.
+          if ('${{ matrix.expect }}' -eq 'arm64') { Get-Process WindowsTerminal, wsl -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2 }
           $shell = New-Object -ComObject WScript.Shell
           [void]$shell.AppActivate([int]$env:APP_PROCESS_ID)
           Start-Sleep 2
-          $shell.SendKeys('^{DOWN}')
+          $shell.SendKeys('^+j')
           Start-Sleep 8
           Save-Screen article
           $shell.SendKeys('^k'); Start-Sleep -Milliseconds 300
