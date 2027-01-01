@@ -141,7 +141,7 @@ jobs:
         @echo off
         if "%2"=="view" (
           echo view>>calls.txt
-          for /f %%n in ('find /c "view" ^< calls.txt') do if %%n lss 3 exit /b 1
+          for /f %%n in ('%SystemRoot%\System32\find.exe /c "view" ^< calls.txt') do if %%n lss 3 exit /b 1
           exit /b 0
         )
         echo %*>>calls.txt

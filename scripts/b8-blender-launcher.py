@@ -1,7 +1,7 @@
 # For tests only. Uses a built Blender Launcher: reads the list of builds, downloads the first one with the app's own button, starts it with the Launch button, lets it render, and runs the app's self-update.
 import ctypes, hashlib, json, os, pathlib, re, struct, subprocess, sys, time, zipfile
 from PIL import ImageGrab
-from pywinauto import Application
+from pywinauto import Application, mouse
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 archive, out, update_suffix = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]).resolve(), sys.argv[3]
@@ -41,7 +41,17 @@ def picture(w, name):
         h = w.handle; ctypes.windll.user32.SetWindowPos(h, -1, 40, 40, 1000, 640, 0x40); time.sleep(2); ImageGrab.grab().save(out / f'{name}.png')
     except Exception as e: print('No picture:', repr(e)[:120])
 
-def buttons(w, text): return [b for b in w.descendants(control_type='Button') if b.window_text() == text]
+# Qt does not describe the rows of a list to other programs, so the green Download and Launch buttons are found by their colour
+def green_buttons(w):
+    r = w.rectangle(); shot = ImageGrab.grab().convert('RGB'); found = []; start = None
+    for y in range(r.top + 90, min(r.bottom - 40, shot.height)):
+        red, green, blue = shot.getpixel((r.left + 40, y))
+        is_green = green > red + 30 and green > blue + 30
+        if is_green and start is None: start = y
+        if not is_green and start is not None:
+            if y - start > 15: found.append((r.left + 80, (start + y) // 2))
+            start = None
+    return found
 def tab(w, text): next(t for t in w.descendants(control_type='TabItem') if t.window_text() == text).select(); time.sleep(2)
 
 probe = out / 'probe.py'; result = out / 'result.json'
@@ -70,14 +80,12 @@ check('The list of builds is complete', bool(done))
 time.sleep(5); w = window()
 skipped = re.findall(r'Skipping (\S+) as', log())
 print('Left out:', len(skipped), 'with arm64 in the name:', sum('arm64' in s for s in skipped), '| examples:', [s.rsplit('/', 1)[-1] for s in skipped[:3] + skipped[-3:]])
-offers = buttons(w, 'Download')
-texts = [t.window_text() for t in w.descendants(control_type='Text') if t.window_text().strip()]
-print('Download buttons:', len(offers), '| first texts:', texts[:24])
 picture(w, '1-downloads')
+offers = green_buttons(w)
+print('Download buttons in sight:', len(offers))
 check('Builds are offered', len(offers) > 0)
 if offers:
-    offers[0].invoke()
-    file = wait(600, lambda: next(iter(re.findall(r'(blender-[\w.+-]+windows[\w.-]*\.zip)', log().split('Response status')[-1])), None) if 'Response status' in log() else None)
+    mouse.click(coords=offers[0])
     ready = wait(900, lambda: [p for p in library.glob('*/*/.blinfo')])
     names = [p.parent.name for p in ready or []]
     check('The build is downloaded and unpacked', bool(ready), str(names))
@@ -87,9 +95,9 @@ if offers:
         blender = ready[0].parent / 'blender.exe'
         check(f'blender.exe is {wanted}', machine(blender) == wanted, machine(blender))
         time.sleep(4); w = window(); tab(w, 'Library'); picture(w, '2-library')
-        launch = buttons(w, 'Launch')
+        launch = green_buttons(w)
         check('The library has a Launch button', bool(launch))
-        if launch: launch[0].click_input() if not hasattr(launch[0], 'invoke') else launch[0].invoke()
+        if launch: mouse.click(coords=launch[0])
         check('Blender starts from the app and renders', bool(wait(240, result.exists)), result.read_text() if result.exists() else '')
 stop(); time.sleep(3)
 if (home / 'Blender Launcher.exe').exists() and update_suffix != 'none':
