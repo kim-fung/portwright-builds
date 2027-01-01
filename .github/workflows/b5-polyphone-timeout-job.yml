@@ -1,0 +1,36 @@
+# One stand-in job for b5-polyphone-timeout.yml, called like the builds of Polyphone.
+name: b5-polyphone-timeout-job
+'on':
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        required: true
+      optional:
+        type: boolean
+        default: false
+      hang:
+        type: boolean
+        default: false
+      fail:
+        type: boolean
+        default: false
+      step-limit:
+        type: number
+        default: 60
+      job-limit:
+        type: number
+        default: 360
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    continue-on-error: ${{ inputs.optional }}
+    timeout-minutes: ${{ inputs.job-limit }}
+    steps:
+    - name: Build
+      timeout-minutes: ${{ inputs.step-limit }}
+      shell: pwsh
+      run: |-
+        if ('${{ inputs.hang }}' -eq 'true') { Start-Sleep 600 }
+        if ('${{ inputs.fail }}' -eq 'true') { exit 1 }
+        'Done'

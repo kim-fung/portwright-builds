@@ -1,0 +1,249 @@
+# Checks the condition of create-release in the change for Polyphone: an Arm64 step at its limit, a cancelled Arm64 job (released without Arm64), a failed and a cancelled x64 job (not released). Jobs fail or are cancelled on purpose; only "Check the results" must pass. Publishes nothing.
+name: b5-polyphone-timeout
+run-name: 'Polyphone: release with a failed or cancelled build'
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b5-polyphone-timeout.yml
+permissions:
+  contents: read
+jobs:
+  arm-step-limit-ci:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  arm-step-limit-build-windows-x64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: windows-latest
+  arm-step-limit-build-windows-aarch64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: windows-11-arm
+      optional: true
+      hang: true
+      step-limit: 1
+  arm-step-limit-build-linux-x64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  arm-step-limit-build-linux-aarch64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  arm-step-limit-build-macos-x64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  arm-step-limit-build-macos-aarch64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  arm-step-limit-build-plugin:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  arm-step-limit-create-release:
+    needs:
+    - arm-step-limit-ci
+    - arm-step-limit-build-windows-x64
+    - arm-step-limit-build-windows-aarch64
+    - arm-step-limit-build-linux-x64
+    - arm-step-limit-build-linux-aarch64
+    - arm-step-limit-build-macos-x64
+    - arm-step-limit-build-macos-aarch64
+    - arm-step-limit-build-plugin
+    if: ${{ !cancelled() && needs.arm-step-limit-ci.result == 'success' && needs.arm-step-limit-build-windows-x64.result == 'success' && needs.arm-step-limit-build-linux-x64.result == 'success' && needs.arm-step-limit-build-linux-aarch64.result == 'success' && needs.arm-step-limit-build-macos-x64.result == 'success' && needs.arm-step-limit-build-macos-aarch64.result == 'success' && needs.arm-step-limit-build-plugin.result == 'success' }}
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  arm-cancelled-ci:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  arm-cancelled-build-windows-x64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: windows-latest
+  arm-cancelled-build-windows-aarch64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: windows-11-arm
+      optional: true
+      hang: true
+      job-limit: 1
+  arm-cancelled-build-linux-x64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  arm-cancelled-build-linux-aarch64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  arm-cancelled-build-macos-x64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  arm-cancelled-build-macos-aarch64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  arm-cancelled-build-plugin:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  arm-cancelled-create-release:
+    needs:
+    - arm-cancelled-ci
+    - arm-cancelled-build-windows-x64
+    - arm-cancelled-build-windows-aarch64
+    - arm-cancelled-build-linux-x64
+    - arm-cancelled-build-linux-aarch64
+    - arm-cancelled-build-macos-x64
+    - arm-cancelled-build-macos-aarch64
+    - arm-cancelled-build-plugin
+    if: ${{ !cancelled() && needs.arm-cancelled-ci.result == 'success' && needs.arm-cancelled-build-windows-x64.result == 'success' && needs.arm-cancelled-build-linux-x64.result == 'success' && needs.arm-cancelled-build-linux-aarch64.result == 'success' && needs.arm-cancelled-build-macos-x64.result == 'success' && needs.arm-cancelled-build-macos-aarch64.result == 'success' && needs.arm-cancelled-build-plugin.result == 'success' }}
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  x64-failed-ci:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  x64-failed-build-windows-x64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: windows-latest
+      fail: true
+  x64-failed-build-windows-aarch64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: windows-11-arm
+      optional: true
+  x64-failed-build-linux-x64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  x64-failed-build-linux-aarch64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  x64-failed-build-macos-x64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  x64-failed-build-macos-aarch64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  x64-failed-build-plugin:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  x64-failed-create-release:
+    needs:
+    - x64-failed-ci
+    - x64-failed-build-windows-x64
+    - x64-failed-build-windows-aarch64
+    - x64-failed-build-linux-x64
+    - x64-failed-build-linux-aarch64
+    - x64-failed-build-macos-x64
+    - x64-failed-build-macos-aarch64
+    - x64-failed-build-plugin
+    if: ${{ !cancelled() && needs.x64-failed-ci.result == 'success' && needs.x64-failed-build-windows-x64.result == 'success' && needs.x64-failed-build-linux-x64.result == 'success' && needs.x64-failed-build-linux-aarch64.result == 'success' && needs.x64-failed-build-macos-x64.result == 'success' && needs.x64-failed-build-macos-aarch64.result == 'success' && needs.x64-failed-build-plugin.result == 'success' }}
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  x64-cancelled-ci:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  x64-cancelled-build-windows-x64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: windows-latest
+      hang: true
+      job-limit: 1
+  x64-cancelled-build-windows-aarch64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: windows-11-arm
+      optional: true
+  x64-cancelled-build-linux-x64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  x64-cancelled-build-linux-aarch64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  x64-cancelled-build-macos-x64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  x64-cancelled-build-macos-aarch64:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  x64-cancelled-build-plugin:
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  x64-cancelled-create-release:
+    needs:
+    - x64-cancelled-ci
+    - x64-cancelled-build-windows-x64
+    - x64-cancelled-build-windows-aarch64
+    - x64-cancelled-build-linux-x64
+    - x64-cancelled-build-linux-aarch64
+    - x64-cancelled-build-macos-x64
+    - x64-cancelled-build-macos-aarch64
+    - x64-cancelled-build-plugin
+    if: ${{ !cancelled() && needs.x64-cancelled-ci.result == 'success' && needs.x64-cancelled-build-windows-x64.result == 'success' && needs.x64-cancelled-build-linux-x64.result == 'success' && needs.x64-cancelled-build-linux-aarch64.result == 'success' && needs.x64-cancelled-build-macos-x64.result == 'success' && needs.x64-cancelled-build-macos-aarch64.result == 'success' && needs.x64-cancelled-build-plugin.result == 'success' }}
+    uses: ./.github/workflows/b5-polyphone-timeout-job.yml
+    with:
+      runner: ubuntu-24.04
+  check:
+    name: Check the results
+    if: always()
+    needs:
+    - arm-step-limit-build-windows-aarch64
+    - arm-step-limit-build-windows-x64
+    - arm-step-limit-create-release
+    - arm-cancelled-build-windows-aarch64
+    - arm-cancelled-build-windows-x64
+    - arm-cancelled-create-release
+    - x64-failed-build-windows-aarch64
+    - x64-failed-build-windows-x64
+    - x64-failed-create-release
+    - x64-cancelled-build-windows-aarch64
+    - x64-cancelled-build-windows-x64
+    - x64-cancelled-create-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        WANT: |-
+          arm-step-limit-build-windows-aarch64 success
+          arm-step-limit-build-windows-x64 success
+          arm-step-limit-create-release success
+          arm-cancelled-build-windows-aarch64 cancelled
+          arm-cancelled-build-windows-x64 success
+          arm-cancelled-create-release success
+          x64-failed-build-windows-aarch64 success
+          x64-failed-build-windows-x64 failure
+          x64-failed-create-release skipped
+          x64-cancelled-build-windows-aarch64 success
+          x64-cancelled-build-windows-x64 cancelled
+          x64-cancelled-create-release skipped
+      run: |-
+        python3 - <<'EOF'
+        import json, os, sys
+        needs = json.loads(os.environ['NEEDS']); bad = 0
+        for line in os.environ['WANT'].splitlines():
+            job, want = line.split(); got = needs[job]['result']; bad |= got != want
+            print('OK    ' if got == want else 'WRONG ', job, got, '' if got == want else 'instead of ' + want)
+        sys.exit(bad)
+        EOF
