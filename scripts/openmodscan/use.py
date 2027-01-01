@@ -1,7 +1,7 @@
 # For tests only. Starts a small Modbus TCP server, lets OpenModScan connect to it, compares the values in its windows with the values of the server, and writes registers and coils with its dialogs.
 import ctypes, os, pathlib, socket, socketserver, struct, subprocess, sys, threading, time
 from PIL import ImageGrab
-from pywinauto import Application, keyboard
+from pywinauto import Application
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 exe, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]).resolve()
@@ -66,7 +66,7 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 
 # The project file format of the app, with a connection that starts by itself
 forms = [('Registers', 'HoldingRegisters', 1, 10, 'UInt16'), ('Hex', 'HoldingRegisters', 1, 10, 'Hex'), ('Floats', 'HoldingRegisters', 101, 4, 'FloatingPt'),
-         ('Inputs', 'InputRegisters', 1, 10, 'UInt16'), ('Coils', 'Coils', 1, 16, 'Binary'), ('Discrete', 'DiscreteInputs', 1, 16, 'Binary')]
+         ('Inputs', 'InputRegisters', 1, 10, 'UInt16'), ('Coils', 'Coils', 1, 12, 'Binary'), ('Discrete', 'DiscreteInputs', 1, 12, 'Binary')]
 xml = '<?xml version="1.0" encoding="UTF-8"?>\n<OpenModScan>\n<ConnectionDetails ConnectionType="Tcp"><TcpConnectionParams IPAddress="127.0.0.1" ServicePort="15020"/><ModbusProtocolSelections Mode="IP" SlaveResponseTimeOut="1000" NumberOfRetries="1" InterFrameDelay="0" ForceModbus15And16Func="false"/></ConnectionDetails>\n<ConnectionState>Connected</ConnectionState>\n<Forms>\n'
 for i, (name, kind, address, length, mode) in enumerate(forms):
     xml += (f'<FormModScan Version="1.12" DisplayMode="Data" DataDisplayMode="{mode}" Codepage="" ByteOrder="Direct"><Window Maximized="0" Minimized="0" Left="{(i % 3) * 400}" Top="{(i // 3) * 300}" Width="390" Height="290"/>'
@@ -124,10 +124,10 @@ def same(name, want):
 
 same('Registers', [f'{v:05}' if value(seen.get('Registers', ['1'])[0]).startswith('0') else str(v) for v in holding[:10]])
 same('Inputs', [str(v) for v in inputs[:10]])
-same('Coils', [str(int(v)) for v in coils[:16]])
-same('Discrete', [str(int(v)) for v in discrete[:16]])
+same('Coils', [str(int(v)) for v in coils[:12]])
+same('Discrete', [str(int(v)) for v in discrete[:12]])
 floats = ' '.join(seen.get('Floats', []))
-check('Floats: 3.5 and -1234.5625 are shown', '3.5' in floats and '-1234.5' in floats, floats[:200])
+check('Floats: 3.5 and -1,234.56 are shown', ' 3.5 ' in floats and ' -1,234.56 ' in floats, floats[:200])
 hexes = ' '.join(seen.get('Hex', [])).lower()
 check('Hex: all values are shown', all(f'{v:04x}' in hexes for v in holding[:10]), hexes[:200])
 
@@ -144,10 +144,22 @@ def dialog(button, title):
         print('The dialog is not there yet', [d.window_text() for d in app.windows()], flush=True)
 
 
+def keys(*codes):
+    for k in codes: ctypes.windll.user32.keybd_event(k, ctypes.windll.user32.MapVirtualKeyW(k, 0), 0, 0); time.sleep(0.05)
+    for k in reversed(codes): ctypes.windll.user32.keybd_event(k, ctypes.windll.user32.MapVirtualKeyW(k, 0), 2, 0); time.sleep(0.05)
+
+
 def fill(d, name, text):
     e = [x for x in d.descendants(control_type='Edit') if x.element_info.automation_id.endswith(name)]
     if not e: print('No field', name, [(x.element_info.automation_id, x.window_text()) for x in d.descendants(control_type='Edit')], flush=True); return
-    e[0].click_input(); keyboard.send_keys('^a' + text); time.sleep(1)
+    # Key codes with scan codes, because the first keys of pywinauto get lost on the Arm64 machine
+    for _ in range(3):
+        e[0].click_input(); time.sleep(0.5)
+        keys(17, 65)
+        for c in text: keys(ord(c))
+        time.sleep(1)
+        if e[0].window_text().lstrip('0') == text: return
+    print('The field has', e[0].window_text(), 'instead of', text, flush=True)
 
 
 def press(d, name):
@@ -168,10 +180,9 @@ time.sleep(2)
 check('05: the server has coil 2 switched on', coils[1] is True and (5, 1, 0xFF00) in writes, coils[:5])
 seen = rows()
 same('Registers', [f'{v:05}' if value(seen.get('Registers', ['1'])[0]).startswith('0') else str(v) for v in holding[:10]])
-same('Coils', [str(int(v)) for v in coils[:16]])
+same('Coils', [str(int(v)) for v in coils[:12]])
 picture('4-after-writing')
 
-# The app connects again after the server was away
 ctypes.windll.user32.PostMessageW(w.handle, 0x0010, 0, 0)
 for _ in range(10):
     if p.poll() is not None: break

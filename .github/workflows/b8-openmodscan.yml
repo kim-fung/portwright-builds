@@ -392,11 +392,6 @@ jobs:
           Get-ChildItem installers | ForEach-Object { '{0} {1}' -f $_.Name, $_.Length }
           $x64 = @(Get-ChildItem installers | Where-Object Name -Match '^qt6-omodscan.*_x64\.exe$')
           if ($x64.Count -ne 1) { throw 'The pattern of the website finds something else' }
-      - name: Install the x64 version first
-        if: matrix.arch == 'arm64'
-        run: |
-          Start-Process -Wait (Get-Item installers/*_x64.exe).FullName /S
-          Get-ChildItem "$env:ProgramFiles\Open ModScan*" -Name
       - name: Install it and start it
         uses: ./pw-tools/start-test
         with:
@@ -405,6 +400,17 @@ jobs:
           window: 'true'
           expect: ${{ matrix.arch }}
           artifact: openmodscan-${{ matrix.arch }}-start
+      - name: Remove it, then install the x64 version and the Arm64 version over it
+        if: matrix.arch == 'arm64'
+        run: |
+          Get-Process omodscan -ErrorAction Ignore | Stop-Process -Force
+          $app = "$env:ProgramFiles\Open ModScan 2"
+          Start-Process -Wait "$app\uninstall.exe" /S; Start-Sleep 20
+          if (Test-Path "$app\omodscan.exe") { throw 'The app is still there' }
+          foreach ($a in 'x64', 'arm64') {
+            Start-Process -Wait (Get-Item installers/*_$a.exe).FullName /S
+            '{0}: omodscan.exe has {1} bytes' -f $a, (Get-Item "$app\omodscan.exe").Length
+          }
       - name: Inspect what is installed
         if: ${{ !cancelled() }}
         run: |
