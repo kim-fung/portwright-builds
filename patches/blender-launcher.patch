@@ -1,0 +1,105 @@
+diff --git a/.github/workflows/windows_arm64_release.yml b/.github/workflows/windows_arm64_release.yml
+new file mode 100644
+index 00000000..a9dc8509
+--- /dev/null
++++ b/.github/workflows/windows_arm64_release.yml
+@@ -0,0 +1,51 @@
++name: Windows Arm64 Release
++
++on:
++  push:
++    tags:
++      - "v*.*.*"
++  workflow_dispatch:
++
++jobs:
++  build:
++    runs-on: windows-11-arm
++    timeout-minutes: 60
++    steps:
++      - name: Checkout
++        uses: actions/checkout@v7
++      - name: Setup Python
++        id: setup-python
++        uses: actions/setup-python@v7
++        with:
++          python-version: "3.12"
++      - name: Setup uv
++        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
++      - name: Build
++        env:
++          UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
++        run: |
++          echo "Installing dependencies from uv.lock"
++          uv sync --locked
++          if ($LASTEXITCODE) { exit $LASTEXITCODE }
++          .venv\Scripts\activate
++          echo "Building style"
++          python build_style.py
++          echo "Building"
++          cd .\scripts\
++          .\build_win.bat
++      - name: Zipping
++        run: |
++          echo "Zipping to Blender_Launcher_${{ github.ref_name }}_Windows_arm64.zip"
++          Compress-Archive -Path ".\dist\release\Blender Launcher.exe" -DestinationPath Blender_Launcher_${{ github.ref_name }}_Windows_arm64.zip
++      # Only adds its file to the release that the other workflows create
++      - name: Upload to Release
++        if: startsWith(github.ref, 'refs/tags/')
++        env:
++          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
++        run: |
++          foreach ($i in 1..30) {
++            gh release view "${{ github.ref_name }}" --json url
++            if ($LASTEXITCODE -eq 0) { break }
++            Start-Sleep 20
++          }
++          gh release upload "${{ github.ref_name }}" ./Blender_Launcher_${{ github.ref_name }}_Windows_arm64.zip
+diff --git a/source/windows/update_window.py b/source/windows/update_window.py
+index 1583a1c7..f2ba6193 100644
+--- a/source/windows/update_window.py
++++ b/source/windows/update_window.py
+@@ -5,6 +5,7 @@ import json
+ import logging
+ import os
+ import shutil
++import sysconfig
+ from typing import TypedDict
+ 
+ import distro
+@@ -29,6 +30,9 @@ logger = logging.getLogger()
+ def release_asset_url(tag: str, platform: str) -> str:
+     # macOS releases are published as "macos_arm64", everything else as "<Platform>_x64"
+     suffix = "macos_arm64" if platform == "macOS" else f"{platform}_x64"
++    # Checks this build, not the PC: an x64 build on an Arm64 PC stays x64
++    if platform == "Windows" and sysconfig.get_platform() == "win-arm64":
++        suffix = "Windows_arm64"
+     return release_link.format(tag, suffix)
+ 
+ 
+diff --git a/tests/backend/test_self_update.py b/tests/backend/test_self_update.py
+index 1f4c0301..5ff67a45 100644
+--- a/tests/backend/test_self_update.py
++++ b/tests/backend/test_self_update.py
+@@ -1,4 +1,5 @@
+ import sys
++import sysconfig
+ 
+ import pytest
+ 
+@@ -6,10 +7,12 @@ from source.modules import platform_utils
+ from source.windows.update_window import release_asset_url
+ 
+ 
+-def test_release_asset_url_windows_matches_workflow():
+-    # windows_release.yml publishes Blender_Launcher_<tag>_Windows_x64.zip
++@pytest.mark.parametrize(("python", "suffix"), [("win-amd64", "Windows_x64"), ("win-arm64", "Windows_arm64")])
++def test_release_asset_url_windows_matches_workflow(monkeypatch, python, suffix):
++    # windows_release.yml and windows_arm64_release.yml publish Blender_Launcher_<tag>_<suffix>.zip
++    monkeypatch.setattr(sysconfig, "get_platform", lambda: python)
+     url = release_asset_url("v2.7.3", "Windows")
+-    assert url.endswith("/v2.7.3/Blender_Launcher_v2.7.3_Windows_x64.zip")
++    assert url.endswith(f"/v2.7.3/Blender_Launcher_v2.7.3_{suffix}.zip")
+ 
+ 
+ def test_release_asset_url_macos_matches_workflow():
