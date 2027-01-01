@@ -16,7 +16,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: davy7125/polyphone
-        ref: 5c9f7c9f4452f4d3844cae5a548cda47bdd15fc4
+        ref: 03472d6d307c5194b853616077c4e063767d1195
         persist-credentials: false
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -388,7 +388,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: davy7125/polyphone
-        ref: 5c9f7c9f4452f4d3844cae5a548cda47bdd15fc4
+        ref: 03472d6d307c5194b853616077c4e063767d1195
         persist-credentials: false
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -757,7 +757,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: davy7125/polyphone
-        ref: 5c9f7c9f4452f4d3844cae5a548cda47bdd15fc4
+        ref: 03472d6d307c5194b853616077c4e063767d1195
         persist-credentials: false
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:

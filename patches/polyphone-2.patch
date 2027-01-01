@@ -393,13 +393,13 @@ index 4eaa463a..ad4b2f68 100644
      set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
  endif()
 diff --git a/sources/changelog b/sources/changelog
-index fb0b899c..146a705b 100644
+index 44b4ccb0..fd658e8a 100644
 --- a/sources/changelog
 +++ b/sources/changelog
 @@ -1,5 +1,6 @@
  polyphone (2.8) UNRELEASED; urgency=low
  
 +  * (new) version for Windows on ARM64
-   * (improvement) faster text searches
-   * (improvement) the behavior of the default modulator "velocity to filter cutoff" (SoundFont 2.01, 2.04 or none) is found automatically for each soundfont, in Polyphone and in the plugin
+   * (new) bank LSB of the presets (MIDI controller 32), shown when it is used or requested, and kept during the import and export of dls and sfz files
+   * (new) soundfonts with more than 65535 divisions, parameters or modulators can be opened and saved (xdta extension of the sf2 format, written only if necessary with a warning)
    * (improvement) the table of the instruments and presets can show only the parameters having a value (button "Used"), another one being added with "+"
