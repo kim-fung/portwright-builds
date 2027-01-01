@@ -1,0 +1,69 @@
+# Plays a level of SuperTux with the packages of an earlier run of b6-supertux.yml. Publishes nothing.
+name: SuperTux on Windows Arm64, play a level
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-supertux-play.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  play:
+    name: ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { arch: arm64, os: windows-11-arm }
+        - { arch: x64, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: supertux-${{ matrix.arch }}
+          path: packages
+          run-id: 53103675665
+          github-token: ${{ github.token }}
+      - name: Play a level
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory pictures, user | Out-Null
+          Expand-Archive (Get-ChildItem packages -Recurse -Filter *-portable.zip).FullName portable
+          $root = "$PWD\portable\SuperTux-portable"
+          Get-ChildItem $root, $root\bin | Format-Table Name, Length
+          (New-Object -ComObject Shell.Application).MinimizeAll()
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra); [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type);'
+          function Save-Picture($name) {
+            $b = [Drawing.Bitmap]::new(1024, 768); $g = [Drawing.Graphics]::FromImage($b)
+            $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\pictures\$name.png"); $g.Dispose(); $b.Dispose()
+          }
+          function Key($key, $up) { [W.K]::keybd_event($key, [W.K]::MapVirtualKey($key, 0), ($key -eq 0x27 ? 1 : 0) + ($up ? 2 : 0), [UIntPtr]::Zero) }
+          # The game keeps its messages in files
+          $logs = "$env:APPDATA\SuperTux\supertux2"
+          $level = 'levels/world1/welcome_antarctica.stl'
+          if (!(Test-Path "$root\data\$level")) { throw "No $level" }
+          $game = Start-Process $root\bin\supertux2.exe -ArgumentList '--window', '--geometry', '800x600', '--show-fps', '--show-pos', '--userdir', "$PWD\user", $level -PassThru
+          Start-Sleep 25
+          "Window in front: $((New-Object -ComObject WScript.Shell).AppActivate($game.Id))"
+          Start-Sleep 2
+          Save-Picture '1-start'
+          Key 0x27 $false
+          foreach ($i in 1..6) { Start-Sleep -Milliseconds 900; Key 0x20 $false; Start-Sleep -Milliseconds 350; Key 0x20 $true }
+          Save-Picture '2-walking'
+          Key 0x27 $true
+          Start-Sleep 2
+          Save-Picture '3-stopped'
+          if ($game.HasExited) { "The game ended with code $($game.ExitCode)"; $failed = $true } else { Stop-Process $game }
+          Get-Content $logs\console.out, $logs\console.err | Select-Object -Last 40
+          if ($failed) { exit 1 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-${{ matrix.arch }}
+          path: pictures
+          retention-days: 5
