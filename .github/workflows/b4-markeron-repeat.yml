@@ -14,8 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         arch: [arm64, x64]
-        number: [1, 2, 3, 4, 5]
-    runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
+        windows: [closed, as they are]
+        number: [1, 2, 3]
+    runs-on: windows-11-arm
     timeout-minutes: 20
     steps:
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -35,6 +36,7 @@ jobs:
           $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $p = [Drawing.Bitmap]::new($b.Width, $b.Height); $g = [Drawing.Graphics]::FromImage($p); $g.CopyFromScreen(0, 0, 0, 0, $p.Size); $p.Save("$PWD/pictures/$name.png")
           $red = 0; foreach ($x in 200..430) { foreach ($y in 150..340) { $c = $p.GetPixel($x, $y); if ($c.R -gt 220 -and $c.G -lt 40 -and $c.B -lt 40) { $red++ } } }; $red -gt 200
         }
+        function Close-Others { if ('${{ matrix.windows }}' -eq 'closed') { Get-Process wsl, WindowsTerminal, OpenConsole, StartMenuExperienceHost, SearchHost, WWAHost, UserOOBEBroker, WebExperienceHostApp -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore; Start-Sleep 2 } }
         function Show-Processes { Get-CimInstance Win32_Process -Filter "Name like 'markeron%'" | ForEach-Object { "    process $($_.ProcessId), parent $($_.ParentProcessId), since $($_.CreationDate.ToString('HH:mm:ss')): $($_.CommandLine)" } }
         function Try-Drawing($name) {
           Press 0x11, 0x10, 0x44
@@ -49,16 +51,17 @@ jobs:
         foreach ($round in 1..4) {
           $process = Start-Process $app -PassThru; Start-Sleep 30
           "Round ${round}: exited $($process.HasExited)"; Show-Processes
+          Close-Others
           $first = Try-Drawing "round$round-first"
-          if ($first) { '  draws' } else { Press 0x1B; $second = Try-Drawing "round$round-second"; "  DOES NOT DRAW; second try: $second"; Show-Processes }
+          if ($first) { '  draws' } else { Press 0x1B; Close-Others; $second = Try-Drawing "round$round-second"; "  DOES NOT DRAW; second try: $second"; Show-Processes }
           Press 0x1B
           Get-Process markeron -ErrorAction Ignore | Stop-Process -Force; Start-Sleep 3
         }
         'Log files:'
-        Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA -Recurse -Filter *.log -ErrorAction Ignore | Where-Object FullName -Match 'markeron' | ForEach-Object { $_.FullName; Get-Content $_.FullName -Tail 250 }
+        Get-ChildItem $env:APPDATA/com.markeron.app, $env:LOCALAPPDATA/com.markeron.app -Recurse -File -ErrorAction Ignore | Where-Object { $_.FullName -match 'log' -and $_.FullName -notmatch 'EBWebView' } | ForEach-Object { "LOG $($_.FullName)"; Get-Content $_.FullName -Tail 200 | ForEach-Object { "LOG $_" } }
         exit 0
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
-        name: pictures-${{ matrix.arch }}-${{ matrix.number }}
+        name: pictures-${{ matrix.arch }}-${{ matrix.windows }}-${{ matrix.number }}
         path: pictures
         retention-days: 3
