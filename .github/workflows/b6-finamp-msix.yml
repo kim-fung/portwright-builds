@@ -1,0 +1,33 @@
+# Checks what happens to the files of Finamp when the released x64 MSIX is uninstalled on Windows Arm64. Publishes nothing.
+name: Finamp on Windows Arm64, uninstall
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-finamp-msix.yml
+permissions:
+  contents: read
+jobs:
+  uninstall:
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+    - name: Install, start, uninstall
+      shell: powershell
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        gh release download 1.1.0 -R finamp-app/finamp -p '*.msix' -O x64.msix
+        $c = (Get-AuthenticodeSignature .\x64.msix).SignerCertificate
+        $s = New-Object Security.Cryptography.X509Certificates.X509Store 'Root', 'LocalMachine'; $s.Open('ReadWrite'); $s.Add($c); $s.Close()
+        $start = Get-Date
+        Add-AppxPackage -Path .\x64.msix
+        $p = Get-AppxPackage com.unicornsonlsd.finamp; $id = ($p | Get-AppxPackageManifest).Package.Applications.Application.Id
+        Start-Process explorer.exe "shell:AppsFolder\$($p.PackageFamilyName)!$id"; Start-Sleep 60
+        Get-Process finamp | Format-Table Id, Path
+        function Show-Files { Get-ChildItem $env:USERPROFILE -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'finamp|unicornsonlsd' -or ($_.LastWriteTime -gt $start -and $_.Name -match '\.(hive|isar|lock|json|db)$') } | ForEach-Object { "  $($_.FullName) $($_.Length)" } }
+        '## Files while it is installed'; Show-Files
+        Get-Process finamp | Stop-Process -Force; Start-Sleep 5
+        $p | Remove-AppxPackage; Start-Sleep 5
+        '## Files after uninstalling'; Show-Files
+        '## End'
