@@ -69,7 +69,7 @@ jobs:
         Get-ChildItem $out -Recurse -File | ForEach-Object { '{0}  {1:N1} MB' -f $_.Name, ($_.Length / 1MB) }
         foreach ($f in 'nsis/ReadAny_1.3.7_${{ matrix.arch }}-setup.exe', 'nsis/ReadAny_1.3.7_${{ matrix.arch }}-setup.exe.sig', 'msi/ReadAny_1.3.7_${{ matrix.arch }}_en-US.msi') { if (-not (Test-Path "$out/$f")) { throw "Missing: $f" } }
         python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
-        Get-ChildItem $out/nsis/*.exe, $out/msi/*.msi | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        python -m portwright inspect packages/app/src-tauri/target/release/app.exe
         exit 0
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
