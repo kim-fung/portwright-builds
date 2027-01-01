@@ -12,7 +12,7 @@ index b701f30..005740f 100644
    - `s390x_system`, which isn't one of CI's: a big-endian Linux with CMake, Ninja and Qt 6.
  - **Trying a fix there:** the folder of a job stays as a ready build, with the sources in `UEFITool/` and the
 diff --git a/.claude/skills/uefitool-harness/scripts/platforms.py b/.claude/skills/uefitool-harness/scripts/platforms.py
-index 5a5c1f8..2f2f5d7 100644
+index 5a5c1f8..865b560 100644
 --- a/.claude/skills/uefitool-harness/scripts/platforms.py
 +++ b/.claude/skills/uefitool-harness/scripts/platforms.py
 @@ -156,6 +156,20 @@ JOBS = {
@@ -32,21 +32,21 @@ index 5a5c1f8..2f2f5d7 100644
 +        Step('Configure unit tests', TREE, 'cmake -A ARM64 -S tests -B build/tests'),
 +        Step('Build unit tests', TREE, 'cmake --build build/tests --config Release --parallel 4'),
 +        Step('Run unit tests', TREE, 'ctest --test-dir build/tests -C Release --output-on-failure'),
-+    ], '34bfcd30a3708723f4b5a103d5c5357b5fabcb24664233ab9edb1beb5697d721'),
++    ], '89ed34d7ca50d09aee2ecea15aa0c575d5e3c476f30b63a7cfe9e597788f21da'),
      'build_test_linux_meson': Job('bash', {}, [
          Step('Configure build', TREE, 'mkdir build-meson && meson ./build-meson'),
          Step('Build everything', TREE, 'ninja -C build-meson'),
 diff --git a/.github/workflows/main.yml b/.github/workflows/main.yml
-index d7e05ed..8c51ff1 100644
+index d7e05ed..a707c45 100644
 --- a/.github/workflows/main.yml
 +++ b/.github/workflows/main.yml
 @@ -466,6 +466,73 @@ jobs:
            tag: ${{ github.ref }}
            file_glob: true
  
-+  # There is no static Qt for Arm64 here, so the package of UEFITool holds the libraries of the official Qt
 +  build_release_windows_arm64:
 +    name: Release build (Windows Arm64, shared Qt 6.12.1)
++    # There is no static Qt for Arm64 here, so the package of UEFITool holds the libraries of the official Qt
 +    runs-on: windows-11-arm
 +    permissions:
 +      contents: write
