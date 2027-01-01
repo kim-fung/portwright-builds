@@ -1,17 +1,23 @@
 # Builds Neovide's Windows files with the steps of its own release workflow, from a pinned commit with the change in patches/, then installs them and edits a file with them on a Windows Arm64 machine. Publishes nothing.
 name: Neovide on Windows Arm64
 'on':
-  workflow_dispatch: null
+  workflow_dispatch:
+    inputs:
+      files_from:
+        description: Use the files of this run instead of building
+        default: ''
   push:
     paths:
     - .github/workflows/b8-neovide.yml
 permissions:
   contents: read
+  actions: read
 env:
   REF: 06b453d2d0c464538e3fde14ffae00258b68f5c0
 jobs:
   build:
     name: Build with the Windows steps of release-draft.yml
+    if: inputs.files_from == ''
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
@@ -66,6 +72,7 @@ jobs:
   use:
     name: Use it (${{ matrix.name }})
     needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.files_from != '') }}
     strategy:
       fail-fast: false
       matrix:
@@ -83,6 +90,8 @@ jobs:
       with:
         name: neovide-files
         path: files
+        run-id: ${{ inputs.files_from || github.run_id }}
+        github-token: ${{ github.token }}
     - name: Get Neovim, and Mesa for the test
       shell: pwsh
       env:
@@ -120,7 +129,25 @@ jobs:
           Get-Content err.txt,out.txt | Select-Object -First 25
         }
         exit 0
-    - uses: ./start-test
+    - name: Edit a file with the default renderer (Direct3D)
+      uses: ./start-test
+      with:
+        path: plain
+        main: neovide.exe
+        arguments: ${{ runner.temp }}\hello.lua -- --clean --listen \\.\pipe\neovide-test
+        window: 'true'
+        expect: ${{ matrix.expect }}
+        seconds: '25'
+        script: ./scripts/b8-neovide-use.ps1
+        artifact: neovide-${{ matrix.file }}-direct3d
+    - name: Use the same file again
+      shell: pwsh
+      run: |-
+        Get-Process neovide,nvim -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+        Set-Content "$env:RUNNER_TEMP\hello.lua" "print('hello from Neovide')`nlocal t = { 1, 2, 3 }"
+    - name: Edit a file with --opengl and Mesa
+      if: matrix.file != 'released'
+      uses: ./start-test
       with:
         path: app
         main: neovide.exe
@@ -129,7 +156,7 @@ jobs:
         expect: ${{ matrix.expect }}
         seconds: '25'
         script: ./scripts/b8-neovide-use.ps1
-        artifact: neovide-${{ matrix.file }}-start
+        artifact: neovide-${{ matrix.file }}-opengl
     - name: Installers
       if: matrix.name == 'Arm64'
       shell: pwsh
