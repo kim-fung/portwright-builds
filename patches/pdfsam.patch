@@ -1,0 +1,117 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 68994563..deb9729b 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -12,8 +12,9 @@ jobs:
+   os_matrix:
+     strategy:
+       matrix:
+-        os: [ macos-latest, macos-15-intel, ubuntu-latest, windows-latest ]
++        os: [ macos-latest, macos-15-intel, ubuntu-latest, windows-latest, windows-11-arm ]
+     runs-on: ${{ matrix.os }}
++    continue-on-error: ${{ matrix.os == 'windows-11-arm' }}
+     name: build ${{ matrix.os }}
+     steps:
+       - name: Checkout repo
+@@ -47,15 +48,25 @@ jobs:
+         run: sudo apt-get update && sudo apt-get install -y gettext
+ 
+       - name: Install scoop on Windows
+-        if: matrix.os == 'windows-latest'
++        if: runner.os == 'Windows'
+         uses: MinoruSekine/setup-scoop@371e1c778465fed5ee2101c415bead47553e1a07 # v5.0.0
+ 
+       - name: Install gettext on Windows
+-        if: matrix.os == 'windows-latest'
++        if: runner.os == 'Windows'
+         run: scoop install gettext
+ 
++      - name: Install WiX on Windows ARM64
++        if: matrix.os == 'windows-11-arm'
++        shell: pwsh
++        run: |
++          $zip = "$env:RUNNER_TEMP\wix.zip"
++          Invoke-WebRequest https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip -OutFile $zip
++          if ((Get-FileHash $zip).Hash -ne "6AC824E1642D6F7277D0ED7EA09411A508F6116BA6FAE0AA5F2C7DAA2FF43D31") { throw "Unexpected WiX checksum" }
++          Expand-Archive $zip "$env:RUNNER_TEMP\wix"
++          echo "$env:RUNNER_TEMP\wix" >> $env:GITHUB_PATH
++
+       - name: Add Windows SDK tools to PATH
+-        if: matrix.os == 'windows-latest'
++        if: runner.os == 'Windows'
+         shell: pwsh
+         run: |
+           $sdkBin = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Directory |
+@@ -64,7 +75,7 @@ jobs:
+           echo $x64 >> $env:GITHUB_PATH
+ 
+       - name: Setup Azure Trusted Signing dlib on Windows
+-        if: matrix.os == 'windows-latest'
++        if: runner.os == 'Windows'
+         shell: pwsh
+         run: |
+           $pkg = "Microsoft.Trusted.Signing.Client"
+@@ -75,7 +86,7 @@ jobs:
+           echo "AZURE_CODESIGNING_DLIB=$($dlib.FullName)" >> $env:GITHUB_ENV
+ 
+       - name: Create signing metadata file on Windows
+-        if: matrix.os == 'windows-latest'
++        if: runner.os == 'Windows'
+         shell: bash
+         run: |
+           echo '${{ secrets.AZURE_SIGNING_METADATA_JSON }}' > $RUNNER_TEMP/signing-metadata.json
+@@ -90,7 +101,8 @@ jobs:
+           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+-        run: mvn clean install -DskipTests -Drelease --batch-mode
++        # OpenJFX has no Windows ARM64 artifacts on Maven Central: compile against the x64 ones, the JDK provides JavaFX at runtime
++        run: mvn clean install -DskipTests -Drelease --batch-mode ${{ matrix.os == 'windows-11-arm' && '"-Djavafx.platform=win"' || '' }}
+       - name: Release
+         uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3.0.2
+         with:
+diff --git a/pdfsam-basic/src/msi/Build.cmd b/pdfsam-basic/src/msi/Build.cmd
+index 40b76bc7..b05c139e 100644
+--- a/pdfsam-basic/src/msi/Build.cmd
++++ b/pdfsam-basic/src/msi/Build.cmd
+@@ -17,7 +17,7 @@ if %ERRORLEVEL% NEQ 0 goto error
+ ECHO "Files harvested"
+ 
+ REM Build the MSI
+-candle.exe pdfsam.wxs featuresTree.wxs verifyWithLanguageDlg.wxs exitDlg.wxs harvestedFiles.wxs -ext WixUIExtension -ext WixUtilExtension -ext WixNetFxExtension -arch x64
++candle.exe pdfsam.wxs featuresTree.wxs verifyWithLanguageDlg.wxs exitDlg.wxs harvestedFiles.wxs -ext WixUIExtension -ext WixUtilExtension -ext WixNetFxExtension -arch ${os.detected.arch}
+ if %ERRORLEVEL% NEQ 0 goto error
+ ECHO "candle run ok"
+ 
+diff --git a/pdfsam-basic/src/msi/pdfsam.wxs b/pdfsam-basic/src/msi/pdfsam.wxs
+index 41c389ad..b443ce1e 100644
+--- a/pdfsam-basic/src/msi/pdfsam.wxs
++++ b/pdfsam-basic/src/msi/pdfsam.wxs
+@@ -2,8 +2,13 @@
+ <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi" xmlns:util="http://schemas.microsoft.com/wix/UtilExtension" xmlns:netfx="http://schemas.microsoft.com/wix/NetFxExtension">
+     	<?include $(sys.CURRENTDIR)pdfsamVariables.wxi ?>
+ 	  	<?define PlatformProgramFilesFolder = "ProgramFiles64Folder" ?>
++	  	<?if $(sys.BUILDARCH) = arm64 ?>
++	  	<?define InstallerVersion = "500" ?>
++	  	<?else ?>
++	  	<?define InstallerVersion = "200" ?>
++	  	<?endif ?>
+ 	    <Product Id="$(var.ProductCode)" Name="$(var.ProductName)" Language="$(var.ProductLanguage)" Version="$(var.ProductVersion)" Manufacturer="$(var.ProductManufacturer)" UpgradeCode="$(var.ProductUpgradeCode)">
+-	    <Package Description="!(loc.ProductDescription)" Comments="!(loc.ProductComments)" InstallerVersion="200" InstallPrivileges="elevated" Compressed="yes" Id="*" />
++	    <Package Description="!(loc.ProductDescription)" Comments="!(loc.ProductComments)" InstallerVersion="$(var.InstallerVersion)" InstallPrivileges="elevated" Compressed="yes" Id="*" />
+ 	    <Media Id="1" Cabinet="$(var.ProductCodeName).cab" EmbedCab="yes" />
+ 	    <PropertyRef Id="NETFRAMEWORK30"/>
+ 	    <PropertyRef Id="NETFRAMEWORK35"/>
+diff --git a/pdfsam-basic/src/msix/AppxManifest.xml b/pdfsam-basic/src/msix/AppxManifest.xml
+index 8205c183..4acfc019 100644
+--- a/pdfsam-basic/src/msix/AppxManifest.xml
++++ b/pdfsam-basic/src/msix/AppxManifest.xml
+@@ -12,7 +12,7 @@
+             Name="SoberLemurSrl.PDFsamBasic"
+             Publisher="CN=2913DBE3-99DA-445F-B5B9-123C14A09D9D"
+             Version="${parsedVersion.majorVersion}.${parsedVersion.minorVersion}.${parsedVersion.incrementalVersion}.0"
+-            ProcessorArchitecture="x64"/>
++            ProcessorArchitecture="${os.detected.arch}"/>
+ 
+     <!-- ============================================================
+          PROPERTIES

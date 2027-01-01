@@ -1,0 +1,214 @@
+# Builds PDFsam Basic from a pinned commit with the change in patches/, with the steps of its release workflow, but without the secrets: signtool is a stand-in and GPG is skipped. Installs the new MSI over the released x64 version, merges and splits PDFs in the window and compares the files with x64. Publishes nothing.
+name: PDFsam Basic on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-pdfsam.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    name: build, merge and split (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - {arch: arm64, os: windows-11-arm}
+        - {arch: x64, os: windows-latest}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: torakiki/pdfsam
+        ref: 4d6c2124bde2d9785da7c8a7f2033511a149c6d6
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/pdfsam.patch
+        git diff --stat
+    - name: Set up JDK
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+      with:
+        java-version: 25
+        distribution: 'liberica'
+        java-package: 'jdk+fx'
+        cache: ''
+    - name: Print Java version
+      run: java -version
+    - name: Install scoop on Windows
+      uses: MinoruSekine/setup-scoop@371e1c778465fed5ee2101c415bead47553e1a07
+    - name: Install gettext on Windows
+      run: scoop install gettext
+    - name: Install WiX on Windows ARM64
+      if: matrix.os == 'windows-11-arm'
+      run: |
+        $zip = "$env:RUNNER_TEMP\wix.zip"
+        Invoke-WebRequest https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip -OutFile $zip
+        if ((Get-FileHash $zip).Hash -ne "6AC824E1642D6F7277D0ED7EA09411A508F6116BA6FAE0AA5F2C7DAA2FF43D31") { throw "Unexpected WiX checksum" }
+        Expand-Archive $zip "$env:RUNNER_TEMP\wix"
+        echo "$env:RUNNER_TEMP\wix" >> $env:GITHUB_PATH
+    - name: Add Windows SDK tools to PATH
+      run: |
+        $sdkBin = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Directory |
+          Where-Object { $_.Name -match "^\d" } | Sort-Object Name -Descending | Select-Object -First 1
+        $x64 = Join-Path $sdkBin.FullName "x64"
+        echo $x64 >> $env:GITHUB_PATH
+    - name: Setup Azure Trusted Signing dlib on Windows
+      run: |
+        $pkg = "Microsoft.Trusted.Signing.Client"
+        $version = "1.0.60"
+        nuget install $pkg -Version $version -OutputDirectory "$env:RUNNER_TEMP\nuget" -NonInteractive
+        $dlib = Get-ChildItem "$env:RUNNER_TEMP\nuget\$pkg.$version" -Recurse -Filter "Azure.CodeSigning.Dlib.dll" |
+          Where-Object { $_.FullName -match "x64" } | Select-Object -First 1
+        echo "AZURE_CODESIGNING_DLIB=$($dlib.FullName)" >> $env:GITHUB_ENV
+    - name: Does the real signtool load the signing library here
+      env:
+        AZURE_CLIENT_ID: 00000000-0000-0000-0000-000000000001
+        AZURE_TENANT_ID: 00000000-0000-0000-0000-000000000002
+        AZURE_CLIENT_SECRET: none
+      run: |-
+        # There are no secrets here, so it has to fail. The message shows how far it gets.
+        '{"Endpoint":"https://weu.codesigning.azure.net/","CodeSigningAccountName":"none","CertificateProfileName":"none"}' | Set-Content "$env:RUNNER_TEMP\signing-metadata.json"
+        "AZURE_SIGNING_METADATA=$env:RUNNER_TEMP\signing-metadata.json" >> $env:GITHUB_ENV
+        (Get-Command signtool.exe).Source; $env:AZURE_CODESIGNING_DLIB
+        "dotnet (x64): "; Get-ChildItem 'C:\Program Files\dotnet\x64\shared\Microsoft.NETCore.App', 'C:\Program Files\dotnet\shared\Microsoft.NETCore.App' -ErrorAction Ignore | Format-Table FullName
+        Copy-Item pdfsam-basic\src\msi\AddLine.CA.dll "$env:RUNNER_TEMP\try.dll"
+        signtool.exe sign /v /debug /fd sha256 /td sha256 /tr http://timestamp.acs.microsoft.com /dlib $env:AZURE_CODESIGNING_DLIB /dmdf "$env:RUNNER_TEMP\signing-metadata.json" "$env:RUNNER_TEMP\try.dll" 2>&1 | Tee-Object "$env:RUNNER_TEMP\sign.txt"
+        if (-not (Select-String 'AADSTS|ClientSecretCredential|Trusted Signing' "$env:RUNNER_TEMP\sign.txt" -Quiet)) { '::warning::The signing library was not loaded' }
+        exit 0
+    - name: Put a stand-in for signtool first
+      shell: powershell
+      run: |-
+        New-Item -ItemType Directory "$env:RUNNER_TEMP\stub" | Out-Null
+        Add-Type -OutputType ConsoleApplication -OutputAssembly "$env:RUNNER_TEMP\stub\signtool.exe" -TypeDefinition 'class P { static int Main(string[] a) { System.Console.WriteLine("stand-in: " + System.IO.Path.GetFileName(a[a.Length - 1])); return 0; } }'
+        [IO.File]::AppendAllText($env:GITHUB_PATH, "$env:RUNNER_TEMP\stub`n")
+    - name: Build
+      timeout-minutes: 40
+      run: mvn clean install -DskipTests -Drelease --batch-mode ${{ matrix.os == 'windows-11-arm' && '"-Djavafx.platform=win"' || '' }} "-Dgpg.skip"
+    - name: Look at the files
+      run: |-
+        $ErrorActionPreference = 'Stop'
+        Get-ChildItem pdfsam-basic\target -File | Format-Table Name, Length
+        foreach ($t in 'msi', 'msix', 'zip') { if (@(Get-ChildItem "pdfsam-basic\target\pdfsam-basic-*-windows-${{ matrix.arch }}.$t").Count -ne 1) { throw "No $t" } }
+        $zip = (Get-Item "pdfsam-basic\target\*-windows-${{ matrix.arch }}.zip").FullName
+        Expand-Archive $zip C:\unzipped
+        $all = Get-ChildItem C:\unzipped -Recurse -Include *.exe, *.dll | ForEach-Object { $b = [IO.File]::ReadAllBytes($_); [pscustomobject]@{ Machine = '{0:X4}' -f [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4); File = $_.FullName.Substring(13) } }
+        $all | Group-Object Machine | Format-Table Count, Name
+        $all | Where-Object Machine -ne '${{ matrix.arch == 'arm64' && 'AA64' || '8664' }}' | Format-Table
+        tar -xOf (Get-Item pdfsam-basic\target\*.msix).FullName AppxManifest.xml | Select-String 'ProcessorArchitecture'
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0" reportlab pypdf
+        python -m portwright inspect C:\unzipped
+        exit 0
+    - name: Make PDFs and workspaces for the test
+      shell: python
+      run: |-
+        import json, os
+        from reportlab.pdfgen import canvas
+        os.makedirs(r'C:\pdf\split')
+        for name, pages in ('first', 3), ('second', 2):
+            c = canvas.Canvas(rf'C:\pdf\{name}.pdf', invariant=1)
+            for n in range(1, pages + 1):
+                c.bookmarkPage(f'p{n}'); c.addOutlineEntry(f'{name} {n}', f'p{n}')
+                c.setFont('Helvetica', 24); c.drawString(72, 700, f'This is page {n} of the {name} file')
+                c.setFillColorRGB(.2, .5, n / 4); c.circle(300, 400, 40 * n, fill=1); c.setFillColorRGB(0, 0, 0)
+                c.showPage()
+            c.save()
+        out = {'compressionPolicy': 'COMPRESS', 'overwrite': 'true', 'version': 'VERSION_1_5'}
+        merge = {'mergeinput.size': '2', 'mergeinput.0': r'C:\pdf\first.pdf', 'mergeinput.1': r'C:\pdf\second.pdf', 'input.size': '2', 'input.0': r'C:\pdf\first.pdf', 'input.1': r'C:\pdf\second.pdf',
+                 'outline': 'RETAIN', 'acroForms': 'MERGE', 'toc': 'FILE_NAMES', 'pageNormalization': 'NONE', 'blankIfOdd': 'false', 'footer': 'true', 'browsableField': r'C:\pdf\merged.pdf', **out}
+        split = {'input': r'C:\pdf\first.pdf', 'split.simpleinput': r'C:\pdf\first.pdf', 'splitAfterPredefined': 'true', 'splitAfterPredefined.combo': 'ALL_PAGES', 'browsableField': r'C:\pdf\split', 'prefix': '[CURRENTPAGE]_[BASENAME]', **out}
+        json.dump({'merge': merge}, open(r'C:\pdf\merge.json', 'w')); json.dump({'split.simple': split}, open(r'C:\pdf\split.json', 'w'))
+    - name: Install the released x64 version first
+      run: |-
+        $ErrorActionPreference = 'Stop'
+        Invoke-WebRequest https://github.com/torakiki/pdfsam/releases/download/v6.0.11/pdfsam-basic-6.0.11-windows-x64.msi -OutFile "$env:RUNNER_TEMP\old.msi"
+        $p = Start-Process msiexec "/i $env:RUNNER_TEMP\old.msi /qn /norestart SKIPTHANKSPAGE=Yes" -Wait -PassThru; if ($p.ExitCode) { throw "Exit code $($p.ExitCode)" }
+        Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -like 'PDFsam*' | Format-List DisplayName, DisplayVersion
+        # Opens the merge tool at the start
+        reg add HKCU\Software\JavaSoft\Prefs\org\pdfsam\user\conf /v startup_module /d merge /f
+    - name: Install the new MSI over it, start it and merge two files
+      uses: ./pw/start-test
+      with:
+        path: pdfsam-basic/target/pdfsam-basic-*-windows-${{ matrix.arch }}.msi
+        main: pdfsam.exe
+        window: 'true'
+        seconds: '40'
+        expect: ${{ matrix.arch }}
+        install-arguments: SKIPTHANKSPAGE=Yes CHECK_FOR_UPDATES=false CHECK_FOR_NEWS=false PREMIUM_MODULES=false DONATE_NOTIFICATION=false PLAY_SOUNDS=false
+        arguments: --workspace=C:\pdf\merge.json
+        script: |-
+          $env:APP_PATH > "$env:RUNNER_TEMP\app.txt"
+          . .\pw\scripts\b6-window.ps1
+          Set-Front (Get-Process pdfsam).Id
+          Save-Screen "$env:RESULTS\before.png"
+          Send-Keys '^x'
+          foreach ($i in 1..30) { if (Test-Path C:\pdf\merged.pdf) { break }; Start-Sleep 1 }
+          Start-Sleep 3; Save-Screen "$env:RESULTS\merged.png"
+          if (-not (Test-Path C:\pdf\merged.pdf)) { throw 'Nothing was merged' }
+        artifact: pdfsam-start-${{ matrix.arch }}
+    - name: Split a file with the installed app
+      run: |-
+        $ErrorActionPreference = 'Stop'
+        $app = (Get-Content "$env:RUNNER_TEMP\app.txt").Trim(); $app
+        Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -like 'PDFsam*' | Format-List DisplayName, DisplayVersion
+        'Settings from the installer:'; Get-Content "$(Split-Path $app)\app\pdfsam.cfg" | Select-String 'org.pdfsam'
+        . .\pw\scripts\b6-window.ps1
+        Get-Process pdfsam -ErrorAction Ignore | Stop-Process -Force; Start-Sleep 3
+        reg add HKCU\Software\JavaSoft\Prefs\org\pdfsam\user\conf /v startup_module /d split.simple /f
+        Start-Process $app '--workspace=C:\pdf\split.json'; Start-Sleep 30
+        Set-Front (Get-Process pdfsam).Id; Send-Keys '^x'; Start-Sleep 15
+        Save-Screen C:\pdf\split.png
+        Get-ChildItem C:\pdf\split | Format-Table Name, Length
+        if (@(Get-ChildItem C:\pdf\split\*.pdf).Count -ne 3) { throw 'The file was not split' }
+    - uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: pdfsam-files-${{ matrix.arch }}
+        path: C:\pdf
+        retention-days: 3
+    - name: Uninstall
+      run: |-
+        Get-Process pdfsam -ErrorAction Ignore | Stop-Process -Force; Start-Sleep 2
+        $p = Start-Process msiexec "/x `"$((Get-Item pdfsam-basic\target\pdfsam-basic-*.msi).FullName)`" /qn /norestart" -Wait -PassThru
+        if ($p.ExitCode -or (Test-Path (Get-Content "$env:RUNNER_TEMP\app.txt").Trim())) { throw "Exit code $($p.ExitCode)" } else { 'Removed' }
+  compare:
+    name: Compare the files of x64 and Arm64
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+    - uses: actions/download-artifact@v8
+      with:
+        pattern: pdfsam-files-*
+    - name: Compare text, bookmarks and pictures of the pages
+      run: |-
+        sudo apt-get -qq install -y poppler-utils > /dev/null; pip install -q pypdf
+        cat > compare.py <<'END'
+        import glob, os, subprocess
+        from pypdf import PdfReader
+        a, x = 'pdfsam-files-arm64', 'pdfsam-files-x64'
+        names = ['merged.pdf'] + sorted('split/' + os.path.basename(f) for f in glob.glob(x + '/split/*.pdf'))
+        assert len(names) == 4, names
+        def read(folder, name):
+            r = PdfReader(f'{folder}/{name}')
+            subprocess.run(['pdftoppm', '-r', '60', f'{folder}/{name}', 'page'], check=True)
+            pictures = []
+            for f in sorted(glob.glob('page*.ppm')): pictures.append(open(f, 'rb').read()); os.remove(f)
+            return [p.extract_text() for p in r.pages], [str(o if isinstance(o, list) else o.title) for o in r.outline], pictures
+        for name in names:
+            one, two = read(a, name), read(x, name)
+            print(f'{name}: {len(one[0])} pages, {len(one[1])} bookmarks', *one[0], sep='\n  ')
+            assert one == two, f'{name} is different'
+            print('  The same on x64 and Arm64')
+        END
+        python3 compare.py
