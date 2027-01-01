@@ -218,7 +218,7 @@ jobs:
         $p --convert sf2 -i convert/polyphone-test.sf3 -d convert -o from-sf3; echo "sf3 to sf2: exit $?"
         $p --convert sf2 -i convert/polyphone-test.dls -d convert -o from-dls; echo "dls to sf2: exit $?"
         sfz=$(find convert -name '*.sfz' | head -n 1); $p --convert sf2 -i "$sfz" -d convert -o from-sfz; echo "sfz to sf2: exit $?"
-        find convert -maxdepth 2 | xargs ls -ld
+        find convert -maxdepth 2 -type f -size +0 -print | sort
         for f in from-sf3 from-dls from-sfz; do [ -s convert/$f.sf2 ] || { echo "missing $f"; bad=1; }; done
         exit $bad
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -469,7 +469,7 @@ jobs:
         $p --convert sf2 -i convert/polyphone-test.sf3 -d convert -o from-sf3; echo "sf3 to sf2: exit $?"
         $p --convert sf2 -i convert/polyphone-test.dls -d convert -o from-dls; echo "dls to sf2: exit $?"
         sfz=$(find convert -name '*.sfz' | head -n 1); $p --convert sf2 -i "$sfz" -d convert -o from-sfz; echo "sfz to sf2: exit $?"
-        find convert -maxdepth 2 | xargs ls -ld
+        find convert -maxdepth 2 -type f -size +0 -print | sort
         for f in from-sf3 from-dls from-sfz; do [ -s convert/$f.sf2 ] || { echo "missing $f"; bad=1; }; done
         exit $bad
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -514,4 +514,10 @@ jobs:
       with:
         pattern: polyphone-*-renders
     - name: Compare the sound of arm64 with x64
-      run: python3 tests/render/compare.py polyphone-x64-renders polyphone-arm64-renders
+      run: |-
+        mkdir cases
+        for f in polyphone-x64-renders/*.wav; do cp "tests/render/cases/$(basename "$f" .wav).txt" cases/; done
+        echo "With the limit of the project, meant for files from the same compiler:"
+        python3 tests/render/compare.py polyphone-x64-renders polyphone-arm64-renders --cases cases || true
+        echo "With a limit of -60 dBFS, for GCC on x64 and Clang on arm64:"
+        python3 tests/render/compare.py polyphone-x64-renders polyphone-arm64-renders --cases cases --threshold -60
