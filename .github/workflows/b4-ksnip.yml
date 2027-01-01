@@ -88,7 +88,7 @@ jobs:
         function Move-Mouse($x, $y) { [W.M]::SetCursorPos($x, $y) | Out-Null; [W.M]::mouse_event(1, 1, 1, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 200 }
         New-Item -ItemType Directory shots | Out-Null
         Start-Process notepad; Start-Sleep 8
-        Move-Mouse 500 300; Move-Mouse 520 320
+        Move-Mouse 900 250; Move-Mouse 920 260
         $i = [byte[]]::new(24); $i[0] = 24; [W.M]::GetCursorInfo($i) | Out-Null
         "Cursor flags: $([BitConverter]::ToInt32($i, 4)), handle: $([BitConverter]::ToInt64($i, 8))"
         $p = Start-Process packageDir/ksnip.exe -ArgumentList '--fullscreen','--cursor','--saveto',"$PWD\shots\full.png" -PassThru
@@ -242,7 +242,7 @@ jobs:
         function Move-Mouse($x, $y) { [W.M]::SetCursorPos($x, $y) | Out-Null; [W.M]::mouse_event(1, 1, 1, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 200 }
         New-Item -ItemType Directory shots | Out-Null
         Start-Process notepad; Start-Sleep 8
-        Move-Mouse 500 300; Move-Mouse 520 320
+        Move-Mouse 900 250; Move-Mouse 920 260
         $i = [byte[]]::new(24); $i[0] = 24; [W.M]::GetCursorInfo($i) | Out-Null
         "Cursor flags: $([BitConverter]::ToInt32($i, 4)), handle: $([BitConverter]::ToInt64($i, 8))"
         $p = Start-Process packageDir/ksnip.exe -ArgumentList '--fullscreen','--cursor','--saveto',"$PWD\shots\full.png" -PassThru
