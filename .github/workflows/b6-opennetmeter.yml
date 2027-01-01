@@ -58,7 +58,7 @@ jobs:
     - name: Files that the release step would find
       shell: pwsh
       env:
-        ARTIFACTS: ${{ steps.find_msi.outputs.msi_path }},Installer/bin/arm64/Release/en-us/*-arm64.msi
+        ARTIFACTS: ${{ steps.find_msi.outputs.msi_path }},Installer/bin/arm64/Release/en-us/*-arm64-*.msi
       run: |-
         git clone -q --depth 1 -b v1 https://github.com/ncipollo/release-action action
         Push-Location action; $glob = (Get-Content package.json | ConvertFrom-Json).dependencies.glob; Pop-Location
@@ -91,6 +91,13 @@ jobs:
         repository: Ashfaaq18/OpenNetMeter
         ref: cd9d5b260b36bb6d1fc49654a9e5363cbf4d30e7
         persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: git apply --verbose pw/patches/opennetmeter.patch
     - uses: actions/setup-dotnet@v6
       with:
         dotnet-version: "11.0.x"
@@ -102,8 +109,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - { os: windows-11-arm, file: '*-arm64.msi', arch: arm64, upgrade: 'false', name: arm64 }
-        - { os: windows-11-arm, file: '*-arm64.msi', arch: arm64, upgrade: 'true', name: arm64-over-x64 }
+        - { os: windows-11-arm, file: OpenNetMeter-arm64-0.17.0.msi, arch: arm64, upgrade: 'false', name: arm64 }
+        - { os: windows-11-arm, file: OpenNetMeter-arm64-0.17.0.msi, arch: arm64, upgrade: 'true', name: arm64-over-x64 }
         - { os: windows-latest, file: OpenNetMeter-0.17.0.msi, arch: x64, upgrade: 'false', name: x64 }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -128,7 +135,7 @@ jobs:
         $p = Start-Process msiexec '/i old.msi /qn /norestart' -Wait -PassThru; "Exit code $($p.ExitCode)"
         function Installed($when) { foreach ($f in Get-ChildItem 'C:\Program Files\OpenNetMeter', 'C:\Program Files (x86)\OpenNetMeter' -Recurse -Filter *.exe -ErrorAction SilentlyContinue) { $b = [IO.File]::ReadAllBytes($f.FullName); '{0} {1}: {2:X4}' -f $when, $f.FullName, [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4) } }
         Installed 'Before'
-        $msi = (Get-Item build/*-arm64.msi).FullName
+        $msi = (Get-Item build/*-arm64-*.msi).FullName
         $p = Start-Process msiexec "/i `"$msi`" /qn /norestart /l*v upgrade.log" -Wait -PassThru; "Exit code $($p.ExitCode)"
         Installed 'After'
         if ($p.ExitCode) { Get-Content upgrade.log -Tail 60; exit 1 }
