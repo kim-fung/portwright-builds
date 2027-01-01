@@ -1,0 +1,211 @@
+# ksnip with the change in patches/ on Arm64 (Qt 6) and x64 (Qt 5): captures at Qt's 100% and 200% scaling. Publishes nothing.
+name: b4-ksnip-scale
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b4-ksnip-scale.yml
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      QT_VERSION: '6.8.3'
+      PACKAGE_SUFFIX: '-arm64'
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: ksnip/ksnip
+        ref: 4af9768ea5f374e12989d0d8f48c29b1a582c792
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - name: Apply the patch
+      shell: pwsh
+      run: |-
+        git apply --verbose pw-tools/patches/ksnip.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+    - name: Set up build variables
+      run: bash ./.github/scripts/setup_build_variables.sh
+    - name: Set up windows build variables
+      run: bash ./.github/scripts/windows/setup_windows_build_variables.sh
+    - name: Install Qt
+      uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06
+      with:
+        version: ${{ env.QT_VERSION }}
+        host: 'windows_arm64'
+        arch: 'win64_msvc2022_arm64'
+    - name: Set up nmake
+      uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+      with:
+        arch: arm64
+    - name: Set up kColorPicker
+      run: bash ./.github/scripts/setup_kColorPicker.sh
+    - name: Set up kImageAnnotator
+      run: bash ./.github/scripts/setup_kImageAnnotator.sh
+    - name: Build
+      run: bash ./.github/scripts/build_ksnip.sh
+    - name: Copy CompileRuntime
+      run: Copy-Item "$env:VCToolsRedistDir\arm64\Microsoft.VC*.CRT" $env:COMPILE_RUNTIME_DIR -Recurse
+    - name: Package exe
+      run: bash ./.github/scripts/windows/package_exe.sh
+    - name: Captures at 100% and 200%
+      shell: pwsh
+      run: |-
+        Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+        Add-Type -Namespace W -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern bool GetCursorInfo(byte[] i); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d);'
+        function Move-Mouse($x, $y) { [W.M]::SetCursorPos($x, $y) | Out-Null; [W.M]::mouse_event(1, 1, 1, 0, [UIntPtr]::Zero); [W.M]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 200 }
+        function Clear-Screen {
+          Get-Process WindowsTerminal, wsl, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+          (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 3
+        }
+        function Save-Screen($file) { $b = [Drawing.Bitmap]::new(1024, 768); $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save($file); $g.Dispose(); $b.Dispose() }
+        New-Item -ItemType Directory shots | Out-Null
+        # The color tells the position on the screen: red is x / 4, green is y / 3.
+        $b = [Drawing.Bitmap]::new(1024, 768)
+        foreach ($x in 0..1023) { foreach ($y in 0..767) { $b.SetPixel($x, $y, [Drawing.Color]::FromArgb([int][math]::Floor($x / 4), [int][math]::Floor($y / 3), 128)) } }
+        $b.Save("$PWD\shots\pattern.bmp", [Drawing.Imaging.ImageFormat]::Bmp); $b.Dispose()
+        [W.M]::SystemParametersInfoW(20, 0, "$PWD\shots\pattern.bmp", 3) | Out-Null
+        Start-Sleep 5; Clear-Screen; Save-Screen "$PWD\shots\screen.png"
+        foreach ($scale in 1, 2) {
+          $env:QT_SCALE_FACTOR = $scale
+          Clear-Screen; Move-Mouse 500 350
+          $p = Start-Process packageDir/ksnip.exe -ArgumentList '--fullscreen','--saveto',"$PWD\shots\full-$scale.png" -PassThru
+          if (!$p.WaitForExit(60000)) { $p.Kill() }
+          Clear-Screen
+          $p = Start-Process packageDir/ksnip.exe -ArgumentList '--rectarea','--saveto',"$PWD\shots\area-$scale.png" -PassThru
+          Start-Sleep 8
+          Move-Mouse 200 150
+          [W.M]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+          foreach ($s in 1..10) { Move-Mouse (200 + 40 * $s) (150 + 30 * $s) }
+          Save-Screen "$PWD\shots\selecting-$scale.png"
+          [W.M]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+          if (!$p.WaitForExit(30000)) { $p.Kill() }
+          $i = [byte[]]::new(24); $i[0] = 24
+          foreach ($try in 1..10) { Clear-Screen; Move-Mouse 300 200; [W.M]::GetCursorInfo($i) | Out-Null; if ([BitConverter]::ToInt64($i, 8) -eq 65539) { break } }
+          "Scale ${scale}: cursor handle $([BitConverter]::ToInt64($i, 8)) at $([BitConverter]::ToInt32($i, 16)), $([BitConverter]::ToInt32($i, 20))"
+          $p = Start-Process packageDir/ksnip.exe -ArgumentList '--fullscreen','--cursor' -PassThru
+          Start-Sleep 12
+          $p.Refresh(); [W.M]::ShowWindow($p.MainWindowHandle, 3) | Out-Null; [W.M]::SetForegroundWindow($p.MainWindowHandle) | Out-Null; Start-Sleep 3
+          Save-Screen "$PWD\shots\editor-$scale.png"
+          [Windows.Forms.SendKeys]::SendWait('^c'); Start-Sleep 3
+          $c = [Windows.Forms.Clipboard]::GetImage()
+          if ($c) { $c.Save("$PWD\shots\copied-$scale.png"); $c.Dispose() } else { "Nothing copied at scale $scale" }
+          Stop-Process $p -ErrorAction SilentlyContinue
+        }
+        Get-ChildItem shots -Filter *.png | ForEach-Object { $b = [Drawing.Image]::FromFile($_.FullName); "$($_.Name): $($b.Width) x $($b.Height)"; $b.Dispose() }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: ksnip-arm64-scale
+        path: shots/*.png
+        retention-days: 5
+  x64:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: ksnip/ksnip
+        ref: 4af9768ea5f374e12989d0d8f48c29b1a582c792
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - name: Apply the patch
+      shell: pwsh
+      run: |-
+        git apply --verbose pw-tools/patches/ksnip.patch
+        if ($LASTEXITCODE) { exit 1 }
+    - name: Set up build variables
+      run: bash ./.github/scripts/setup_build_variables.sh
+    - name: Set up windows build variables
+      run: bash ./.github/scripts/windows/setup_windows_build_variables.sh
+    - name: Install Qt
+      uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06
+      with:
+        version: '5.15.2'
+        host: 'windows'
+        install-deps: 'true'
+        arch: 'win64_msvc2019_64'
+    - name: Set up nmake
+      uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+    - name: Set up kColorPicker
+      run: bash ./.github/scripts/setup_kColorPicker.sh
+    - name: Set up kImageAnnotator
+      run: bash ./.github/scripts/setup_kImageAnnotator.sh
+    - name: Build
+      run: bash ./.github/scripts/build_ksnip.sh
+    - name: Download OpenSSL
+      run: |
+        curl -L "https://github.com/ksnip/dependencies/raw/master/windows/openSSL.zip" --output openssl.zip
+        7z x openssl.zip -o"${{ env.OPENSSL_DIR }}"
+    - name: Download CompileRuntime
+      run: |
+        curl -L "https://github.com/ksnip/dependencies/raw/master/windows/compileRuntime.zip" --output compileruntime.zip
+        7z x compileruntime.zip -o"${{ env.COMPILE_RUNTIME_DIR }}"
+    - name: Package exe
+      run: bash ./.github/scripts/windows/package_exe.sh
+    - name: Captures at 100% and 200%
+      shell: pwsh
+      run: |-
+        Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+        Add-Type -Namespace W -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern bool GetCursorInfo(byte[] i); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d);'
+        function Move-Mouse($x, $y) { [W.M]::SetCursorPos($x, $y) | Out-Null; [W.M]::mouse_event(1, 1, 1, 0, [UIntPtr]::Zero); [W.M]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 200 }
+        function Clear-Screen {
+          Get-Process WindowsTerminal, wsl, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+          (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 3
+        }
+        function Save-Screen($file) { $b = [Drawing.Bitmap]::new(1024, 768); $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save($file); $g.Dispose(); $b.Dispose() }
+        New-Item -ItemType Directory shots | Out-Null
+        # The color tells the position on the screen: red is x / 4, green is y / 3.
+        $b = [Drawing.Bitmap]::new(1024, 768)
+        foreach ($x in 0..1023) { foreach ($y in 0..767) { $b.SetPixel($x, $y, [Drawing.Color]::FromArgb([int][math]::Floor($x / 4), [int][math]::Floor($y / 3), 128)) } }
+        $b.Save("$PWD\shots\pattern.bmp", [Drawing.Imaging.ImageFormat]::Bmp); $b.Dispose()
+        [W.M]::SystemParametersInfoW(20, 0, "$PWD\shots\pattern.bmp", 3) | Out-Null
+        Start-Sleep 5; Clear-Screen; Save-Screen "$PWD\shots\screen.png"
+        foreach ($scale in 1, 2) {
+          $env:QT_SCALE_FACTOR = $scale
+          Clear-Screen; Move-Mouse 500 350
+          $p = Start-Process packageDir/ksnip.exe -ArgumentList '--fullscreen','--saveto',"$PWD\shots\full-$scale.png" -PassThru
+          if (!$p.WaitForExit(60000)) { $p.Kill() }
+          Clear-Screen
+          $p = Start-Process packageDir/ksnip.exe -ArgumentList '--rectarea','--saveto',"$PWD\shots\area-$scale.png" -PassThru
+          Start-Sleep 8
+          Move-Mouse 200 150
+          [W.M]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+          foreach ($s in 1..10) { Move-Mouse (200 + 40 * $s) (150 + 30 * $s) }
+          Save-Screen "$PWD\shots\selecting-$scale.png"
+          [W.M]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+          if (!$p.WaitForExit(30000)) { $p.Kill() }
+          $i = [byte[]]::new(24); $i[0] = 24
+          foreach ($try in 1..10) { Clear-Screen; Move-Mouse 300 200; [W.M]::GetCursorInfo($i) | Out-Null; if ([BitConverter]::ToInt64($i, 8) -eq 65539) { break } }
+          "Scale ${scale}: cursor handle $([BitConverter]::ToInt64($i, 8)) at $([BitConverter]::ToInt32($i, 16)), $([BitConverter]::ToInt32($i, 20))"
+          $p = Start-Process packageDir/ksnip.exe -ArgumentList '--fullscreen','--cursor' -PassThru
+          Start-Sleep 12
+          $p.Refresh(); [W.M]::ShowWindow($p.MainWindowHandle, 3) | Out-Null; [W.M]::SetForegroundWindow($p.MainWindowHandle) | Out-Null; Start-Sleep 3
+          Save-Screen "$PWD\shots\editor-$scale.png"
+          [Windows.Forms.SendKeys]::SendWait('^c'); Start-Sleep 3
+          $c = [Windows.Forms.Clipboard]::GetImage()
+          if ($c) { $c.Save("$PWD\shots\copied-$scale.png"); $c.Dispose() } else { "Nothing copied at scale $scale" }
+          Stop-Process $p -ErrorAction SilentlyContinue
+        }
+        Get-ChildItem shots -Filter *.png | ForEach-Object { $b = [Drawing.Image]::FromFile($_.FullName); "$($_.Name): $($b.Width) x $($b.Height)"; $b.Dispose() }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: ksnip-x64-scale
+        path: shots/*.png
+        retention-days: 5

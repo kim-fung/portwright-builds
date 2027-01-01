@@ -142,10 +142,10 @@ index d1bbd2e..9821df4 100644
                  kColorPicker
                  Dwmapi
 diff --git a/src/backend/imageGrabber/WinWrapper.cpp b/src/backend/imageGrabber/WinWrapper.cpp
-index 0058650..5a96333 100644
+index 0058650..b71a7b6 100644
 --- a/src/backend/imageGrabber/WinWrapper.cpp
 +++ b/src/backend/imageGrabber/WinWrapper.cpp
-@@ -82,7 +82,31 @@ QPixmap WinWrapper::getCursorPixmap(const CURSORINFO &cursor) const
+@@ -82,7 +82,32 @@ QPixmap WinWrapper::getCursorPixmap(const CURSORINFO &cursor) const
      DrawIcon(memoryHandle, 0, 0, cursor.hCursor);
  
      // Convert to QPixmap
@@ -161,6 +161,7 @@ index 0058650..5a96333 100644
 +
 +    QImage cursorImage(cursorWidth, cursorHeight, QImage::Format_ARGB32_Premultiplied);
 +    cursorImage.fill(Qt::transparent);
++    SelectObject(memoryHandle, oldBitmap); // GetDIBits() needs the bitmap deselected
 +    GetDIBits(screenHandle, canvasBitmap, 0, cursorHeight, cursorImage.bits(), &bitmapInfo, DIB_RGB_COLORS);
 +
 +    // Cursors without an alpha channel leave it empty
