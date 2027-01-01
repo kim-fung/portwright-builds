@@ -84,7 +84,7 @@ jobs:
       shell: pwsh
       run: |-
         Get-Process ksnip, WindowsTerminal, wsl -ErrorAction SilentlyContinue | Stop-Process -Force
-        Add-Type -Namespace W -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern bool GetCursorInfo(byte[] i);'
+        Add-Type -Namespace W -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern bool GetCursorInfo(byte[] i); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);'
         function Move-Mouse($x, $y) { [W.M]::SetCursorPos($x, $y) | Out-Null; [W.M]::mouse_event(1, 1, 1, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 200 }
         New-Item -ItemType Directory shots | Out-Null
         Start-Process notepad; Start-Sleep 8
@@ -100,7 +100,16 @@ jobs:
         foreach ($s in 1..10) { Move-Mouse (200 + 40 * $s) (150 + 30 * $s) }
         [W.M]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
         if (!$p.WaitForExit(30000)) { $p.Kill() }
+        # The cursor is an item in the editor, so a saved file doesn't have it: take a picture of the editor.
+        (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 3
+        Move-Mouse 480 330; Move-Mouse 500 350
+        $p = Start-Process packageDir/ksnip.exe -ArgumentList '--fullscreen','--cursor' -PassThru
+        Start-Sleep 12
+        $p.Refresh(); [W.M]::ShowWindow($p.MainWindowHandle, 3) | Out-Null; Start-Sleep 3
         Add-Type -AssemblyName System.Drawing
+        $b = [Drawing.Bitmap]::new(1024, 768); $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\shots\editor.png"); $g.Dispose(); $b.Dispose()
+        if ($p.HasExited) { exit 1 }
+        Stop-Process $p
         Get-ChildItem shots | ForEach-Object { $b = [Drawing.Image]::FromFile($_.FullName); "$($_.Name): $($b.Width) x $($b.Height)"; $b.Dispose() }
         if (!(Test-Path shots/full.png) -or !(Test-Path shots/area.png)) { exit 1 }
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -238,7 +247,7 @@ jobs:
       shell: pwsh
       run: |-
         Get-Process ksnip, WindowsTerminal, wsl -ErrorAction SilentlyContinue | Stop-Process -Force
-        Add-Type -Namespace W -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern bool GetCursorInfo(byte[] i);'
+        Add-Type -Namespace W -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern bool GetCursorInfo(byte[] i); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);'
         function Move-Mouse($x, $y) { [W.M]::SetCursorPos($x, $y) | Out-Null; [W.M]::mouse_event(1, 1, 1, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 200 }
         New-Item -ItemType Directory shots | Out-Null
         Start-Process notepad; Start-Sleep 8
@@ -254,7 +263,16 @@ jobs:
         foreach ($s in 1..10) { Move-Mouse (200 + 40 * $s) (150 + 30 * $s) }
         [W.M]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
         if (!$p.WaitForExit(30000)) { $p.Kill() }
+        # The cursor is an item in the editor, so a saved file doesn't have it: take a picture of the editor.
+        (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 3
+        Move-Mouse 480 330; Move-Mouse 500 350
+        $p = Start-Process packageDir/ksnip.exe -ArgumentList '--fullscreen','--cursor' -PassThru
+        Start-Sleep 12
+        $p.Refresh(); [W.M]::ShowWindow($p.MainWindowHandle, 3) | Out-Null; Start-Sleep 3
         Add-Type -AssemblyName System.Drawing
+        $b = [Drawing.Bitmap]::new(1024, 768); $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\shots\editor.png"); $g.Dispose(); $b.Dispose()
+        if ($p.HasExited) { exit 1 }
+        Stop-Process $p
         Get-ChildItem shots | ForEach-Object { $b = [Drawing.Image]::FromFile($_.FullName); "$($_.Name): $($b.Width) x $($b.Height)"; $b.Dispose() }
         if (!(Test-Path shots/full.png) -or !(Test-Path shots/area.png)) { exit 1 }
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
