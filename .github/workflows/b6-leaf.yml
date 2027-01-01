@@ -156,7 +156,8 @@ jobs:
         function Invoke-WebRequest { param([switch]$UseBasicParsing, $Uri, $OutFile) Write-Host "Download: $Uri"; Copy-Item "files/$(Split-Path $Uri -Leaf)" $OutFile }
         Get-Content scripts/install.ps1 -Raw | Invoke-Expression
         $exe = "$env:LOCALAPPDATA\Programs\leaf\leaf.exe"
-        if ((Get-FileHash $exe).Hash -ne (Get-FileHash "files/${{ matrix.artifact }}").Hash) { throw "Wrong file: $AssetName" }
+        $want = if ($env:WANT) { $env:WANT } else { '${{ matrix.artifact }}' }
+        if ((Get-FileHash $exe).Hash -ne (Get-FileHash "files/$want").Hash) { throw "Wrong file: $AssetName" }
         & $exe --version
         & $exe --update
         if ($LASTEXITCODE) { throw 'The update check failed' }
@@ -177,20 +178,24 @@ jobs:
         "Process: $([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture), PROCESSOR_ARCHITECTURE=$env:PROCESSOR_ARCHITECTURE, PROCESSOR_ARCHITEW6432=$env:PROCESSOR_ARCHITEW6432"
         & "$PSScriptRoot\install-test.ps1"
         '@ | Set-Content which.ps1
+        # Without this, Windows PowerShell would look for its commands in the folders of PowerShell 7
+        $env:PSModulePath = $null
         $bad = @()
-        $shells = [ordered]@{
-          'x86 Windows PowerShell' = "C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe"
-          'x64 Windows PowerShell' = 'start "" /b /wait /machine amd64 C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
-          'x64 PowerShell 7' = "$PWD\pwsh-x64\pwsh.exe"
-        }
-        foreach ($name in $shells.Keys) {
+        # x64 PowerShell only sees AMD64 there, so it gets the x64 file, which runs with emulation
+        $shells = @(
+          @('x86 Windows PowerShell', "C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe", 'X86', 'leaf-windows-arm64.exe'),
+          @('x64 Windows PowerShell', 'start "" /b /wait /machine amd64 C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe', 'X64', 'leaf-windows-x86_64.exe'),
+          @('x64 PowerShell 7', "$PWD\pwsh-x64\pwsh.exe", 'X64', 'leaf-windows-x86_64.exe')
+        )
+        foreach ($shell in $shells) {
+          $name, $command, $process, $env:WANT = $shell
           Remove-Item "$env:LOCALAPPDATA\Programs\leaf\leaf.exe" -ErrorAction Ignore
           Write-Host "== $name"
-          cmd /c "$($shells[$name]) -NoProfile -ExecutionPolicy Bypass -File which.ps1 2>&1" | Tee-Object -Variable lines | Out-Host
-          Write-Host "Exit code: $LASTEXITCODE"
-          if (-not ($lines -match '^Installed: leaf-windows-arm64.exe')) { $bad += $name }
+          $lines = @(cmd /c "$command -NoProfile -ExecutionPolicy Bypass -File which.ps1 2>&1")
+          $lines | Out-Host
+          if (-not ($lines -match "^Process: $process,") -or -not ($lines -match "^Installed: $([regex]::Escape($env:WANT)),")) { $bad += $name }
         }
-        if ($bad) { throw "No Arm64 file with: $($bad -join ', ')" }
+        if ($bad) { throw "Unexpected result with: $($bad -join ', ')" }
   tests:
     name: Run its tests (${{ matrix.os }})
     strategy:
