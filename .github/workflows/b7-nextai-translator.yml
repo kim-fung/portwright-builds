@@ -112,7 +112,8 @@ jobs:
         if-no-files-found: error
         retention-days: 5
     - name: Rust tests
-      run: cargo test --release --target ${{ matrix.target }} --manifest-path src-tauri/Cargo.toml
+      # This test needs the Chinese OCR language of Windows, which GitHub's machines don't have.
+      run: cargo test --release --target ${{ matrix.target }} --manifest-path src-tauri/Cargo.toml -- --skip english_first_engine_list_still_reads_chinese
   others:
     name: Check the changed Cargo files (${{ matrix.os }})
     needs: renderer
