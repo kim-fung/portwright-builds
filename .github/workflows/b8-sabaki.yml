@@ -108,6 +108,7 @@ jobs:
     - uses: actions/download-artifact@v8
       with:
         path: dist
+        pattern: dist-*
         merge-multiple: true
     - name: Generate checksums
       run: cd dist && sha256sum sabaki-* > SHA256SUMS
