@@ -1,26 +1,80 @@
-# Why does the Arm64 build of QOwnNotes close when a script or Git is switched on? Publishes nothing.
+# Where does the Arm64 build of QOwnNotes close when Git is switched on for the note folder? Publishes nothing.
 name: b6-qownnotes-crash
-run-name: QOwnNotes on Windows Arm64, looking for a crash
+run-name: QOwnNotes on Windows Arm64, looking for the crash with Git
 'on':
   workflow_dispatch: null
 permissions:
   contents: read
   actions: read
+env:
+  QON: 744f4bfd925bc873b45febe5f4b15d8ea20e4812
 jobs:
-  crash:
+  libgit2:
+    name: only libgit2, ${{ matrix.type }}
     runs-on: windows-11-arm
-    timeout-minutes: 40
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        type: [Release, Debug]
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        name: qownnotes-arm64
-        path: pkg
-        run-id: 53104529230
-        github-token: ${{ github.token }}
+      with: {persist-credentials: false, path: pw-tools}
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with: {persist-credentials: false, repository: pbek/QOwnNotes, ref: '${{ env.QON }}', path: qon}
+    - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+      with: {arch: arm64}
     - shell: pwsh
       run: |
+        cmake -S pw-tools/scripts/qownnotes/git -B b -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.type }} "-DQON=$($PWD.Path.Replace('\','/'))/qon" > log.txt 2>&1
+        if ($LASTEXITCODE) { Get-Content log.txt -Tail 30; exit 1 }
+        cmake --build b > log2.txt 2>&1
+        if ($LASTEXITCODE) { Get-Content log2.txt -Tail 30; exit 1 }
+        'START'
+        Get-Content log2.txt | Select-String 'warning'
+        mkdir C:\notes | Out-Null; 'hello' > C:\notes\a.md
+        b\gittest.exe C:\notes; 'RESULT first {0:X8}' -f $LASTEXITCODE
+        'more' >> C:\notes\a.md
+        b\gittest.exe C:\notes; 'RESULT second {0:X8}' -f $LASTEXITCODE
+        git -C C:\notes -c safe.directory=* log --oneline
+        exit 0
+  app:
+    name: app with debug symbols
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    defaults: {run: {shell: pwsh}}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with: {persist-credentials: false, path: pw-tools}
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with: {persist-credentials: false, repository: pbek/QOwnNotes, ref: '${{ env.QON }}', path: qon, submodules: recursive}
+    - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06
+      with: {version: 6.10.1, modules: qtwebsockets, cache: true}
+    - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+      with: {arch: arm64}
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with: {name: qownnotes-arm64, path: pkg, run-id: 53104529230, github-token: '${{ github.token }}'}
+    - working-directory: qon/src
+      run: |
+        '#define RELEASE "GitHub Actions"' > release.h
+        cmake -S . -B b -G Ninja -DCMAKE_BUILD_TYPE=Release -DQON_QT6_BUILD=ON -DBUILD_WITH_BUNDLED_LIBGIT2=ON "-DCMAKE_C_FLAGS=/DWIN32 /D_WINDOWS /Zi" "-DCMAKE_CXX_FLAGS=/DWIN32 /D_WINDOWS /EHsc /Zi" "-DCMAKE_EXE_LINKER_FLAGS=/DEBUG /OPT:REF /OPT:ICF" > log.txt 2>&1
+        if ($LASTEXITCODE) { Get-Content log.txt -Tail 30; exit 1 }
+        cmake --build b --parallel > log2.txt 2>&1
+        if ($LASTEXITCODE) { Get-Content log2.txt -Tail 40; exit 1 }
+    - run: |
         Expand-Archive pkg/QOwnNotes-arm64.zip C:\qon
-        & scripts/qownnotes/crash.ps1
+        Copy-Item qon/src/b/QOwnNotes.exe, qon/src/b/QOwnNotes.pdb C:\qon
+        $d = "$PWD\pw-tools\scripts\qownnotes\data.py"
+        python $d C:\qon start
+        $p = Start-Process C:\qon\QOwnNotes.exe '--portable' -PassThru; Start-Sleep 12; $p.Kill(); $p.WaitForExit()
+        python $d C:\qon script
+        python -c "import sqlite3;d=sqlite3.connect('C:/qon/Data/QOwnNotes.sqlite');d.execute('delete from script');d.commit()"
+        $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\arm64\cdb.exe'
+        'START'
+        & $cdb -y 'C:\qon;srv*C:\sym*https://msdl.microsoft.com/download/symbols' -srcpath "$PWD\qon\src" -lines -g -G -o -c '.echo CRASH; r; kn 40; .echo STACK; dps @sp-300 L140; q' C:\qon\QOwnNotes.exe --portable
+        'END'
+        Get-ChildItem C:\qon\Data\Notes -Recurse -Force | Select-Object -First 40 | ForEach-Object FullName
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: always()
+      with: {name: qownnotes-arm64-debug, path: "C:\\qon\\QOwnNotes.exe\nC:\\qon\\QOwnNotes.pdb", retention-days: 3}
