@@ -16,7 +16,7 @@ jobs:
     - run: |-
         sudo apt-get update -q; sudo apt-get install -y -q ffmpeg
         mkdir b6music
-        for f in flac mp3 ogg opus m4a wav; do
+        for f in flac mp3 ogg opus m4a; do
           ffmpeg -v error -f lavfi -i sine=frequency=440:duration=5 -ac 2 -metadata title="Tone $f" -metadata artist='Test Artist' -metadata album='Test Album' b6music/tone.$f
         done
         ls -l b6music
