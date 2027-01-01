@@ -190,7 +190,7 @@ jobs:
           Expand-Archive (Get-ChildItem packages -Recurse -Filter *-portable.zip).FullName portable
           $root = "$PWD\portable\SuperTux-portable"
           Get-ChildItem $root, $root\bin | Format-Table Name, Length
-          Get-Process WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force
+          (New-Object -ComObject Shell.Application).MinimizeAll()
           Add-Type -AssemblyName System.Drawing
           Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra); [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type);'
           function Save-Picture($name) {
