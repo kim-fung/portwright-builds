@@ -1,0 +1,39 @@
+name: UEFITool on Windows Arm64, one failing unit test
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-uefitool-test.yml
+permissions:
+  contents: read
+jobs:
+  unit:
+    name: ${{ matrix.arch }} ${{ matrix.config }} ${{ matrix.toolset }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { os: windows-11-arm, arch: ARM64, config: Release, toolset: v145 }
+        - { os: windows-11-arm, arch: ARM64, config: Release, toolset: v143 }
+        - { os: windows-11-arm, arch: ARM64, config: Debug, toolset: v145 }
+        - { os: windows-latest, arch: x64, config: Release, toolset: v145 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      CL: -MP
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: LongSoft/UEFITool
+          ref: 6d4ab0cf261f5a19cea29642b7e3e225701b5eeb
+          persist-credentials: false
+      - run: cmake -A ${{ matrix.arch }} -T ${{ matrix.toolset }} -S tests -B build/tests
+      - run: cmake --build build/tests --config ${{ matrix.config }} --parallel 4 2>&1 | Select-String -Pattern 'warning|error|->' | Select-Object -First 60
+      - name: The one test, five times
+        shell: bash
+        run: |
+          exe=$(find build/tests -name '*unit*.exe' | head -1); echo "$exe"
+          for i in 1 2 3 4 5; do "$exe" -tc="Default settings stay*" -s | tail -25 || true; done
+      - name: All tests
+        if: ${{ !cancelled() }}
+        run: ctest --test-dir build/tests -C ${{ matrix.config }} --output-on-failure
