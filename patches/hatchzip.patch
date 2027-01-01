@@ -1,15 +1,17 @@
 diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
-index 2f75f26..702e9da 100644
+index 2f75f26..5fd5910 100644
 --- a/.github/workflows/release.yml
 +++ b/.github/workflows/release.yml
-@@ -392,6 +392,48 @@ jobs:
+@@ -392,6 +392,50 @@ jobs:
              dist/HatchZip-x64.msi*
            if-no-files-found: error
  
 +  # The portable zip for ARM64, built and smoke tested on ARM64 hardware. It
 +  # is not code-signed, and there is no setup or MSI for ARM64 yet. If this
-+  # job fails, the release goes out without the zip; running the workflow by
-+  # hand on the tag adds it later.
++  # job fails or reaches its time limit, the release goes out without the zip;
++  # running the workflow by hand on the tag adds it later. A job over its limit
++  # counts as cancelled, which skips every job after it that has no status
++  # check in its `if`.
 +  windows-arm64:
 +    name: windows aarch64
 +    runs-on: windows-11-arm
@@ -51,16 +53,18 @@ index 2f75f26..702e9da 100644
    # Both Mac architectures from one Apple Silicon runner. Only the native one
    # can be smoke tested; the Intel build is checked to be the right kind of file.
    #
-@@ -951,7 +993,7 @@ jobs:
+@@ -951,8 +995,8 @@ jobs:
    # HATCHZIP_UPDATE_KEY exists; the environment admits only version tags.
    # Nothing is built here: it runs the program the job above built.
    update-signing:
 -    needs: [linux, linux-arm, windows, macos, linux-packages, sbom, update-signer]
+-    if: startsWith(github.ref, 'refs/tags/') && vars.UPDATE_SIGNING == 'true'
 +    needs: [linux, linux-arm, windows, windows-arm64, macos, linux-packages, sbom, update-signer]
-     if: startsWith(github.ref, 'refs/tags/') && vars.UPDATE_SIGNING == 'true'
++    if: ${{ !cancelled() && !failure() && startsWith(github.ref, 'refs/tags/') && vars.UPDATE_SIGNING == 'true' }}
      runs-on: ubuntu-24.04
      timeout-minutes: 10
-@@ -1005,7 +1047,7 @@ jobs:
+     environment: update-signing
+@@ -1005,7 +1049,7 @@ jobs:
    # Runs when update-signing was skipped (no release key yet), not when any
    # job before it failed.
    publish:
@@ -69,6 +73,15 @@ index 2f75f26..702e9da 100644
      if: ${{ !cancelled() && !failure() && startsWith(github.ref, 'refs/tags/') }}
      runs-on: ubuntu-24.04
      timeout-minutes: 10
+@@ -1139,7 +1183,7 @@ jobs:
+   # never lets a file be replaced.
+   pypi:
+     needs: [publish, pypi-wheels, pypi-sdist]
+-    if: startsWith(github.ref, 'refs/tags/') && vars.PUBLISH_PYPI == 'true'
++    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.pypi-wheels.result == 'success' && needs.pypi-sdist.result == 'success' && startsWith(github.ref, 'refs/tags/') && vars.PUBLISH_PYPI == 'true' }}
+     runs-on: ubuntu-24.04
+     timeout-minutes: 10
+     environment:
 diff --git a/README.md b/README.md
 index 57350ab..1ad6e6e 100644
 --- a/README.md
