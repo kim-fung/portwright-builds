@@ -1,0 +1,92 @@
+# Builds the unchanged Agents Anywhere desktop app from a pinned commit with its own script for Windows, then installs and starts it. Publishes nothing.
+name: Agents Anywhere on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-agents-anywhere.yml
+permissions:
+  contents: read
+env:
+  REF: 75808ff55de01d5f2189f4b8bea19389e4a6028e
+  NODE_VERSION: 22.23.2
+jobs:
+  desktop:
+    name: Build, install and start (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { arch: arm64, os: windows-11-arm }
+        - { arch: x64, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      YARN_ENABLE_SCRIPTS: 'true'
+      YARN_ENABLE_IMMUTABLE_INSTALLS: 'false'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: anywhere-labs/Agents-Anywhere
+        ref: ${{ env.REF }}
+        submodules: true
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/setup-go@v5
+      with:
+        go-version: '1.24'
+        cache: false
+    - uses: ./.github/actions/setup-yarn
+      with:
+        project: connector-v3
+        node-version: ${{ env.NODE_VERSION }}
+    - uses: ./.github/actions/setup-yarn
+      with:
+        project: web-v3
+        node-version: ${{ env.NODE_VERSION }}
+    - uses: ./.github/actions/setup-yarn
+      with:
+        project: desktop-v3
+        node-version: ${{ env.NODE_VERSION }}
+    - name: Package Windows Desktop
+      working-directory: desktop-v3
+      shell: bash
+      run: |-
+        node scripts/dist-desktop.mjs win --${{ matrix.arch }}
+        ls -l release
+        cat release/*.yml
+    - uses: ./pw/start-test
+      with:
+        path: desktop-v3/release/*-win-${{ matrix.arch }}.exe
+        main: Agents Anywhere.exe
+        expect: ${{ matrix.arch }}
+        seconds: '40'
+        script: |-
+          $connector = Join-Path (Split-Path $env:APP_PATH) 'resources\connector'
+          Get-ChildItem $connector -Recurse -Include *.exe, *.dll, *.node | ForEach-Object {
+            $b = [IO.File]::ReadAllBytes($_.FullName)
+            '{0:x}  {1}' -f [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4), $_.FullName.Substring($connector.Length + 1)
+          }
+          'Running:'; Get-Process | Where-Object { $_.Path -like "$(Split-Path $env:APP_PATH)*" } | Group-Object Path | ForEach-Object { "$($_.Count) x $($_.Name)" }
+          Get-ChildItem "$connector\bin\*.exe" | ForEach-Object { $_.Name; & $_.FullName --version 2>&1 | Select-Object -First 3 }
+          & "$connector\node_modules\@corsair-dev\frpc-win32-${{ matrix.arch }}\frpc.exe" --version
+          if ($LASTEXITCODE) { throw 'frpc does not start' }
+          $env:ELECTRON_RUN_AS_NODE = '1'
+          Set-Content "$connector\pty-test.cjs" @'
+          const pty = require('@lydell/node-pty')
+          const p = pty.spawn('cmd.exe', ['/c', 'echo terminal works'], { cols: 80, rows: 24 })
+          let out = ''
+          p.onData((d) => { out += d })
+          p.onExit(({ exitCode }) => setTimeout(() => { console.log(process.arch, JSON.stringify(out)); process.exit(out.includes('terminal works') ? exitCode : 1) }, 500))
+          '@
+          $p = Start-Process $env:APP_PATH "`"$connector\pty-test.cjs`"" -Wait -PassThru -NoNewWindow -RedirectStandardOutput "$env:RESULTS\pty.txt" -RedirectStandardError "$env:RESULTS\pty-errors.txt"
+          Get-Content "$env:RESULTS\pty.txt", "$env:RESULTS\pty-errors.txt"
+          if ($p.ExitCode) { throw 'The terminal part does not work' }
+          $p = Start-Process $env:APP_PATH "`"$connector\cli-entry.mjs`" --help" -Wait -PassThru -NoNewWindow -RedirectStandardOutput "$env:RESULTS\cli.txt" -RedirectStandardError "$env:RESULTS\cli-errors.txt"
+          Get-Content "$env:RESULTS\cli.txt", "$env:RESULTS\cli-errors.txt" -TotalCount 15
+          "connector --help: exit code $($p.ExitCode)"
+        artifact: agents-anywhere-start-${{ matrix.arch }}
