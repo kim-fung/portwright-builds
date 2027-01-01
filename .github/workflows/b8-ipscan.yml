@@ -131,6 +131,10 @@ jobs:
         }
         # The name of the machine and its address are different on every run
         (Get-Content C:\out\own.csv -Raw).Replace($own, 'OWN') -replace '(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}', 'MAC' > C:\out\own-clean.csv; Get-Content C:\out\own-clean.csv
+    - name: Read the window like a screen reader
+      run: |-
+        $app = (Get-Content $env:APP).Trim()
+        & .\pw\scripts\b8-read-window.ps1 -Path "$app\ipscan.exe" -Process javaw
     - uses: actions/upload-artifact@v7
       with:
         name: ipscan-scans-${{ matrix.arch }}

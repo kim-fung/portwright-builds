@@ -283,6 +283,9 @@ jobs:
         assert not r['result'].get('isError') and 'collection-cli' in json.dumps(r), r
         p.stdin.close(); print('Exit code', p.wait(60)); sys.stdout.flush()
         os._exit(0)
+    - name: Read the window like a screen reader
+      shell: pwsh
+      run: '& .\pw\scripts\b8-read-window.ps1 -Path C:\ep\EasyPostman\EasyPostman.exe -Process EasyPostman'
     - name: Start the app
       uses: ./pw/start-test
       with:
@@ -490,6 +493,9 @@ jobs:
         assert not r['result'].get('isError') and 'collection-cli' in json.dumps(r), r
         p.stdin.close(); print('Exit code', p.wait(60)); sys.stdout.flush()
         os._exit(0)
+    - name: Read the window like a screen reader
+      shell: pwsh
+      run: '& .\pw\scripts\b8-read-window.ps1 -Path C:\ep\EasyPostman\EasyPostman.exe -Process EasyPostman'
     - name: Start the app
       uses: ./pw/start-test
       with:

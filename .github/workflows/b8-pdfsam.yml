@@ -125,8 +125,8 @@ jobs:
             c.save()
         out = {'compressionPolicy': 'COMPRESS', 'overwrite': 'true', 'version': 'VERSION_1_5'}
         merge = {'mergeinput.size': '2', 'mergeinput.0': r'C:\pdf\first.pdf', 'mergeinput.1': r'C:\pdf\second.pdf', 'input.size': '2', 'input.0': r'C:\pdf\first.pdf', 'input.1': r'C:\pdf\second.pdf',
-                 'outline': 'RETAIN', 'acroForms': 'MERGE', 'toc': 'FILE_NAMES', 'pageNormalization': 'NONE', 'blankIfOdd': 'false', 'footer': 'true', 'browsableField': r'C:\pdf\merged.pdf', **out}
-        split = {'input': r'C:\pdf\first.pdf', 'split.simpleinput': r'C:\pdf\first.pdf', 'splitAfterPredefined': 'true', 'splitAfterPredefined.combo': 'ALL_PAGES', 'browsableField': r'C:\pdf\split', 'prefix': '[CURRENTPAGE]_[BASENAME]', **out}
+                 'outline': 'RETAIN', 'acroForms': 'MERGE', 'toc': 'FILE_NAMES', 'pageNormalization': 'NONE', 'blankIfOdd': 'false', 'footer': 'true', 'merge.destinationbrowsableField': r'C:\pdf\merged.pdf', 'browsableField': r'C:\pdf\merged.pdf', **out}
+        split = {'input': r'C:\pdf\first.pdf', 'split.simpleinput': r'C:\pdf\first.pdf', 'splitAfterPredefined': 'true', 'splitAfterPredefined.combo': 'ALL_PAGES', 'split.simple.destinationbrowsableField': r'C:\pdf\split', 'browsableField': r'C:\pdf\split', 'prefix': '[CURRENTPAGE]_[BASENAME]', **out}
         json.dump({'merge': merge}, open(r'C:\pdf\merge.json', 'w')); json.dump({'split.simple': split}, open(r'C:\pdf\split.json', 'w'))
     - name: Install the released x64 version first
       run: |-
@@ -160,10 +160,10 @@ jobs:
         arguments: --workspace=C:\pdf\merge.json
         script: |-
           $env:APP_PATH > "$env:RUNNER_TEMP\app.txt"
-          . .\pw\scripts\b6-window.ps1; . .\pw\scripts\b8-button.ps1
+          . .\pw\scripts\b6-window.ps1
           $id = (Get-Process pdfsam | Where-Object MainWindowHandle -ne 0).Id
           $null = [Desk]::ShowWindow((Get-Process -Id $id).MainWindowHandle, 3); Start-Sleep 2
-          Push-Button $id '^Run'
+          Set-Front $id; Send-Keys '^x'
           Start-Sleep 2; Save-Screen "$env:RESULTS\after-2s.png"
           foreach ($i in 1..30) { if (Test-Path C:\pdf\merged.pdf) { break }; Start-Sleep 1 }
           Start-Sleep 3; Save-Screen "$env:RESULTS\merged.png"
@@ -173,16 +173,20 @@ jobs:
       run: |-
         $ErrorActionPreference = 'Stop'
         $app = (Get-Content "$env:RUNNER_TEMP\app.txt").Trim(); $app
-        . .\pw\scripts\b6-window.ps1; . .\pw\scripts\b8-button.ps1
+        . .\pw\scripts\b6-window.ps1
         Get-Process pdfsam -ErrorAction Ignore | Stop-Process -Force; Start-Sleep 3
         reg add HKCU\Software\JavaSoft\Prefs\org\pdfsam\user\conf /v startup_module /d split.simple /f
         Start-Process $app '--workspace=C:\pdf\split.json'; Start-Sleep 30
         $id = (Get-Process pdfsam | Where-Object MainWindowHandle -ne 0).Id
         $null = [Desk]::ShowWindow((Get-Process -Id $id).MainWindowHandle, 3); Start-Sleep 2
-        Push-Button $id '^Run'; Start-Sleep 15
+        Set-Front $id; Send-Keys '^x'; Start-Sleep 15
         Save-Screen C:\pdf\split.png
         Get-ChildItem C:\pdf\split | Format-Table Name, Length
         if (@(Get-ChildItem C:\pdf\split\*.pdf).Count -ne 3) { throw 'The file was not split' }
+    - name: Read the window like a screen reader
+      run: |-
+        Get-Process pdfsam -ErrorAction Ignore | Stop-Process -Force; Start-Sleep 3
+        & .\pw\scripts\b8-read-window.ps1 -Path (Get-Content "$env:RUNNER_TEMP\app.txt").Trim() -Process pdfsam
     - uses: actions/upload-artifact@v7
       if: always()
       with:
