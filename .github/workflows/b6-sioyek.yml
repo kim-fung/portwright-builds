@@ -17,7 +17,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: ahrm/sioyek
-        ref: 4b39c1302d6f931b480bde67c4c53887025da3a4
+        ref: eb92653e24545be5015710ff8865b63f976384f3
         persist-credentials: false
         submodules: recursive
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -85,24 +85,28 @@ jobs:
         Add-Type -AssemblyName System.Drawing
         Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);'
         function Save-Picture($app, $name) {
-          Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost*, wsl -ErrorAction SilentlyContinue | Stop-Process -Force
           $app.Refresh(); $null = [W.K]::SetWindowPos($app.MainWindowHandle, [IntPtr]-1, 0, 0, 1020, 740, 0x40); Start-Sleep 3
           $b = [Drawing.Bitmap]::new(1024, 768); $g = [Drawing.Graphics]::FromImage($b)
           $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\results\$name.png"); $g.Dispose(); $b.Dispose()
         }
         $exe = (Get-ChildItem unpacked -Recurse -Filter sioyek.exe).FullName
         function Sioyek($command, $data) {
-          $arguments = @('--reuse-instance', '--execute-command', $command, '--wait-for-response')
+          $arguments = @('--execute-command', $command, '--wait-for-response')
           if ($data) { $arguments += '--execute-command-data', "`"$data`"" }
           $run = Start-Process $exe -ArgumentList $arguments -PassThru -RedirectStandardOutput answer.txt -RedirectStandardError answer.err
+          $null = $run.Handle
           if (!$run.WaitForExit(60000)) { $run.Kill(); Save-Picture $app 'hangs'; throw "$command hangs" }
+          Write-Host "$command $data : code $($run.ExitCode) $(Get-Content answer.err -Raw)"
+          if ($run.ExitCode) { throw "$command failed" }
           (Get-Content answer.txt -Raw)
         }
         Get-Process sioyek -ErrorAction SilentlyContinue | Stop-Process
-        $app = Start-Process $exe -ArgumentList '--reuse-instance', "`"$PWD\tutorial.pdf`"" -PassThru
+        $app = Start-Process $exe -ArgumentList "`"$PWD\tutorial.pdf`"" -PassThru
         Start-Sleep 20
+        if ($app.HasExited) { throw "The app ended with code $($app.ExitCode)" }
         $null = Sioyek 'fit_to_page_width'
-        foreach ($page in 1, 5, 12) {
+        foreach ($page in 1, 3, 6) {
           $null = Sioyek 'goto_page_with_page_number' $page
           $null = Sioyek 'wait_for_renders_to_finish'
           Start-Sleep 2
@@ -143,7 +147,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: ahrm/sioyek
-        ref: 4b39c1302d6f931b480bde67c4c53887025da3a4
+        ref: eb92653e24545be5015710ff8865b63f976384f3
         persist-credentials: false
         submodules: recursive
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -217,24 +221,28 @@ jobs:
         Add-Type -AssemblyName System.Drawing
         Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);'
         function Save-Picture($app, $name) {
-          Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost*, wsl -ErrorAction SilentlyContinue | Stop-Process -Force
           $app.Refresh(); $null = [W.K]::SetWindowPos($app.MainWindowHandle, [IntPtr]-1, 0, 0, 1020, 740, 0x40); Start-Sleep 3
           $b = [Drawing.Bitmap]::new(1024, 768); $g = [Drawing.Graphics]::FromImage($b)
           $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\results\$name.png"); $g.Dispose(); $b.Dispose()
         }
         $exe = (Get-ChildItem unpacked -Recurse -Filter sioyek.exe).FullName
         function Sioyek($command, $data) {
-          $arguments = @('--reuse-instance', '--execute-command', $command, '--wait-for-response')
+          $arguments = @('--execute-command', $command, '--wait-for-response')
           if ($data) { $arguments += '--execute-command-data', "`"$data`"" }
           $run = Start-Process $exe -ArgumentList $arguments -PassThru -RedirectStandardOutput answer.txt -RedirectStandardError answer.err
+          $null = $run.Handle
           if (!$run.WaitForExit(60000)) { $run.Kill(); Save-Picture $app 'hangs'; throw "$command hangs" }
+          Write-Host "$command $data : code $($run.ExitCode) $(Get-Content answer.err -Raw)"
+          if ($run.ExitCode) { throw "$command failed" }
           (Get-Content answer.txt -Raw)
         }
         Get-Process sioyek -ErrorAction SilentlyContinue | Stop-Process
-        $app = Start-Process $exe -ArgumentList '--reuse-instance', "`"$PWD\tutorial.pdf`"" -PassThru
+        $app = Start-Process $exe -ArgumentList "`"$PWD\tutorial.pdf`"" -PassThru
         Start-Sleep 20
+        if ($app.HasExited) { throw "The app ended with code $($app.ExitCode)" }
         $null = Sioyek 'fit_to_page_width'
-        foreach ($page in 1, 5, 12) {
+        foreach ($page in 1, 3, 6) {
           $null = Sioyek 'goto_page_with_page_number' $page
           $null = Sioyek 'wait_for_renders_to_finish'
           Start-Sleep 2
@@ -288,6 +296,12 @@ jobs:
         diff x64/files.txt arm64/files.txt && echo 'Same files in both ZIPs'
         wc x64/results/text.txt
         test -s x64/results/text.txt
-        diff x64/results/text.txt arm64/results/text.txt && echo 'Same text'
-        diff x64/results/state.txt arm64/results/state.txt && echo 'Same search results'
-        for p in page-1 page-5 page-12 search; do identify x64/results/$p.png arm64/results/$p.png; echo "$p: difference (RMSE) $(compare -metric RMSE x64/results/$p.png arm64/results/$p.png null: 2>&1 || true)"; done
+        diff x64/results/text.txt arm64/results/text.txt
+        echo 'Same text'
+        cat x64/results/state.txt
+        diff x64/results/state.txt arm64/results/state.txt
+        echo 'Same search results'
+        for p in page-1 page-3 page-6 search; do
+          identify x64/results/$p.png arm64/results/$p.png
+          echo "$p: difference (RMSE) $(compare -metric RMSE x64/results/$p.png arm64/results/$p.png null: 2>&1 || true)"
+        done

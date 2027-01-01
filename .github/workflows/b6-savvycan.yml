@@ -121,7 +121,7 @@ jobs:
         # The settings that Preferences writes when the built-in MCP server is switched on
         New-Item -ItemType Directory "$env:APPDATA\EVTV" -Force | Out-Null
         "[Mcp]`nEnabled=true`nPort=8765`nToken=test`nAllowControl=true`nFileFolder=$("$PWD\files".Replace('\', '/'))" | Set-Content "$env:APPDATA\EVTV\SavvyCAN.ini"
-        Set-NetFirewallProfile -All -NotifyOnListen False
+        New-NetFirewallRule -DisplayName SavvyCAN -Program (Get-ChildItem unpacked -Recurse -Filter SavvyCAN.exe).FullName -Action Allow | Out-Null
         1..200 | ForEach-Object { '({0}.000000) can0 1DA#019A{1:X2}2030405060' -f (1000 + $_), $_ } | Set-Content files\leaf.log
         $n = 0
         $base = @{ Authorization = 'Bearer test'; Accept = 'application/json, text/event-stream' }
@@ -320,7 +320,7 @@ jobs:
         # The settings that Preferences writes when the built-in MCP server is switched on
         New-Item -ItemType Directory "$env:APPDATA\EVTV" -Force | Out-Null
         "[Mcp]`nEnabled=true`nPort=8765`nToken=test`nAllowControl=true`nFileFolder=$("$PWD\files".Replace('\', '/'))" | Set-Content "$env:APPDATA\EVTV\SavvyCAN.ini"
-        Set-NetFirewallProfile -All -NotifyOnListen False
+        New-NetFirewallRule -DisplayName SavvyCAN -Program (Get-ChildItem unpacked -Recurse -Filter SavvyCAN.exe).FullName -Action Allow | Out-Null
         1..200 | ForEach-Object { '({0}.000000) can0 1DA#019A{1:X2}2030405060' -f (1000 + $_), $_ } | Set-Content files\leaf.log
         $n = 0
         $base = @{ Authorization = 'Bearer test'; Accept = 'application/json, text/event-stream' }
@@ -424,4 +424,12 @@ jobs:
       run: |
         wc -l x64/*.txt
         test "$(cat x64/report.txt | wc -l)" -gt 50
-        diff -r -x '*.png' x64 arm64 && echo 'Everything is the same'
+        # Every saved file names the time of saving
+        for a in x64 arm64; do
+          sed -i '1{/^date /d}' $a/saved-asc.txt
+          sed -i '/^;\$STARTTIME=/d' $a/saved-pcan.txt
+          sed -i '/^# saved: /d' $a/saved-gvret.txt
+          sed -i '/^saved: /d' $a/*.notes.md
+        done
+        diff -r -x '*.png' x64 arm64
+        echo 'Everything is the same'
