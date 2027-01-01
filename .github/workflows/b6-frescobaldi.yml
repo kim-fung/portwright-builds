@@ -144,9 +144,13 @@ jobs:
           $p = Get-Process | Where-Object { $_.MainWindowTitle -match 'test\.ly' } | Select-Object -First 1
           Get-Process | Where-Object MainWindowTitle | Format-Table Id, ProcessName, MainWindowTitle
           if (-not $p) { Shot 'no-window'; throw 'The window with the score was not found' }
+          # A prompt about WSL can open on GitHub's Arm64 machines and take the keys. Close it.
+          function NoWsl { Get-Process wsl, WindowsTerminal, OpenConsole -ErrorAction Ignore | Where-Object { $_.ProcessName -ne 'WindowsTerminal' -or $_.MainWindowTitle -match 'wsl' } | Stop-Process -Force -ErrorAction Ignore; Start-Sleep 2 }
+          NoWsl
           $null = [W]::ShowWindow($p.MainWindowHandle, 3); $null = [W]::SetForegroundWindow($p.MainWindowHandle); Start-Sleep 3
           Click 300 400
           Remove-Item C:\score\*.pdf -ErrorAction Ignore
+          NoWsl; $null = [W]::SetForegroundWindow($p.MainWindowHandle); Start-Sleep 1
           [Windows.Forms.SendKeys]::SendWait('^m')
           for ($i = 0; $i -lt 90 -and -not (Test-Path C:\score\test.pdf); $i++) { Start-Sleep 1 }
           Start-Sleep 8; Shot 'engraved'
@@ -154,6 +158,7 @@ jobs:
           if (-not (Test-Path C:\score\test.pdf)) { throw 'Frescobaldi did not engrave the score' }
           Copy-Item C:\score\test.* $env:RESULTS
           # The documentation browser uses Qt WebEngine: Tools, Viewers, Documentation Browser.
+          NoWsl; $null = [W]::SetForegroundWindow($p.MainWindowHandle); Start-Sleep 1
           [Windows.Forms.SendKeys]::SendWait('%t'); Start-Sleep 2; [Windows.Forms.SendKeys]::SendWait('v'); Start-Sleep 2; Shot 'viewers-menu'
           $item = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Descendants', [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Documentation Browser'))
           "Documentation Browser: $($null -ne $item)"
