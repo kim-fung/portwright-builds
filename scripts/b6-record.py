@@ -1,9 +1,9 @@
 """Record from the virtual cable and say how loud it is and which tones are in it.
 record.py <seconds> <file.wav> [<expected tone in Hz> <allowed difference>]
 With `phone` as the first word it also acts as the AndroidMic phone app: it connects to the PC app over TCP and sends sound while recording.
-AndroidMic adjusts the playback speed by up to 2% (MAX_RATIO_OFFSET in playout.rs) to the clocks of the phone and the sound card. When the sound of a busy
-machine stands still for a moment, it takes that for a slow sound card and plays faster for a while, on every kind of PC. So the whole stream is recorded,
-every standstill is listed, and the tone must be exact without one and within the 2% of the app after one. The last seconds are checked.
+AndroidMic adjusts the playback speed by up to 2% (MAX_RATIO_OFFSET in playout.rs) to the clocks of the phone and the sound card, on every kind of PC. So the pitch
+has to stay within 2%, and the gaps in the tone may add up to 0.1 s at most, from 5 s after the start to the end. Measured without other load in run 53141147908:
+0 to 0.06 s in 18 recordings. When the PC is busy, or after a break-up, it is a lot more, for x64 and Arm64.
 The virtual sound card has its own clock. Its real speed is measured with the clock that also paces the phone, and tones are given in real Hz.
 phone <seconds> <file.wav> tone|voice [<expected tone> <allowed difference>]
 control <seconds> <file.wav> tone 1000 3: the same recording, but a small Python program plays the tone. Shows what the machine does without the app.
@@ -193,10 +193,10 @@ if rms < 0.001:
     sys.exit('Nothing was heard')
 if args:
     want, limit = map(float, args)
-    # Not counted: the pause the app makes itself 3 s after the start (PROBE in playout.rs), and gaps too short to change the speed
-    real = [s for s in stops if s[0] > 5 and s[1] >= 0.02]
-    if real:
-        limit = want * 0.02
-    print(f'{len(real)} standstills that count, so {limit:.0f} Hz difference are allowed')
-    if abs(peak - want) > limit or share < 0.9:
+    # Not counted: the pause the app makes itself 3 s after the start (PROBE in playout.rs)
+    gaps = sum(long for at, long, what in stops if at > 5 and what == 'silence from the app')
+    print(f'Gaps in the tone: {gaps * 1000:.0f} ms of {total - 5:.0f} s. Pitch: {peak - want:+.1f} Hz')
+    if gaps > 0.1:
+        sys.exit('The sound broke up')
+    if abs(peak - want) >= limit or share < 0.9:
         sys.exit(f'Expected a clean {want} Hz tone')

@@ -101,14 +101,25 @@ jobs:
     - name: Settings for the test
       shell: pwsh
       run: |-
-        # Its indexing started in the same second in which the sound stood still
+        # Less work for the machine while the sound plays
         Stop-Service WSearch -Force -ErrorAction Ignore; Set-Service WSearch -StartupType Disabled -ErrorAction Ignore
         Get-Service WSearch -ErrorAction Ignore | Format-Table Name, Status, StartType
         $folder = "$env:APPDATA\teamclouday\AndroidMic\config"
         New-Item -ItemType Directory -Force $folder | Out-Null
         Set-Content "$folder\AndroidMic.toml" "connection_mode = `"Tcp`"`nip = `"127.0.0.1`"`nport = 54345`nauto_connect = true`ntarget_latency_ms = 100"
         'Start-Sleep 5; Get-NetTCPConnection -LocalPort 54345 -State Listen | Format-Table LocalAddress, LocalPort, OwningProcess' | Set-Content "$env:RUNNER_TEMP\wait.ps1"
-    # GitHub's Arm64 machine has a desktop Windows, which sets up OneDrive and more some minutes after the first login. The sound stands still meanwhile.
+    # GitHub's Arm64 machine has a desktop Windows, which sets up OneDrive for its new user in the middle of the test
+    - name: Remove OneDrive
+      timeout-minutes: 5
+      shell: pwsh
+      run: |-
+        $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OneDrive'
+        New-Item $key -Force | Out-Null; New-ItemProperty $key -Name DisableFileSyncNGSC -Value 1 -PropertyType DWord -Force | Out-Null
+        Get-Process OneDrive* -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore
+        Get-ScheduledTask OneDrive* -ErrorAction Ignore | Unregister-ScheduledTask -Confirm:$false
+        foreach ($file in "$env:SystemRoot\System32\OneDriveSetup.exe", "$env:SystemRoot\SysWOW64\OneDriveSetup.exe") { if (Test-Path $file) { $file; Start-Process $file /uninstall -Wait } }
+        Remove-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run OneDrive* -ErrorAction Ignore
+        "OneDrive processes left: $(@(Get-Process OneDrive* -ErrorAction Ignore).Count)"
     - name: Wait until Windows is quiet
       shell: pwsh
       run: |-
@@ -116,7 +127,6 @@ jobs:
         if (-not $login) { $login = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime }
         $quiet = 0
         foreach ($i in 1..60) {
-          Get-Process OneDrive* -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore
           $load = (Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average
           $quiet = if ($load -lt 15) { $quiet + 1 } else { 0 }
           $minutes = ((Get-Date) - $login).TotalMinutes
@@ -136,7 +146,7 @@ jobs:
           . ./tools/scripts/b6-window.ps1
           Hide-Window $env:APP_PROCESS_ID
           . "$env:RUNNER_TEMP\wait.ps1"
-          python tools/scripts/b6-record.py phone 6 "$env:RESULTS/tone.wav" tone 1000 3
+          python tools/scripts/b6-record.py phone 6 "$env:RESULTS/tone.wav" tone 1000 20
           $tone = $LASTEXITCODE
           'Started during the stream:'; Get-Process | Where-Object { $_.StartTime -gt (Get-Date).AddSeconds(-80) } | Sort-Object StartTime | Format-Table StartTime, ProcessName, CPU
           if ($tone) { throw 'The tone did not arrive as expected' }
@@ -144,6 +154,21 @@ jobs:
           Get-Process android-mic | Format-List Path
           "APP=$env:APP_PATH" >> $env:GITHUB_ENV
         artifact: androidmic-start-${{ matrix.arch }}
+    - name: The same tone twice more
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'
+        . ./tools/scripts/b6-window.ps1
+        Get-Process android-mic -ErrorAction Ignore | Stop-Process -Force
+        foreach ($round in 2, 3) {
+          Start-Sleep 3
+          $app = Start-Process $env:APP -PassThru
+          Start-Sleep 12; Hide-Window $app.Id; Start-Sleep 3
+          Write-Host "Recording $round"
+          python tools/scripts/b6-record.py phone 6 "tone-$round.wav" tone 1000 20
+          if ($LASTEXITCODE) { throw "Recording ${round}: the tone did not arrive as expected" }
+          Stop-Process -Id $app.Id -Force
+        }
     - name: Noise reduction with both libraries
       shell: pwsh
       run: |-
