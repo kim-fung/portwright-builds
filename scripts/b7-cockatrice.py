@@ -19,7 +19,7 @@ def log(): return log_file.read_text('utf-8', 'replace') if log_file.exists() el
 
 def start(*args, seconds=25):
     global before
-    before = len(log())
+    before = len(log()); tidy()
     p = subprocess.Popen([str(exe), *map(str, args)], env=env, cwd=exe.parent)
     time.sleep(seconds)
     assert p.poll() is None, f'Cockatrice ended with code {p.returncode}'
@@ -29,7 +29,11 @@ def main(p):
     w = Application(backend='uia').connect(process=p.pid).top_window()
     w.set_focus(); return w
 
-def picture(name): ImageGrab.grab().save(out / f'{name}.png')
+def tidy():
+    """The Arm64 machine starts with a full-screen window about privacy settings"""
+    subprocess.run(['powershell', '-NoProfile', '-Command', 'Get-Process StartMenuExperienceHost, WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost*, wsl, WindowsTerminal -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore'])
+
+def picture(name): tidy(); time.sleep(1); ImageGrab.grab().save(out / f'{name}.png')
 
 def close(p, name):
     subprocess.run(['taskkill', '/pid', str(p.pid)], capture_output=True)

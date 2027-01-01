@@ -25,6 +25,8 @@ for name, code in ('connect', vigem.vigem_connect(client)), ('add', vigem.vigem_
     assert code == 0x20000000
 time.sleep(5)
 
+# The Arm64 machine starts with a full-screen window about privacy settings
+subprocess.run(['powershell', '-NoProfile', '-Command', 'Get-Process StartMenuExperienceHost, WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost*, wsl, WindowsTerminal -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore'])
 log = out / 'app.log'
 p = subprocess.Popen([app, '--no-tray', '--profile', str(profile), '--log-level', 'debug', '--log-file', str(log)])
 time.sleep(25)
