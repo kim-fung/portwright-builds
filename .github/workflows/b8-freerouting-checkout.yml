@@ -33,7 +33,7 @@ jobs:
       uses: actions/checkout@v5
       with:
         repository: freerouting/freerouting
-        ref: v2.6.0
+        ref: 2e71fb2dff238be407acc616f888ea54f118d3ca
     - name: Download staged build artifacts
       uses: actions/download-artifact@v4
       with:
@@ -46,7 +46,7 @@ jobs:
       uses: actions/checkout@v5
       with:
         repository: freerouting/freerouting
-        ref: v2.6.0
+        ref: 2e71fb2dff238be407acc616f888ea54f118d3ca
         clean: ${{ matrix.clean }}
     - name: After
       run: |-
