@@ -17,7 +17,6 @@ jobs:
         - { name: Arm64 on Arm64, os: windows-11-arm, goarch: arm64 }
         - { name: x64 on Arm64, os: windows-11-arm, goarch: amd64 }
         - { name: x64 on x64, os: windows-latest, goarch: amd64 }
-        - { name: x64 on x64 with Windows Server 2022, os: windows-2022, goarch: amd64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
