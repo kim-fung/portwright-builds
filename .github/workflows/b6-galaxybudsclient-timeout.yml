@@ -1,0 +1,269 @@
+# Checks the release jobs in the change for GalaxyBudsClient: an Arm64 step at its limit and a cancelled Arm64 job (the x64 files are attached), a failed and a cancelled x64 job (nothing is). Jobs fail or are cancelled on purpose; only the Check jobs must pass. Publishes nothing.
+name: GalaxyBudsClient release jobs, stand-in
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-galaxybudsclient-timeout.yml
+permissions:
+  contents: read
+jobs:
+  arm-step-limit-build-x64:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-step-limit-build-x86:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-step-limit-build-arm64:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+    - run: sleep 600
+      timeout-minutes: 1
+  arm-step-limit-make-nsis-installer:
+    runs-on: ubuntu-24.04
+    needs:
+    - arm-step-limit-build-x64
+    - arm-step-limit-build-x86
+    steps:
+    - run: echo ok
+  arm-step-limit-attach-to-release:
+    runs-on: ubuntu-24.04
+    needs:
+    - arm-step-limit-make-nsis-installer
+    - arm-step-limit-build-arm64
+    if: ${{ !cancelled() && needs.arm-step-limit-make-nsis-installer.result == 'success' && github.ref_type == 'branch' }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - id: r
+      run: echo "Here the files would be attached."; echo released=yes >> "$GITHUB_OUTPUT"
+  arm-step-limit-release-on-winget:
+    runs-on: ubuntu-24.04
+    needs:
+    - arm-step-limit-attach-to-release
+    if: ${{ !cancelled() && needs.arm-step-limit-attach-to-release.result == 'success' && github.ref_type == 'branch' }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - id: r
+      run: echo "Here the WinGet update would be sent."; echo released=yes >> "$GITHUB_OUTPUT"
+  arm-step-limit-check:
+    name: Check arm-step-limit
+    if: always()
+    runs-on: ubuntu-24.04
+    needs:
+    - arm-step-limit-build-arm64
+    - arm-step-limit-make-nsis-installer
+    - arm-step-limit-attach-to-release
+    - arm-step-limit-release-on-winget
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        A: ${{ needs.arm-step-limit-attach-to-release.outputs.released }}
+        W: ${{ needs.arm-step-limit-release-on-winget.outputs.released }}
+        WANT: released
+      run: 'echo "$NEEDS"
+
+        got=nothing; [ "$A$W" = yesyes ] && got=released; [ -n "$A$W" ] && [ "$A$W" != yesyes ] && got=half
+
+        echo "Got: $got. Expected: $WANT."
+
+        [ "$got" = "$WANT" ]'
+  arm-cancelled-build-x64:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-cancelled-build-x86:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-cancelled-build-arm64:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+    - run: sleep 600
+    timeout-minutes: 1
+  arm-cancelled-make-nsis-installer:
+    runs-on: ubuntu-24.04
+    needs:
+    - arm-cancelled-build-x64
+    - arm-cancelled-build-x86
+    steps:
+    - run: echo ok
+  arm-cancelled-attach-to-release:
+    runs-on: ubuntu-24.04
+    needs:
+    - arm-cancelled-make-nsis-installer
+    - arm-cancelled-build-arm64
+    if: ${{ !cancelled() && needs.arm-cancelled-make-nsis-installer.result == 'success' && github.ref_type == 'branch' }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - id: r
+      run: echo "Here the files would be attached."; echo released=yes >> "$GITHUB_OUTPUT"
+  arm-cancelled-release-on-winget:
+    runs-on: ubuntu-24.04
+    needs:
+    - arm-cancelled-attach-to-release
+    if: ${{ !cancelled() && needs.arm-cancelled-attach-to-release.result == 'success' && github.ref_type == 'branch' }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - id: r
+      run: echo "Here the WinGet update would be sent."; echo released=yes >> "$GITHUB_OUTPUT"
+  arm-cancelled-check:
+    name: Check arm-cancelled
+    if: always()
+    runs-on: ubuntu-24.04
+    needs:
+    - arm-cancelled-build-arm64
+    - arm-cancelled-make-nsis-installer
+    - arm-cancelled-attach-to-release
+    - arm-cancelled-release-on-winget
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        A: ${{ needs.arm-cancelled-attach-to-release.outputs.released }}
+        W: ${{ needs.arm-cancelled-release-on-winget.outputs.released }}
+        WANT: released
+      run: 'echo "$NEEDS"
+
+        got=nothing; [ "$A$W" = yesyes ] && got=released; [ -n "$A$W" ] && [ "$A$W" != yesyes ] && got=half
+
+        echo "Got: $got. Expected: $WANT."
+
+        [ "$got" = "$WANT" ]'
+  x64-failed-build-x64:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: exit 1
+  x64-failed-build-x86:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  x64-failed-build-arm64:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+    - run: echo ok
+  x64-failed-make-nsis-installer:
+    runs-on: ubuntu-24.04
+    needs:
+    - x64-failed-build-x64
+    - x64-failed-build-x86
+    steps:
+    - run: echo ok
+  x64-failed-attach-to-release:
+    runs-on: ubuntu-24.04
+    needs:
+    - x64-failed-make-nsis-installer
+    - x64-failed-build-arm64
+    if: ${{ !cancelled() && needs.x64-failed-make-nsis-installer.result == 'success' && github.ref_type == 'branch' }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - id: r
+      run: echo "Here the files would be attached."; echo released=yes >> "$GITHUB_OUTPUT"
+  x64-failed-release-on-winget:
+    runs-on: ubuntu-24.04
+    needs:
+    - x64-failed-attach-to-release
+    if: ${{ !cancelled() && needs.x64-failed-attach-to-release.result == 'success' && github.ref_type == 'branch' }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - id: r
+      run: echo "Here the WinGet update would be sent."; echo released=yes >> "$GITHUB_OUTPUT"
+  x64-failed-check:
+    name: Check x64-failed
+    if: always()
+    runs-on: ubuntu-24.04
+    needs:
+    - x64-failed-build-arm64
+    - x64-failed-make-nsis-installer
+    - x64-failed-attach-to-release
+    - x64-failed-release-on-winget
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        A: ${{ needs.x64-failed-attach-to-release.outputs.released }}
+        W: ${{ needs.x64-failed-release-on-winget.outputs.released }}
+        WANT: nothing
+      run: 'echo "$NEEDS"
+
+        got=nothing; [ "$A$W" = yesyes ] && got=released; [ -n "$A$W" ] && [ "$A$W" != yesyes ] && got=half
+
+        echo "Got: $got. Expected: $WANT."
+
+        [ "$got" = "$WANT" ]'
+  x64-cancelled-build-x64:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: sleep 600
+    timeout-minutes: 1
+  x64-cancelled-build-x86:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  x64-cancelled-build-arm64:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+    - run: echo ok
+  x64-cancelled-make-nsis-installer:
+    runs-on: ubuntu-24.04
+    needs:
+    - x64-cancelled-build-x64
+    - x64-cancelled-build-x86
+    steps:
+    - run: echo ok
+  x64-cancelled-attach-to-release:
+    runs-on: ubuntu-24.04
+    needs:
+    - x64-cancelled-make-nsis-installer
+    - x64-cancelled-build-arm64
+    if: ${{ !cancelled() && needs.x64-cancelled-make-nsis-installer.result == 'success' && github.ref_type == 'branch' }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - id: r
+      run: echo "Here the files would be attached."; echo released=yes >> "$GITHUB_OUTPUT"
+  x64-cancelled-release-on-winget:
+    runs-on: ubuntu-24.04
+    needs:
+    - x64-cancelled-attach-to-release
+    if: ${{ !cancelled() && needs.x64-cancelled-attach-to-release.result == 'success' && github.ref_type == 'branch' }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - id: r
+      run: echo "Here the WinGet update would be sent."; echo released=yes >> "$GITHUB_OUTPUT"
+  x64-cancelled-check:
+    name: Check x64-cancelled
+    if: always()
+    runs-on: ubuntu-24.04
+    needs:
+    - x64-cancelled-build-arm64
+    - x64-cancelled-make-nsis-installer
+    - x64-cancelled-attach-to-release
+    - x64-cancelled-release-on-winget
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        A: ${{ needs.x64-cancelled-attach-to-release.outputs.released }}
+        W: ${{ needs.x64-cancelled-release-on-winget.outputs.released }}
+        WANT: nothing
+      run: 'echo "$NEEDS"
+
+        got=nothing; [ "$A$W" = yesyes ] && got=released; [ -n "$A$W" ] && [ "$A$W" != yesyes ] && got=half
+
+        echo "Got: $got. Expected: $WANT."
+
+        [ "$got" = "$WANT" ]'

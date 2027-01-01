@@ -1,0 +1,149 @@
+# Builds ParquetViewer from a pinned commit with the change in patches/, with the steps of its publish job (signing left out), runs its tests on Arm64, then opens a file with it. Publishes nothing.
+name: ParquetViewer on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-parquetviewer.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: mukunku/ParquetViewer
+        ref: d6b87454d56c65ca3ec1b4c19da8aed6002e9461
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/parquetviewer.patch
+        git diff --stat
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v5
+      with:
+        dotnet-version: '8.0.x'
+    - name: Build & Publish Regular Release
+      run: |
+          dotnet publish src/ParquetViewer/ParquetViewer.csproj -c Release  -f net10.0-windows --nologo -o publish -r win-x64 --no-self-contained
+          Get-Item "./publish/ParquetViewer.exe" | Select-Object Name, Length
+    - name: Build & Publish SelfContained Release
+      run: |
+          dotnet publish src/ParquetViewer/ParquetViewer.csproj -c Release_SelfContained  -f net10.0-windows --nologo -o publish_selfcontained -r win-x64 --self-contained
+          Get-Item "./publish_selfcontained/ParquetViewer.exe" | Select-Object Name, Length
+    - name: Build & Publish Arm64 Releases
+      timeout-minutes: 20
+      run: |
+          dotnet publish src/ParquetViewer/ParquetViewer.csproj -c Release  -f net10.0-windows --nologo -o publish_arm64 -r win-arm64 --no-self-contained
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          dotnet publish src/ParquetViewer/ParquetViewer.csproj -c Release_SelfContained  -f net10.0-windows --nologo -o publish_arm64_selfcontained -r win-arm64 --self-contained
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          New-Item -ItemType Directory -Path "unsigned_arm64"
+          Move-Item -Path "publish_arm64/ParquetViewer.exe" -Destination "unsigned_arm64/ParquetViewer.exe"
+          Move-Item -Path "publish_arm64_selfcontained/ParquetViewer.exe" -Destination "unsigned_arm64/ParquetViewer_SelfContained.exe"
+    - name: The names after signing
+      run: |
+          New-Item -ItemType Directory -Path "/signed-package" | Out-Null
+          Copy-Item publish/ParquetViewer.exe /signed-package/ParquetViewer.exe
+          Copy-Item publish_selfcontained/ParquetViewer.exe /signed-package/ParquetViewer_SelfContained.exe
+          Copy-Item unsigned_arm64 /signed-package-arm64 -Recurse
+          Move-Item -Path "/signed-package-arm64/ParquetViewer.exe" -Destination "/signed-package/ParquetViewer_Arm64.exe"
+          Move-Item -Path "/signed-package-arm64/ParquetViewer_SelfContained.exe" -Destination "/signed-package/ParquetViewer_SelfContained_Arm64.exe"
+          foreach ($f in "/signed-package/ParquetViewer.exe,/signed-package/ParquetViewer_SelfContained.exe,/signed-package/ParquetViewer_Arm64.exe,/signed-package/ParquetViewer_SelfContained_Arm64.exe" -split ',') { Get-Item $f | Select-Object Name, Length }
+          New-Item -ItemType Directory release | Out-Null; Copy-Item /signed-package/*.exe release
+    - uses: actions/upload-artifact@v7
+      with:
+        name: exes
+        path: release/*.exe
+        retention-days: 5
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        foreach ($name in 'ParquetViewer_Arm64', 'ParquetViewer_SelfContained_Arm64') { python -m portwright inspect (Get-Item "release/$name.exe").FullName }
+        exit 0
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: mukunku/ParquetViewer
+        ref: d6b87454d56c65ca3ec1b4c19da8aed6002e9461
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: git apply --verbose pw/patches/parquetviewer.patch
+    - uses: actions/setup-dotnet@v5
+      with:
+        dotnet-version: |
+          8.0.x
+          10.0.x
+    - name: Tests, with the DuckDB library for this processor
+      run: dotnet test src/ParquetViewer.sln -p:PlatformTarget=AnyCPU --logger "console;verbosity=normal"
+  start:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { os: windows-11-arm, file: ParquetViewer_Arm64.exe, arch: arm64, name: arm64 }
+        - { os: windows-11-arm, file: ParquetViewer_SelfContained_Arm64.exe, arch: arm64, name: arm64-self-contained }
+        - { os: windows-latest, file: ParquetViewer.exe, arch: x64, name: x64 }
+        - { os: windows-latest, file: ParquetViewer_SelfContained.exe, arch: x64, name: x64-self-contained }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: mukunku/ParquetViewer
+        ref: d6b87454d56c65ca3ec1b4c19da8aed6002e9461
+        persist-credentials: false
+        path: source
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: exes
+        path: build
+    - uses: actions/setup-dotnet@v5
+      with:
+        dotnet-version: 10.0.x
+    - name: The file to open
+      shell: pwsh
+      run: Copy-Item (Get-ChildItem source/src/ParquetViewer.Tests/Data -Recurse -Filter DECIMALS_AND_BOOLS_TEST.parquet)[0].FullName C:\test.parquet
+    - uses: ./pw/start-test
+      with:
+        path: build/${{ matrix.file }}
+        arguments: C:\test.parquet
+        window: 'true'
+        seconds: '40'
+        expect: ${{ matrix.arch }}
+        script: |-
+          Start-Sleep 10
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          $root = [Windows.Automation.AutomationElement]::RootElement
+          $isApp = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$env:APP_PROCESS_ID)
+          foreach ($w in $root.FindAll('Children', $isApp)) { "Window: $($w.Current.Name)"; foreach ($e in @($w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)) | Select-Object -First 90) { if ($e.Current.Name) { "  $($e.Current.ControlType.ProgrammaticName) $($e.Current.Name)" } } }
+        artifact: parquetviewer-${{ matrix.name }}

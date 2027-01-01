@@ -1,0 +1,147 @@
+# Builds OpenNetMeter from a pinned commit with the change in patches/, with the steps of its draft release job, then lets it count a download. Publishes nothing.
+name: OpenNetMeter on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-opennetmeter.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: Ashfaaq18/OpenNetMeter
+        ref: cd9d5b260b36bb6d1fc49654a9e5363cbf4d30e7
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/opennetmeter.patch
+        git diff --stat
+    - name: Setup .NET 11
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: "11.0.x"
+    - name: Build Avalonia MSI
+      shell: pwsh
+      run: |
+        powershell -ExecutionPolicy Bypass -File .\scripts\build-avalonia-msi.ps1 -Runtime win-x64 -Configuration Release
+    - name: Find built MSI
+      id: find_msi
+      shell: pwsh
+      run: |
+        $msi = Get-ChildItem `
+          "$Env:GITHUB_WORKSPACE\Installer\bin" `
+          -Filter 'OpenNetMeter-*.msi' `
+          -Recurse `
+          | Sort-Object LastWriteTimeUtc -Descending `
+          | Select-Object -First 1
+        if (-not $msi) { throw 'No MSI found after build.' }
+
+        "msi_path=$($msi.FullName)" | Out-File -FilePath $Env:GITHUB_OUTPUT -Encoding utf8 -Append
+    - name: Build Arm64 MSI
+      timeout-minutes: 20
+      shell: pwsh
+      run: |
+        powershell -ExecutionPolicy Bypass -File .\scripts\build-avalonia-msi.ps1 -Runtime win-arm64 -Configuration Release
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24
+    - name: Files that the release step would find
+      shell: pwsh
+      env:
+        ARTIFACTS: ${{ steps.find_msi.outputs.msi_path }},Installer/bin/arm64/Release/en-us/*-arm64.msi
+      run: |-
+        git clone -q --depth 1 -b v1 https://github.com/ncipollo/release-action action
+        Push-Location action; $glob = (Get-Content package.json | ConvertFrom-Json).dependencies.glob; Pop-Location
+        "glob $glob"; npm install --no-save --silent "glob@$glob"
+        Select-String action/src/ArtifactGlobber.ts, action/src/Globber.ts -Pattern 'split|glob' -ErrorAction SilentlyContinue | ForEach-Object Line
+        'const {globSync}=require("glob"); const f=process.env.ARTIFACTS.split(",").map(p=>p.trim()).flatMap(p=>globSync(p,{mark:true})); console.log(f); if(f.length!==2) process.exit(1)' | Set-Content glob.cjs
+        node glob.cjs
+        if ($LASTEXITCODE) { throw 'Expected two MSI files' }
+        New-Item -ItemType Directory msi | Out-Null; Get-ChildItem Installer/bin -Recurse -Filter *.msi | Copy-Item -Destination msi; Get-ChildItem msi | Format-Table Name, Length
+    - uses: actions/upload-artifact@v7
+      with:
+        name: msi
+        path: msi/*.msi
+        retention-days: 5
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect _rc/avalonia/win-arm64
+        exit 0
+  tests:
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: Ashfaaq18/OpenNetMeter
+        ref: cd9d5b260b36bb6d1fc49654a9e5363cbf4d30e7
+        persist-credentials: false
+    - uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: "11.0.x"
+    - name: Test
+      run: dotnet test .\OpenNetMeter.Tests\OpenNetMeter.Tests.csproj --configuration Release
+  start:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { os: windows-11-arm, file: '*-arm64.msi', arch: arm64, upgrade: 'false', name: arm64 }
+        - { os: windows-11-arm, file: '*-arm64.msi', arch: arm64, upgrade: 'true', name: arm64-over-x64 }
+        - { os: windows-latest, file: '*[0-9].msi', arch: x64, upgrade: 'false', name: x64 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: msi
+        path: build
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - name: Install the released x64 version first
+      if: matrix.upgrade == 'true'
+      shell: pwsh
+      run: |-
+        Invoke-WebRequest https://github.com/Ashfaaq18/OpenNetMeter/releases/download/v0.17.0/OpenNetMeter-0.17.0.msi -OutFile old.msi
+        $p = Start-Process msiexec '/i old.msi /qn /norestart' -Wait -PassThru; "Exit code $($p.ExitCode)"
+        Get-ChildItem 'C:\Program Files\OpenNetMeter', 'C:\Program Files (x86)\OpenNetMeter' -ErrorAction SilentlyContinue | Format-Table FullName, Length
+    - uses: ./pw/start-test
+      with:
+        path: build/${{ matrix.file }}
+        main: OpenNetMeter.exe
+        window: 'true'
+        seconds: '60'
+        expect: ${{ matrix.arch }}
+        script: |-
+          Start-Sleep 15
+          curl.exe -s -L -o download.bin https://github.com/git-for-windows/git/releases/download/v2.47.1.windows.1/MinGit-2.47.1-64-bit.zip
+          "Downloaded $((Get-Item download.bin).Length) bytes with curl"
+          Start-Sleep 25
+          'import sqlite3,os,sys,shutil' , 'd=os.path.join(os.environ["LOCALAPPDATA"],"OpenNetMeter"); print(os.listdir(d))' , 'c=sqlite3.connect(os.path.join(d,"OpenNetMeter.sqlite"))' , 'r=c.execute("select p.Name,sum(x.DataReceived),sum(x.DataSent) from ProcessDate x join Process p on p.ID=x.ProcessID group by 1 order by 2 desc limit 12").fetchall()' , 'print(*r,sep="\n")' , 'g=sum(a[1] for a in r if "curl" in a[0].lower()); print("curl received",g); sys.exit(g<30000000)' | Set-Content query.py
+          python query.py
+          if ($LASTEXITCODE) { throw 'The download was not counted' }
+          $entries = @(Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue | Where-Object DisplayName -like 'OpenNetMeter*'); $entries | Format-Table DisplayName, DisplayVersion
+          if ($entries.Count -ne 1) { throw "$($entries.Count) entries in the list of installed apps" }
+        artifact: opennetmeter-${{ matrix.name }}

@@ -1,0 +1,136 @@
+# Builds Hurl from a pinned commit with the change in patches/, with the steps of its release workflow, then opens links with it. Publishes nothing.
+name: Hurl on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-hurl.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: U-C-S/Hurl
+        ref: 530984e110af80b569d35e4deccfce4ccce9e9d9
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/hurl.patch
+        git diff --stat
+    - name: rustup toolchain install
+      uses: dtolnay/rust-toolchain@stable
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: 11.0.x
+    - name: Build Hurl and its components
+      run: .\build.ps1
+    - name: Build the Arm64 installer
+      id: arm64
+      continue-on-error: true
+      timeout-minutes: 30
+      run: .\build.ps1 -Arch arm64
+    - name: Files for the release
+      shell: pwsh
+      run: |
+        $files = @('./Utils/Hurl_Installer.exe')
+        if ('${{ steps.arm64.outcome }}' -eq 'success') { $files += './Utils/Hurl_Installer_arm64.exe' }
+        $files
+        if ($files.Count -ne 2) { throw 'The Arm64 installer is missing' }
+        Get-Item $files | Format-Table Name, Length
+    - uses: actions/upload-artifact@v7
+      with:
+        name: Hurl_Installer
+        path: ./Utils/Hurl_Installer*.exe
+        retention-days: 5
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        Copy-Item target/aarch64-pc-windows-msvc/release/NativeMessagingHost.exe _Publish_arm64
+        python -m portwright inspect _Publish_arm64
+        exit 0
+  arm64-step-fails:
+    name: A failed Arm64 step leaves the x64 installer alone
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+    - name: Arm64 step at its time limit
+      id: arm64
+      continue-on-error: true
+      timeout-minutes: 1
+      run: Start-Sleep 600
+    - name: Files for the release
+      shell: pwsh
+      run: |
+        $files = @('./Utils/Hurl_Installer.exe')
+        if ('${{ steps.arm64.outcome }}' -eq 'success') { $files += './Utils/Hurl_Installer_arm64.exe' }
+        $files
+        if ($files.Count -ne 1) { throw 'Only the x64 installer should be released' }
+  start:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { os: windows-11-arm, file: Hurl_Installer_arm64.exe, arch: arm64, upgrade: 'false', name: arm64 }
+        - { os: windows-11-arm, file: Hurl_Installer_arm64.exe, arch: arm64, upgrade: 'true', name: arm64-over-x64 }
+        - { os: windows-latest, file: Hurl_Installer.exe, arch: x64, upgrade: 'false', name: x64 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: Hurl_Installer
+        path: build
+    - name: Install the released x64 version first
+      if: matrix.upgrade == 'true'
+      shell: pwsh
+      run: |-
+        Invoke-WebRequest https://github.com/U-C-S/Hurl/releases/download/v0.10.1/Hurl_Installer.exe -OutFile old.exe
+        $p = Start-Process ./old.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru; "Exit code $($p.ExitCode)"
+        Get-ChildItem 'C:\Program Files\Hurl' | Format-Table Name, Length
+    - name: A browser that writes down its link, and a rule for it
+      shell: pwsh
+      run: |-
+        New-Item -ItemType Directory -Force C:\recorder, "$env:APPDATA\Hurl" | Out-Null
+        '@echo %*>> C:\recorder\links.txt' | Set-Content C:\recorder\browser.cmd
+        $settings = @{ AppSettings = @{ RuleMatching = $true }
+          Browsers = @(@{ Id = '2b36a1fe-97f7-4509-ae6e-5c2c61602af4'; Name = 'Recorder'; ExePath = 'C:\recorder\browser.cmd' }, @{ Id = 'e48b823f-c4b0-4218-a7e2-a8c80231228a'; Name = 'Edge'; ExePath = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' })
+          Rulesets = @(@{ Id = '6f1e9e11-5a02-4e4f-a4f2-b86dbf85d8af'; RulesetName = 'Test'; Rules = @('d$*.example.org'); BrowserId = '2b36a1fe-97f7-4509-ae6e-5c2c61602af4' }) }
+        $settings | ConvertTo-Json -Depth 6 | Set-Content "$env:APPDATA\Hurl\UserSettings.json"
+    - uses: ./pw/start-test
+      with:
+        path: build/${{ matrix.file }}
+        main: Hurl.exe
+        arguments: https://example.com/no-rule
+        window: 'true'
+        seconds: '30'
+        expect: ${{ matrix.arch }}
+        script: |-
+          Start-Process $env:APP_PATH 'https://docs.example.org/page?id=7'
+          for ($i = 0; $i -lt 20 -and !(Test-Path C:\recorder\links.txt); $i++) { Start-Sleep 1 }
+          Get-Content C:\recorder\links.txt
+          if ((Get-Content C:\recorder\links.txt -Raw) -notmatch 'https://docs\.example\.org/page\?id=7') { throw 'The rule did not open the link' }
+          $dir = Split-Path $env:APP_PATH; $dir
+          foreach ($exe in Get-ChildItem $dir -Recurse -Filter *.exe) { $b = [IO.File]::ReadAllBytes($exe.FullName); '{0}: {1:X4}' -f $exe.Name, [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4) }
+          $entries = @(Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue | Where-Object DisplayName -like 'Hurl*'); $entries.DisplayName
+          if ($entries.Count -ne 1) { throw "$($entries.Count) entries in the list of installed apps" }
+        artifact: hurl-${{ matrix.name }}

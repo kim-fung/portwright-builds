@@ -1,0 +1,103 @@
+diff --git a/.github/workflows/build-test-publish.yaml b/.github/workflows/build-test-publish.yaml
+index e4f17e6..b6390cc 100644
+--- a/.github/workflows/build-test-publish.yaml
++++ b/.github/workflows/build-test-publish.yaml
+@@ -148,15 +148,61 @@ jobs:
+           wait-for-completion: true
+           output-artifact-directory: '/signed-package'
+ 
++      - name: Build & Publish Arm64 Releases
++        id: build-arm64
++        continue-on-error: true
++        timeout-minutes: 20
++        run: |
++            dotnet publish src/ParquetViewer/ParquetViewer.csproj -c Release  -f net10.0-windows --nologo -o publish_arm64 -r win-arm64 --no-self-contained
++            if ($LASTEXITCODE -ne 0) { exit 1 }
++            dotnet publish src/ParquetViewer/ParquetViewer.csproj -c Release_SelfContained  -f net10.0-windows --nologo -o publish_arm64_selfcontained -r win-arm64 --self-contained
++            if ($LASTEXITCODE -ne 0) { exit 1 }
++            New-Item -ItemType Directory -Path "unsigned_arm64"
++            Move-Item -Path "publish_arm64/ParquetViewer.exe" -Destination "unsigned_arm64/ParquetViewer.exe"
++            Move-Item -Path "publish_arm64_selfcontained/ParquetViewer.exe" -Destination "unsigned_arm64/ParquetViewer_SelfContained.exe"
++
++      # Same file names as the x64 artifact, so the SignPath project needs no change
++      - name: Upload unsigned Arm64 artifact for signing
++        id: upload-unsigned-arm64
++        if: steps.build-arm64.outcome == 'success'
++        continue-on-error: true
++        uses: actions/upload-artifact@v6
++        with:
++          name: unsigned-arm64
++          path: unsigned_arm64
++
++      - name: Submit Arm64 signing request to SignPath.io
++        id: sign-arm64
++        if: steps.upload-unsigned-arm64.outcome == 'success'
++        continue-on-error: true
++        timeout-minutes: 30
++        uses: signpath/github-action-submit-signing-request@v2
++        with:
++          api-token: '${{ secrets.SIGNPATH_API_TOKEN }}'
++          organization-id: '5ceccea7-c3e7-4165-8c2e-adab8679db20'
++          project-slug: 'ParquetViewer'
++          signing-policy-slug: 'release-signing'
++          github-artifact-id: '${{ steps.upload-unsigned-arm64.outputs.artifact-id }}'
++          wait-for-completion: true
++          output-artifact-directory: '/signed-package-arm64'
++
++      - name: Rename Arm64 executables
++        if: steps.sign-arm64.outcome == 'success'
++        continue-on-error: true
++        run: |
++          Move-Item -Path "/signed-package-arm64/ParquetViewer.exe" -Destination "/signed-package/ParquetViewer_Arm64.exe"
++          Move-Item -Path "/signed-package-arm64/ParquetViewer_SelfContained.exe" -Destination "/signed-package/ParquetViewer_SelfContained_Arm64.exe"
++
+       - uses: ncipollo/release-action@v1
+         with:
+-          artifacts: "/signed-package/ParquetViewer.exe,/signed-package/ParquetViewer_SelfContained.exe"
++          artifacts: "/signed-package/ParquetViewer.exe,/signed-package/ParquetViewer_SelfContained.exe,/signed-package/ParquetViewer_Arm64.exe,/signed-package/ParquetViewer_SelfContained_Arm64.exe"
+           body: "PR: #${{ env.PR_NUMBER }}"
+           allowUpdates: ${{ env.BRANCH_NAME != 'main' }}
+           omitBodyDuringUpdate: true
+           omitNameDuringUpdate: true
+           prerelease: true
+           replacesArtifacts: true
++          removeArtifacts: true
+           updateOnlyUnreleased: true
+           tag: v${{ env.VERSION_NUMBER }}
+           commit: ${{ github.sha }}
+diff --git a/src/ParquetViewer.Engine.DuckDB/ParquetViewer.Engine.DuckDB.csproj b/src/ParquetViewer.Engine.DuckDB/ParquetViewer.Engine.DuckDB.csproj
+index 098e358..b401fdd 100644
+--- a/src/ParquetViewer.Engine.DuckDB/ParquetViewer.Engine.DuckDB.csproj
++++ b/src/ParquetViewer.Engine.DuckDB/ParquetViewer.Engine.DuckDB.csproj
+@@ -3,7 +3,6 @@
+     <TargetFramework>net10.0</TargetFramework>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <Nullable>enable</Nullable>
+-    <PlatformTarget>x64</PlatformTarget>
+     <Configurations>Debug;Release;Release_SelfContained;Debug_SelfContained</Configurations>
+     <ProduceReferenceAssembly>True</ProduceReferenceAssembly>
+     <EnforceCodeStyleInBuild>False</EnforceCodeStyleInBuild>
+diff --git a/src/ParquetViewer.Engine.ParquetNET/ParquetViewer.Engine.ParquetNET.csproj b/src/ParquetViewer.Engine.ParquetNET/ParquetViewer.Engine.ParquetNET.csproj
+index c23434e..1b1a394 100644
+--- a/src/ParquetViewer.Engine.ParquetNET/ParquetViewer.Engine.ParquetNET.csproj
++++ b/src/ParquetViewer.Engine.ParquetNET/ParquetViewer.Engine.ParquetNET.csproj
+@@ -3,7 +3,6 @@
+     <TargetFramework>net10.0</TargetFramework>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <Nullable>enable</Nullable>
+-    <PlatformTarget>x64</PlatformTarget>
+     <Configurations>Debug;Release;Release_SelfContained;Debug_SelfContained</Configurations>
+     <ProduceReferenceAssembly>True</ProduceReferenceAssembly>
+     <EnforceCodeStyleInBuild>False</EnforceCodeStyleInBuild>
+diff --git a/src/ParquetViewer/ParquetViewer.csproj b/src/ParquetViewer/ParquetViewer.csproj
+index 45a9743..3fc0cb1 100644
+--- a/src/ParquetViewer/ParquetViewer.csproj
++++ b/src/ParquetViewer/ParquetViewer.csproj
+@@ -13,7 +13,6 @@
+   </PropertyGroup>
+   <PropertyGroup>
+     <ApplicationIcon>Resources\parquet_icon.ico</ApplicationIcon>
+-    <PlatformTarget>x64</PlatformTarget>
+     <StartupObject>ParquetViewer.Program</StartupObject>
+     <Nullable>enable</Nullable>
+     <ProduceReferenceAssembly>False</ProduceReferenceAssembly>

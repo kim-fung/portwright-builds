@@ -1,0 +1,138 @@
+diff --git a/.github/workflows/dotnet.yml b/.github/workflows/dotnet.yml
+index 283a9ce..da86bac 100644
+--- a/.github/workflows/dotnet.yml
++++ b/.github/workflows/dotnet.yml
+@@ -73,6 +73,14 @@ jobs:
+ 
+           "msi_path=$($msi.FullName)" | Out-File -FilePath $Env:GITHUB_OUTPUT -Encoding utf8 -Append
+ 
++      # After "Find built MSI", which takes the newest MSI. If this fails, the draft only has the x64 MSI.
++      - name: Build Arm64 MSI
++        continue-on-error: true
++        timeout-minutes: 20
++        shell: pwsh
++        run: |
++          powershell -ExecutionPolicy Bypass -File .\scripts\build-avalonia-msi.ps1 -Runtime win-arm64 -Configuration Release
++
+       - name: Create or Update Draft Release and Upload MSI
+         uses: ncipollo/release-action@v1
+         with:
+@@ -82,7 +90,8 @@ jobs:
+           draft: true
+           allowUpdates: true
+           bodyFile: release-notes.md
+-          artifacts: ${{ steps.find_msi.outputs.msi_path }}
++          artifacts: ${{ steps.find_msi.outputs.msi_path }},Installer/bin/arm64/Release/en-us/*-arm64.msi
++          removeArtifacts: true
+ 
+       - name: Echo MSI path
+         shell: pwsh
+diff --git a/Installer/OpenNetMeter-Installer.wixproj b/Installer/OpenNetMeter-Installer.wixproj
+index 4135154..372a768 100644
+--- a/Installer/OpenNetMeter-Installer.wixproj
++++ b/Installer/OpenNetMeter-Installer.wixproj
+@@ -16,5 +16,6 @@
+ 		  ProductVersion=$(ProductVersion);
+ 	  </DefineConstants>
+ 	  <OutputName>$(ProductName)-$(ProductVersion)</OutputName>
++	  <OutputName Condition="'$(Platform)' == 'arm64'">$(OutputName)-arm64</OutputName>
+   </PropertyGroup>  
+ </Project>
+diff --git a/Installer/Product.wxs b/Installer/Product.wxs
+index aecaf08..7e0b169 100644
+--- a/Installer/Product.wxs
++++ b/Installer/Product.wxs
+@@ -100,7 +100,7 @@
+ 		
+ 		<ComponentGroup Id="ProductComponents" Directory="InstallFolder">
+ 			<!-- Files to install -->
+-			<Files Include="$(RepoRoot)_rc\avalonia\win-x64\OpenNetMeter.exe" />
++			<Files Include="$(RepoRoot)_rc\avalonia\win-$(sys.BUILDARCH)\OpenNetMeter.exe" />
+ 		</ComponentGroup>
+ 	</Fragment>
+ 
+diff --git a/README.de.md b/README.de.md
+index 58c837f..a00ba97 100644
+--- a/README.de.md
++++ b/README.de.md
+@@ -53,7 +53,7 @@ winget install --id 9NT6DDJJ8D4W --source msstore
+ 
+ > Dieses Installationsprogramm kann eine Windows-Sicherheitswarnung auslösen, weil es nicht codesigniert ist. Das ist kein Hinweis auf Schadsoftware. Ich habe derzeit kein Codesignaturzertifikat, und solche Zertifikate kosten Geld. Wenn Sie die Datei von der offiziellen GitHub-Release-Seite von OpenNetMeter heruntergeladen haben, können Sie unbesorgt fortfahren. Ist Smart App Control aktiviert, blockiert Windows den Start der unsignierten App; verwenden Sie dann die Version aus dem Microsoft Store.
+ 
+-1. Laden Sie die neueste .msi-Datei von der [Release-Seite](https://github.com/Ashfaaq18/OpenNetMeter/releases) herunter und führen Sie sie aus.
++1. Laden Sie die neueste .msi-Datei von der [Release-Seite](https://github.com/Ashfaaq18/OpenNetMeter/releases) herunter und führen Sie sie aus. Auf einem PC mit Windows on Arm nehmen Sie die Datei, die auf `-arm64.msi` endet.
+ 
+ > Kein .zip-Format und keine separate Installation der .NET-Laufzeit mehr nötig :)
+ 
+diff --git a/README.es.md b/README.es.md
+index 4f81433..329b918 100644
+--- a/README.es.md
++++ b/README.es.md
+@@ -53,7 +53,7 @@ winget install --id 9NT6DDJJ8D4W --source msstore
+ 
+ > Este instalador puede provocar una advertencia de seguridad de Windows porque no tiene firma de código. No es una señal de malware. Actualmente no tengo un certificado de firma de código, y esos certificados cuestan dinero. Si lo descargó de la página oficial de versiones de OpenNetMeter en GitHub, puede continuar con tranquilidad. Si Smart App Control está activado, Windows impide que se inicie la aplicación sin firmar; use en su lugar la versión de Microsoft Store.
+ 
+-1. Descargue el .msi más reciente de la [página de versiones](https://github.com/Ashfaaq18/OpenNetMeter/releases) y ejecútelo.
++1. Descargue el .msi más reciente de la [página de versiones](https://github.com/Ashfaaq18/OpenNetMeter/releases) y ejecútelo. En un PC con Windows on Arm, elija el que termina en `-arm64.msi`.
+ 
+ > Ya no hace falta el formato .zip ni instalar por separado el entorno de ejecución de .NET :)
+ 
+diff --git a/README.md b/README.md
+index 98abc2f..c55070b 100644
+--- a/README.md
++++ b/README.md
+@@ -51,7 +51,7 @@ winget install --id 9NT6DDJJ8D4W --source msstore
+ 
+ > This installer may trigger a Windows security warning because it is not code-signed. This is not a sign of malware. I do not currently have a code-signing certificate, and those cost money. If you downloaded this from the official OpenNetMeter GitHub release page, it is safe to continue. If Smart App Control is on, Windows blocks the unsigned app from starting; use the Microsoft Store version instead.
+ 
+-1. Download the latest .msi from the [releases page](https://github.com/Ashfaaq18/OpenNetMeter/releases) and run it.
++1. Download the latest .msi from the [releases page](https://github.com/Ashfaaq18/OpenNetMeter/releases) and run it. On a Windows on Arm PC, take the one that ends in `-arm64.msi`.
+ 
+ > no more .zip format and a separate .net runtime installation required :)
+ 
+diff --git a/README.zh-Hans.md b/README.zh-Hans.md
+index 88a35c4..946667a 100644
+--- a/README.zh-Hans.md
++++ b/README.zh-Hans.md
+@@ -53,7 +53,7 @@ winget install --id 9NT6DDJJ8D4W --source msstore
+ 
+ > 此安装程序没有代码签名，可能会触发 Windows 安全警告。这并不表示它是恶意软件。我目前没有代码签名证书，而这类证书需要花钱购买。如果您是从 OpenNetMeter 官方 GitHub 发布页面下载的，可以放心继续。如果开启了智能应用控制，Windows 会阻止未签名的应用启动；请改用 Microsoft Store 版本。
+ 
+-1. 从[发布页面](https://github.com/Ashfaaq18/OpenNetMeter/releases)下载最新的 .msi 并运行。
++1. 从[发布页面](https://github.com/Ashfaaq18/OpenNetMeter/releases)下载最新的 .msi 并运行。Windows on Arm 电脑请选择以 `-arm64.msi` 结尾的文件。
+ 
+ > 不再需要 .zip 压缩包，也不用单独安装 .NET 运行时 :)
+ 
+diff --git a/scripts/build-avalonia-msi.ps1 b/scripts/build-avalonia-msi.ps1
+index 9a8a15d..ec33711 100644
+--- a/scripts/build-avalonia-msi.ps1
++++ b/scripts/build-avalonia-msi.ps1
+@@ -1,7 +1,7 @@
+ param(
+     [ValidateSet("Release", "Debug")]
+     [string]$Configuration = "Release",
+-    [ValidateSet("win-x64")]
++    [ValidateSet("win-x64", "win-arm64")]
+     [string]$Runtime = "win-x64"
+ )
+ 
+@@ -12,8 +12,9 @@ Set-Location $repoRoot
+ 
+ # Without an explicit platform WiX builds an x86 package, which installs the 64-bit app into
+ # Program Files (x86) (Product.wxs uses ProgramFiles6432Folder, which follows the package platform).
+-$installerPlatforms = @{ "win-x64" = "x64" }
++$installerPlatforms = @{ "win-x64" = "x64"; "win-arm64" = "arm64" }
+ $installerPlatform = $installerPlatforms[$Runtime]
++$msiSuffix = if ($installerPlatform -eq "arm64") { "-arm64" } else { "" }
+ 
+ $propsPath = Join-Path $repoRoot "Directory.Build.props"
+ [xml]$propsXml = Get-Content $propsPath
+@@ -54,7 +55,7 @@ dotnet build ".\Installer\OpenNetMeter-Installer.wixproj" --configuration $Confi
+ 
+ # Only look in the platform folder: an older x86 build in Installer\bin\$Configuration is not cleaned
+ # by the platform-specific clean above and must not be picked up by mistake.
+-$msiPath = Join-Path $repoRoot "Installer\bin\$installerPlatform\$Configuration\en-us\$productName-$productVersion.msi"
++$msiPath = Join-Path $repoRoot "Installer\bin\$installerPlatform\$Configuration\en-us\$productName-$productVersion$msiSuffix.msi"
+ if (-not (Test-Path $msiPath)) {
+     throw "MSI build completed but the expected MSI file was not found: $msiPath"
+ }

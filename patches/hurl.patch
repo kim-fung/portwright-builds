@@ -1,0 +1,162 @@
+diff --git a/.github/workflows/release-snapshot.yaml b/.github/workflows/release-snapshot.yaml
+index c78871f..dd384ca 100644
+--- a/.github/workflows/release-snapshot.yaml
++++ b/.github/workflows/release-snapshot.yaml
+@@ -21,6 +21,11 @@ jobs:
+           dotnet-version: 11.0.x
+       - name: Build Hurl and its components
+         run: .\build.ps1
++      - name: Build the Arm64 installer
++        id: arm64
++        continue-on-error: true
++        timeout-minutes: 30
++        run: .\build.ps1 -Arch arm64
+       - name: Create GitHub snapshot release
+         shell: pwsh
+         run: |
+@@ -28,11 +33,13 @@ jobs:
+           $commitFull = '${{ github.sha }}'
+           $commitShort = '${{ github.sha }}'.Substring(0, 7)
+           $tag = "vSnapshot-$date-$commitShort"
+-          gh release create $tag './Utils/Hurl_Installer.exe' --title "snapshot-$date-$commitShort" --prerelease --generate-notes --target $commitFull
++          $files = @('./Utils/Hurl_Installer.exe')
++          if ('${{ steps.arm64.outcome }}' -eq 'success') { $files += './Utils/Hurl_Installer_arm64.exe' }
++          gh release create $tag $files --title "snapshot-$date-$commitShort" --prerelease --generate-notes --target $commitFull
+         env:
+           GH_TOKEN: ${{ github.token }}
+       - name: Upload artifact
+         uses: actions/upload-artifact@v7
+         with:
+           name: Hurl_Installer
+-          path: ./Utils/Hurl_Installer.exe
++          path: ./Utils/Hurl_Installer*.exe
+diff --git a/.github/workflows/release.yaml b/.github/workflows/release.yaml
+index 9763218..8694998 100644
+--- a/.github/workflows/release.yaml
++++ b/.github/workflows/release.yaml
+@@ -25,11 +25,18 @@ jobs:
+           dotnet-version: 11.0.x
+       - name: Build Hurl and its components
+         run: .\build.ps1
++      - name: Build the Arm64 installer
++        id: arm64
++        continue-on-error: true
++        timeout-minutes: 30
++        run: .\build.ps1 -Arch arm64
+       - name: Create Github Release
+         shell: pwsh
+         run: |
+           $commit = git rev-parse HEAD
+-          gh release create "$env:RELEASE_TAG" './Utils/Hurl_Installer.exe' --title "$env:RELEASE_TAG" --draft --latest --generate-notes --target $commit
++          $files = @('./Utils/Hurl_Installer.exe')
++          if ('${{ steps.arm64.outcome }}' -eq 'success') { $files += './Utils/Hurl_Installer_arm64.exe' }
++          gh release create "$env:RELEASE_TAG" $files --title "$env:RELEASE_TAG" --draft --latest --generate-notes --target $commit
+         env:
+           GH_TOKEN: ${{ secrets.GH_TOKEN }}
+           RELEASE_TAG: ${{ inputs.tag }}
+@@ -37,4 +44,4 @@ jobs:
+         uses: actions/upload-artifact@v7
+         with:
+           name: Hurl_Installer
+-          path: ./Utils/Hurl_Installer.exe
++          path: ./Utils/Hurl_Installer*.exe
+diff --git a/.gitignore b/.gitignore
+index c5d56e9..b559504 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -3,6 +3,7 @@ publish
+ solution-explorer
+ _dump
+ _publish
++_publish_arm64
+ _bin
+ *.exe
+ temp
+diff --git a/Utils/installer.iss b/Utils/installer.iss
+index 76ca140..8935004 100644
+--- a/Utils/installer.iss
++++ b/Utils/installer.iss
+@@ -8,6 +8,21 @@
+ 
+ #define AppDescription "Choose the browser on the click of a link"
+ 
++#ifndef Arch
++  #define Arch "x64"
++#endif
++#if Arch == "arm64"
++  #define Architectures "arm64"
++  #define InstallerName "Hurl_Installer_arm64"
++  #define NativeHostDir "..\target\aarch64-pc-windows-msvc\release"
++  #define PublishDir "..\_Publish_arm64"
++#else
++  #define Architectures "x64compatible"
++  #define InstallerName "Hurl_Installer"
++  #define NativeHostDir "..\target\release"
++  #define PublishDir "..\_Publish"
++#endif
++
+ 
+ [Setup]
+ AppId={{56C63D05-9D83-492A-ABDD-618FE36ACBFB}}
+@@ -31,10 +46,10 @@ PrivilegesRequired=admin
+ PrivilegesRequiredOverridesAllowed=dialog
+ 
+ OutputDir=.
+-OutputBaseFilename=Hurl_Installer
++OutputBaseFilename={#InstallerName}
+ 
+-ArchitecturesAllowed=x64compatible
+-ArchitecturesInstallIn64BitMode=x64compatible
++ArchitecturesAllowed={#Architectures}
++ArchitecturesInstallIn64BitMode={#Architectures}
+ Compression=lzma2
+ SolidCompression=yes
+ 
+@@ -50,8 +65,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
+ Name: "protocol"; Description: "{cm:CreateProtocol}"; GroupDescription: "{cm:OtherOptions}"; Flags: unchecked
+ 
+ [Files]
+-Source: "..\target\release\{#ExeNativeHost}"; DestDir: "{app}"; Flags: ignoreversion
+-Source: "..\_Publish\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs
++Source: "{#NativeHostDir}\{#ExeNativeHost}"; DestDir: "{app}"; Flags: ignoreversion
++Source: "{#PublishDir}\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs
+ Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+ Source: "..\Extensions\*"; Excludes: "package-lock.json,node_modules"; DestDir: "{app}\Extensions"; Flags: ignoreversion recursesubdirs
+ 
+diff --git a/build.ps1 b/build.ps1
+index 4d00a9d..3a5975e 100644
+--- a/build.ps1
++++ b/build.ps1
+@@ -1,14 +1,28 @@
+-$OUTPUT_PATH = "./_Publish"
++param(
++  [ValidateSet("x64", "arm64")]
++  [string]$Arch = "x64"
++)
++
++$OUTPUT_PATH = if ($Arch -eq "arm64") { "./_Publish_arm64" } else { "./_Publish" }
+ $INNO_SETUP_COMPILER = "C:/Program Files (x86)/Inno Setup 6/ISCC.exe"
+ 
+ Write-Output "Building NativeMessagingHost...."
+-cargo build --release --workspace
++if ($Arch -eq "arm64") {
++  rustup target add aarch64-pc-windows-msvc
++  cargo build --release --workspace --target aarch64-pc-windows-msvc
++}
++else {
++  cargo build --release --workspace
++}
++if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+ 
+ Write-Output "Building Hurl...."
+ dotnet restore
+ 
+ Write-Output "Building Hurl app...."
+-dotnet publish .\Source\Hurl.App\Hurl.App.csproj -c Release -r win-x64 -o $OUTPUT_PATH
++dotnet publish .\Source\Hurl.App\Hurl.App.csproj -c Release -r win-$Arch -o $OUTPUT_PATH
++if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+ 
+ Write-Output "Building Installer...."
+-& $INNO_SETUP_COMPILER ./Utils/installer.iss
++& $INNO_SETUP_COMPILER "/DArch=$Arch" ./Utils/installer.iss
++exit $LASTEXITCODE
