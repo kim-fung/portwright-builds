@@ -1,12 +1,17 @@
 # Builds Clementine's Windows installers for Arm64 and x64 from a pinned commit with the change in patches/ and the steps of its own workflow, which also run its tests. Then it installs each one and plays generated sound files. Publishes nothing.
 name: Clementine on Windows Arm64
 'on':
-  workflow_dispatch: null
+  workflow_dispatch:
+    inputs:
+      from:
+        description: Test the installers of this earlier run instead of building them
+        type: string
   push:
     paths:
     - .github/workflows/b8-clementine.yml
 permissions:
   contents: read
+  actions: read
 env:
   LANG: C.UTF-8
   # Crash reporting, in the macOS, Windows, deb and RPM builds: the
@@ -20,6 +25,7 @@ env:
 jobs:
   build_mingw:
     name: Build Windows Installer
+    if: ${{ !inputs.from }}
     runs-on: windows-latest
     outputs:
       signing-policy: ${{ steps.signing.outputs.policy }}
@@ -618,6 +624,7 @@ jobs:
 
   build_mingw_arm64:
     name: Build Windows Arm64 Installer
+    if: ${{ !inputs.from }}
     runs-on: windows-11-arm
     # A release doesn't wait longer for this build, or fail with it: it's
     # published without the Arm64 installer.
@@ -664,15 +671,8 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: installer
-      - name: Install the released x64 version 1.4.12 first
-        if: matrix.arch == 'arm64'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download 1.4.12 -R clementine-player/Clementine -p 'ClementineSetup-*.exe' -D released
-          Get-ChildItem released, installer | ForEach-Object { '{0} {1}' -f $_.Name, $_.Length }
-          Start-Process -Wait (Get-Item released/*.exe).FullName /S
-          Get-ChildItem "$env:ProgramFiles\Clementine" | Measure-Object | ForEach-Object Count
+          run-id: ${{ inputs.from || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Install it and start it
         uses: ./pw-tools/start-test
         with:
@@ -696,6 +696,32 @@ jobs:
           Get-Process clementine* -ErrorAction Ignore | Stop-Process -Force
           python -m pip install -q numpy
           python pw-tools/scripts/clementine/play.py "$env:ProgramFiles\Clementine\clementine.exe" results
+      - name: Install the released x64 version 1.4.12, then the Arm64 version over it
+        if: matrix.arch == 'arm64' && !cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $app = "$env:ProgramFiles\Clementine"
+          Get-Process clementine* -ErrorAction Ignore | Stop-Process -Force
+          Start-Process -Wait "$app\Uninstall.exe" /S; Start-Sleep 20
+          if (Test-Path "$app\clementine.exe") { throw 'The app is still there' }
+          gh release download 1.4.12 -R clementine-player/Clementine -p 'ClementineSetup-*.exe' -D released
+          Get-ChildItem released, installer | ForEach-Object { '{0} {1}' -f $_.Name, $_.Length }
+          Start-Process -Wait (Get-Item released/*.exe).FullName /S
+          python -m portwright inspect "$app\clementine.exe" | Select-String '  x64  main'
+          python -m pip install -q pywinauto pillow
+          python pw-tools/scripts/clementine/upgrade.py (Get-Item installer/*.exe).FullName results
+          if ($LASTEXITCODE) { exit 1 }
+          Start-Sleep 5
+          Get-ChildItem $app -Recurse -File | ForEach-Object { '{0} {1}' -f $_.FullName.Substring("$app\".Length), $_.Length } | Set-Content after.txt
+          $new = Get-Content after.txt; $clean = Get-Content files-arm64.txt
+          Compare-Object $clean $new | Format-Table | Out-String
+          if (Compare-Object $clean $new) { throw 'The files are not the same as on a clean PC' }
+          'The same files as on a clean PC'
+          $p = Start-Process "$app\clementine.exe" -PassThru; Start-Sleep 20
+          $p.Refresh(); if ($p.HasExited) { throw 'Clementine has ended' }
+          "Clementine runs, window: $($p.MainWindowTitle)"
+          Stop-Process $p
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -707,6 +733,7 @@ jobs:
   compare:
     name: Compare Arm64 with x64
     needs: use
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
