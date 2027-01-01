@@ -65,6 +65,28 @@ index 14778032a..e19371aed 100644
  
        # Build the whole project with Ninja (which is spawn by CMake).
        - name: Build
+diff --git a/cmake/Findsodium.cmake b/cmake/Findsodium.cmake
+index 0528287a1..f980b7cc6 100644
+--- a/cmake/Findsodium.cmake
++++ b/cmake/Findsodium.cmake
+@@ -78,6 +78,8 @@ elseif (WIN32)
+       #error ARCH_VALUE x86_32
+       #elif defined _M_X64
+       #error ARCH_VALUE x86_64
++      #elif defined _M_ARM64
++      #error ARCH_VALUE arm64
+       #endif
+       #error ARCH_VALUE unknown
+       ]=])
+@@ -91,6 +93,8 @@ elseif (WIN32)
+       string(APPEND _PLATFORM_PATH "Win32")
+     elseif(_TARGET_ARCH STREQUAL "x86_64")
+       string(APPEND _PLATFORM_PATH "x64")
++    elseif(_TARGET_ARCH STREQUAL "arm64")
++      string(APPEND _PLATFORM_PATH "ARM64")
+     else()
+       message(FATAL_ERROR "the ${_TARGET_ARCH} architecture is not supported by Findsodium.cmake.")
+     endif()
 diff --git a/docs/creating_release.md b/docs/creating_release.md
 index e7e62aadd..d9e7e27c9 100644
 --- a/docs/creating_release.md

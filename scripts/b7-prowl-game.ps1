@@ -7,7 +7,9 @@ New-Item -ItemType Directory "$project\Assets" -Force | Out-Null
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 function Save-Picture($name) {
   # GitHub's machine opens its own windows over the app.
-  Get-Process wsl, WindowsTerminal, WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore; Start-Sleep 3
+  # On x64 the machine's own agent runs in Windows Terminal, so it stays there.
+  $close = 'wsl', 'WWAHost', 'UserOOBEBroker', 'CloudExperienceHost*'; if ($Arch -eq 'arm64') { $close += 'WindowsTerminal' }
+  Get-Process $close -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore; Start-Sleep 3
   $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $b = [Drawing.Bitmap]::new($s.Width, $s.Height); $g = [Drawing.Graphics]::FromImage($b)
   $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$results\$name.png"); $g.Dispose(); $b.Dispose()
 }
