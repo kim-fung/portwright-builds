@@ -1,5 +1,5 @@
 diff --git a/.github/workflows/rssguard.yml b/.github/workflows/rssguard.yml
-index c713b2d..ef1d09f 100644
+index c713b2d..99eb167 100644
 --- a/.github/workflows/rssguard.yml
 +++ b/.github/workflows/rssguard.yml
 @@ -149,6 +149,7 @@ jobs:
@@ -22,7 +22,15 @@ index c713b2d..ef1d09f 100644
          exclude:
            - os: macos-15
              use_qt5: "ON"
-@@ -284,7 +290,7 @@ jobs:
+@@ -226,6 +232,7 @@ jobs:
+           cache-dependency-path: resources/scripts/standalone/article-extractor/go.sum
+ 
+       - name: Prepare environment and compile application
++        timeout-minutes: ${{ matrix.os == 'windows-11-arm' && 90 || 360 }}
+         run: ${{ matrix.script_name }} "${{ matrix.os }}" "${{ matrix.use_qt5 }}" "${{ matrix.webengine_viewer }}"
+         env:
+           MACOS_ARCHITECTURE: ${{ matrix.architecture }}
+@@ -284,7 +291,7 @@ jobs:
            }
  
        - name: Package Windows application
@@ -31,7 +39,7 @@ index c713b2d..ef1d09f 100644
          run: .\resources\scripts\github-actions\package-windows.ps1 "${{ matrix.os }}" "${{ matrix.use_qt5 }}" "${{ matrix.webengine_viewer }}"
  
        - name: Upload unsigned Windows installer
-@@ -344,7 +350,7 @@ jobs:
+@@ -344,7 +351,7 @@ jobs:
          run: ctest --test-dir ./rssguard-build --label-regex benchmark --verbose --no-tests=error
  
        - name: Validate Windows packages
