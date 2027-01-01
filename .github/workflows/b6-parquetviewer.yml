@@ -76,7 +76,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-11-arm, windows-latest]
+        include:
+        - { os: windows-11-arm, arch: arm64, name: tests arm64 }
+        - { os: windows-11-arm, arch: x64, name: tests x64 on the Arm64 machine without the change }
+        - { os: windows-latest, arch: x64, name: tests x64 }
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -90,15 +94,29 @@ jobs:
         persist-credentials: false
         path: pw
     - name: Apply the patch
+      if: matrix.name != 'tests x64 on the Arm64 machine without the change'
       shell: bash
       run: git apply --verbose pw/patches/parquetviewer.patch
+    - name: Show the error that the statistics code hides
+      shell: pwsh
+      run: |-
+        $f = 'src/ParquetViewer/Analytics/AmplitudeEvent.cs'
+        $t = [IO.File]::ReadAllText((Get-Item $f).FullName)
+        $n = $t.Replace('catch { /* Analytics', 'catch (Exception hidden) { Console.WriteLine("HIDDEN " + hidden); /* Analytics')
+        if ($n -eq $t) { throw 'Nothing replaced' }
+        [IO.File]::WriteAllText((Get-Item $f).FullName, $n)
+        'Registry:'; Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.parquet' -ErrorAction SilentlyContinue; Test-Path HKCU:\Software\Classes
     - uses: actions/setup-dotnet@v5
       with:
+        architecture: ${{ matrix.arch }}
         dotnet-version: |
           8.0.x
           10.0.x
     - name: Tests, with the DuckDB library for this processor
-      run: dotnet test src/ParquetViewer.sln -p:PlatformTarget=AnyCPU --logger "console;verbosity=normal"
+      shell: pwsh
+      run: |-
+        dotnet --info | Select-String 'Architecture|RID'
+        dotnet test src/ParquetViewer.sln ${{ matrix.name != 'tests x64 on the Arm64 machine without the change' && '-p:PlatformTarget=AnyCPU' || '' }} --logger "console;verbosity=normal"
   start:
     needs: build
     strategy:
@@ -132,7 +150,12 @@ jobs:
         dotnet-version: 10.0.x
     - name: The file to open
       shell: pwsh
-      run: Copy-Item (Get-ChildItem source/src/ParquetViewer.Tests/Data -Recurse -Filter DECIMALS_AND_BOOLS_TEST.parquet)[0].FullName C:\test.parquet
+      run: |-
+        $data = 'source/src/ParquetViewer.Tests/Data'
+        Copy-Item (Get-ChildItem $data -Recurse -Filter DECIMALS_AND_BOOLS_TEST.parquet)[0].FullName C:\test.parquet
+        Copy-Item (Get-ChildItem $data -Recurse -Filter LIST_WITHOUT_REPEATED_CHILD_TEST.parquet)[0].FullName C:\duck.parquet
+        New-Item HKCU:\ParquetViewer -Force | Out-Null
+        Set-ItemProperty HKCU:\ParquetViewer AlwaysSelectAllFields True
     - uses: ./pw/start-test
       with:
         path: build/${{ matrix.file }}
@@ -142,8 +165,19 @@ jobs:
         expect: ${{ matrix.arch }}
         script: |-
           Start-Sleep 10
-          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-          $root = [Windows.Automation.AutomationElement]::RootElement
-          $isApp = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$env:APP_PROCESS_ID)
-          foreach ($w in $root.FindAll('Children', $isApp)) { "Window: $($w.Current.Name)"; foreach ($e in @($w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)) | Select-Object -First 90) { if ($e.Current.Name) { "  $($e.Current.ControlType.ProgrammaticName) $($e.Current.Name)" } } }
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
+          function Picture($name) { $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = [Drawing.Bitmap]::new($b.Width, $b.Height); [Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save("$env:RESULTS\$name.png") }
+          function Elements($id) { $c = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$id); foreach ($w in [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $c)) { $w; $w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) } }
+          function Show($id) { $n = 0; foreach ($e in Elements $id) { $v = $null; $text = if ($e.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$v)) { $v.Current.Value }; if (($e.Current.Name -or $text) -and $n++ -lt 70) { "  $($e.Current.ControlType.ProgrammaticName.Substring(12)) | $($e.Current.Name) | $text" } } }
+          function Machine($file) { $b = [IO.File]::ReadAllBytes($file); '{0:X4}' -f [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4) }
+          Picture rows
+          'The opened file:'; Show $env:APP_PROCESS_ID
+          if ('${{ matrix.file }}' -like '*SelfContained*') {
+            'A file that Parquet.NET refuses, so DuckDB has to read it:'
+            $p = Start-Process $env:APP_PATH C:\duck.parquet -PassThru; Start-Sleep 15
+            Show $p.Id; Picture duckdb; $p.Refresh()
+            $duck = @($p.Modules | Where-Object ModuleName -like '*duckdb*'); $duck | ForEach-Object { "$(Machine $_.FileName) $($_.FileName)" }
+            Stop-Process $p
+            if (-not $duck) { throw 'DuckDB was not loaded' }
+          }
         artifact: parquetviewer-${{ matrix.name }}
