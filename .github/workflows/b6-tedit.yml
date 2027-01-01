@@ -215,11 +215,14 @@ jobs:
           function Picture($name) { $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $p = [Drawing.Bitmap]::new($s.Width, $s.Height); $g = [Drawing.Graphics]::FromImage($p); $g.CopyFromScreen($s.Location, [Drawing.Point]::Empty, $s.Size); $p.Save("$env:RESULTS\$name.png") }
           function Title { (Get-Process -Id $env:APP_PROCESS_ID).MainWindowTitle }
           # The Arm64 machine keeps opening a question about WSL, which takes the keys.
-          function CloseWsl { Get-Process wsl, wslhost, WindowsTerminal, OpenConsole -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 1 }
-          function Keys($keys) { CloseWsl; [void](New-Object -ComObject WScript.Shell).AppActivate([int]$env:APP_PROCESS_ID); Start-Sleep 1; [Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep 3 }
+          $null = Start-ThreadJob { while ($true) { Get-Process wsl, wslhost, WindowsTerminal, OpenConsole -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 300 } }
+          Add-Type -Namespace Win -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);'
+          # TEdit takes shortcuts only when the map has the focus, so click on its sky first.
+          function ClickMap { [void][Win.Mouse]::SetCursorPos(200, 300); [Win.Mouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [Win.Mouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 1 }
+          function Keys($keys) { [void](New-Object -ComObject WScript.Shell).AppActivate([int]$env:APP_PROCESS_ID); Start-Sleep 1; ClickMap; [Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep 3 }
           function WaitForSave($old) { for ($i = 0; $i -lt 60; $i++) { Start-Sleep 2; $new = Get-Item C:\test.wld; if ($new.LastWriteTimeUtc -ne $old.LastWriteTimeUtc) { Start-Sleep 3; break } }; Get-Item C:\test.wld }
           for ($i = 0; $i -lt 60 -and (Title) -notlike '*test.wld*'; $i++) { Start-Sleep 2 }
-          "Title: $(Title)"; Start-Sleep 15; CloseWsl; Picture 'map'
+          "Title: $(Title)"; Start-Sleep 15; Picture 'map'
           $loaded = (Title) -like '*test.wld*'
           $before = Get-Item C:\test.wld; "World before: $($before.Length) bytes, $($before.LastWriteTimeUtc.ToString('o'))"
           for ($i = 0; $i -lt 4 -and (Title) -notlike '*test.wld`*'; $i++) { Keys '^a'; Keys '{DEL}'; Start-Sleep 20 }; "Title: $(Title)"; Picture 'deleted'

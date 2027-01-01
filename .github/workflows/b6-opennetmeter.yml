@@ -53,6 +53,9 @@ jobs:
       shell: pwsh
       run: |
         powershell -ExecutionPolicy Bypass -File .\scripts\build-avalonia-msi.ps1 -Runtime win-arm64 -Configuration Release
+    - name: The cleanup is skipped when the Arm64 MSI was built
+      if: steps.arm64_msi.outcome != 'success'
+      run: exit 1
     - uses: actions/setup-node@v4
       with:
         node-version: 24
@@ -104,6 +107,73 @@ jobs:
       run: |
         $env:ARTIFACTS
         if ($env:ARTIFACTS -ne 'x64.msi') { throw 'Only the x64 MSI should be released' }
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: Ashfaaq18/OpenNetMeter
+        ref: cd9d5b260b36bb6d1fc49654a9e5363cbf4d30e7
+        persist-credentials: false
+        path: source
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Take the cleanup step, and make a fake gh and release lists for it
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        git -C source apply ../pw/patches/opennetmeter.patch
+        if ($LASTEXITCODE) { throw 'patch' }
+        python -m pip install -q pyyaml
+        @'
+        import copy, json, subprocess, yaml
+        steps = yaml.safe_load(open('source/.github/workflows/dotnet.yml', encoding='utf-8-sig'))['jobs']['draft-msi']['steps']
+        names = [s['name'] for s in steps]; i = names.index('Remove an older Arm64 MSI from the draft')
+        assert names[i - 1].startswith('Create or Update Draft') and steps[i]['if'] == "steps.arm64_msi.outcome != 'success'"
+        open('cleanup.ps1', 'w').write("$ErrorActionPreference = 'stop'\n" + steps[i]['run'])
+        real = json.loads(subprocess.run(['gh', 'api', 'repos/Ashfaaq18/OpenNetMeter/releases'], capture_output=True, check=True).stdout)
+        def release(draft, tag, files):
+            r = copy.deepcopy(real[0]); r.update(draft=draft, tag_name=tag); a = r['assets'][0]
+            r['assets'] = [dict(a, id=n, name=name) for n, name in files]; return r
+        x64 = (1, 'OpenNetMeter-0.18.0.msi')
+        others = [release(True, 'another-draft', [(4, 'OpenNetMeter-arm64-0.18.0.msi')]), release(False, 'v0.18.0', [(5, 'OpenNetMeter-arm64-0.18.0.msi')])]
+        json.dump([release(True, 'opennetmeter-draft', [x64, (2, 'OpenNetMeter-arm64-0.17.0.msi'), (3, 'OpenNetMeter-arm64-0.18.0.msi')])] + others + real, open('two.json', 'w'))
+        json.dump([release(True, 'opennetmeter-draft', [x64])] + others + real, open('none.json', 'w'))
+        '@ | python -
+        if ($LASTEXITCODE) { throw 'lists' }
+        New-Item -ItemType Directory fake | Out-Null
+        @'
+        using System; using System.Diagnostics; using System.IO;
+        static class P { static int Main(string[] a) {
+          string list = Environment.GetEnvironmentVariable("FAKE_LIST");
+          if (a.Length == 4 && a[1] == "-X" && a[2] == "DELETE") { File.AppendAllText("deleted.txt", a[3] + "\n"); return 0; }
+          if (a.Length != 4 || a[0] != "api" || a[1] != "repos/owner/repo/releases" || a[2] != "--jq" || !File.Exists(list)) { Console.Error.WriteLine("fake gh: " + string.Join(" | ", a)); return 1; }
+          File.WriteAllText("filter.jq", a[3]);
+          var s = new ProcessStartInfo("jq", "-r -f filter.jq " + list); s.UseShellExecute = false;
+          var p = Process.Start(s); p.WaitForExit(); return p.ExitCode; } }
+        '@ | Set-Content fake.cs
+        powershell -NoProfile -Command "Add-Type -TypeDefinition (Get-Content fake.cs -Raw) -OutputType ConsoleApplication -OutputAssembly fake/gh.exe"
+        if (!(Test-Path fake/gh.exe)) { throw 'fake gh' }
+    - name: Remove an older Arm64 MSI from the draft, with the fake gh
+      id: cleanup
+      if: steps.arm64_msi.outcome != 'success'
+      shell: pwsh
+      env:
+        GITHUB_REPOSITORY: owner/repo
+      run: |
+        $env:GITHUB_REPOSITORY = 'owner/repo'; $env:PATH = "$PWD\fake;$env:PATH"; (Get-Command gh).Source
+        if ((Get-Command gh).Source -ne "$PWD\fake\gh.exe") { throw 'This is not the fake gh' }
+        function Deleted($list) { Remove-Item deleted.txt -ErrorAction SilentlyContinue; $env:FAKE_LIST = $list; pwsh -NoProfile -File cleanup.ps1 | Out-Host; "exit $LASTEXITCODE"; if (Test-Path deleted.txt) { Get-Content deleted.txt } }
+        $two = (Deleted 'two.json') -join ','; "Two old Arm64 files: $two"
+        $none = (Deleted 'none.json') -join ','; "No Arm64 file: $none"
+        $broken = (Deleted 'missing.json') -join ','; "List can't be read: $broken"
+        if ($two -ne 'exit 0,repos/owner/repo/releases/assets/2,repos/owner/repo/releases/assets/3') { throw 'Wrong files deleted' }
+        if ($none -ne 'exit 0') { throw 'Nothing should be deleted' }
+        if ($broken -ne 'exit 1') { throw 'An unreadable list has to fail' }
+        exit 0
+    - name: The cleanup ran
+      if: steps.cleanup.outcome != 'success'
+      run: exit 1
   tests:
     runs-on: windows-11-arm
     timeout-minutes: 45
@@ -157,10 +227,27 @@ jobs:
         $p = Start-Process msiexec '/i old.msi /qn /norestart' -Wait -PassThru; "Exit code $($p.ExitCode)"
         function Installed($when) { foreach ($f in Get-ChildItem 'C:\Program Files\OpenNetMeter', 'C:\Program Files (x86)\OpenNetMeter' -Recurse -Filter *.exe -ErrorAction SilentlyContinue) { $b = [IO.File]::ReadAllBytes($f.FullName); '{0} {1}: {2:X4}' -f $when, $f.FullName, [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4) } }
         Installed 'Before'
+        # Use the old app first, so that its real data exists. The renamed curl keeps this download apart from the later one.
+        $data = "$env:LOCALAPPDATA\OpenNetMeter"
+        'import sqlite3,os,sys' , 'c=sqlite3.connect(os.path.join(os.environ["LOCALAPPDATA"],"OpenNetMeter","OpenNetMeter.sqlite"))' , 'print(c.execute("select coalesce(sum(x.DataReceived),0) from ProcessDate x join Process p on p.ID=x.ProcessID where lower(p.Name) like ?",("%seed-download%",)).fetchone()[0])' | Set-Content C:\seed.py
+        Copy-Item C:\Windows\System32\curl.exe seed-download.exe
+        Start-Process 'C:\Program Files\OpenNetMeter\OpenNetMeter.exe'; Start-Sleep 40
+        ./seed-download.exe -s -L -o seed.bin https://github.com/git-for-windows/git/releases/download/v2.47.1.windows.1/MinGit-2.47.1-64-bit.zip
+        Start-Sleep 30
+        Stop-Process -Name OpenNetMeter -Force; Start-Sleep 3
+        $seed = [long](python C:\seed.py); "The old x64 app counted $seed bytes"
+        'keep me' | Set-Content "$data\marker.txt"
+        $filesBefore = Get-ChildItem $data -Recurse -File | Get-FileHash; $filesBefore | Format-Table Hash, Path -AutoSize | Out-String -Width 200
         $msi = (Get-Item build/*-arm64-*.msi).FullName
         $p = Start-Process msiexec "/i `"$msi`" /qn /norestart /l*v upgrade.log" -Wait -PassThru; "Exit code $($p.ExitCode)"
         Installed 'After'
         if ($p.ExitCode) { Get-Content upgrade.log -Tail 60; exit 1 }
+        $filesAfter = Get-ChildItem $data -Recurse -File -ErrorAction SilentlyContinue | Get-FileHash
+        "Data files before: $(@($filesBefore).Count), after: $(@($filesAfter).Count)"
+        $lost = @($filesBefore | Where-Object { $b = $_; !($filesAfter | Where-Object { $_.Path -eq $b.Path -and $_.Hash -eq $b.Hash }) }); "Lost or changed: $($lost.Path)"
+        if ($lost.Count) { throw 'The update changed the data' }
+        if ($seed -lt 30000000) { throw 'The old app did not count the download' }
+        "SEED=$seed" >> $env:GITHUB_ENV
     - uses: ./pw/start-test
       with:
         path: ${{ matrix.upgrade == 'true' && 'C:\Program Files\OpenNetMeter\OpenNetMeter.exe' || format('build/{0}', matrix.file) }}
@@ -176,6 +263,10 @@ jobs:
           'import sqlite3,os,sys,shutil' , 'd=os.path.join(os.environ["LOCALAPPDATA"],"OpenNetMeter"); print(os.listdir(d))' , 'c=sqlite3.connect(os.path.join(d,"OpenNetMeter.sqlite"))' , 'r=c.execute("select p.Name,sum(x.DataReceived),sum(x.DataSent) from ProcessDate x join Process p on p.ID=x.ProcessID group by 1 order by 2 desc limit 12").fetchall()' , 'print(*r,sep="\n")' , 'g=sum(a[1] for a in r if "curl" in a[0].lower()); print("curl received",g); sys.exit(g<30000000)' | Set-Content query.py
           python query.py
           if ($LASTEXITCODE) { throw 'The download was not counted' }
+          if ($env:SEED) {
+            $now = [long](python C:\seed.py); "From the old x64 app: $env:SEED bytes, in the new app's database: $now bytes, marker: $(Get-Content "$env:LOCALAPPDATA\OpenNetMeter\marker.txt")"
+            if ($now -lt [long]$env:SEED) { throw 'The old data is gone' }
+          }
           $entries = @(Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue | Where-Object DisplayName -like 'OpenNetMeter*'); $entries | Format-Table DisplayName, DisplayVersion
           if ($entries.Count -ne 1) { throw "$($entries.Count) entries in the list of installed apps" }
         artifact: opennetmeter-${{ matrix.name }}

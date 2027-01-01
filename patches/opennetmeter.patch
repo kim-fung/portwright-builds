@@ -1,5 +1,5 @@
 diff --git a/.github/workflows/dotnet.yml b/.github/workflows/dotnet.yml
-index 283a9ce..c13c79d 100644
+index 283a9ce..4ef5dae 100644
 --- a/.github/workflows/dotnet.yml
 +++ b/.github/workflows/dotnet.yml
 @@ -73,6 +73,15 @@ jobs:
@@ -18,12 +18,26 @@ index 283a9ce..c13c79d 100644
        - name: Create or Update Draft Release and Upload MSI
          uses: ncipollo/release-action@v1
          with:
-@@ -82,7 +91,7 @@ jobs:
+@@ -82,7 +91,21 @@ jobs:
            draft: true
            allowUpdates: true
            bodyFile: release-notes.md
 -          artifacts: ${{ steps.find_msi.outputs.msi_path }}
 +          artifacts: ${{ steps.find_msi.outputs.msi_path }}${{ steps.arm64_msi.outcome == 'success' && ',Installer/bin/arm64/Release/en-us/*-arm64-*.msi' || '' }}
++
++      # An Arm64 MSI from an earlier run must not stay in the draft.
++      - name: Remove an older Arm64 MSI from the draft
++        if: steps.arm64_msi.outcome != 'success'
++        shell: pwsh
++        env:
++          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
++        run: |
++          $ids = gh api "repos/$env:GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft and .tag_name == "opennetmeter-draft") | .assets[] | select(.name | contains("-arm64-")) | .id'
++          if ($LASTEXITCODE -ne 0) { throw 'Could not read the draft.' }
++          foreach ($id in $ids) {
++            gh api -X DELETE "repos/$env:GITHUB_REPOSITORY/releases/assets/$id"
++            if ($LASTEXITCODE -ne 0) { throw 'Could not delete the older Arm64 MSI.' }
++          }
  
        - name: Echo MSI path
          shell: pwsh
@@ -126,7 +140,7 @@ index 7fa3521..2022157 100644
  }
  
 diff --git a/README.de.md b/README.de.md
-index 58c837f..397b004 100644
+index 58c837f..e023a98 100644
 --- a/README.de.md
 +++ b/README.de.md
 @@ -53,7 +53,7 @@ winget install --id 9NT6DDJJ8D4W --source msstore
@@ -134,7 +148,7 @@ index 58c837f..397b004 100644
  > Dieses Installationsprogramm kann eine Windows-Sicherheitswarnung auslösen, weil es nicht codesigniert ist. Das ist kein Hinweis auf Schadsoftware. Ich habe derzeit kein Codesignaturzertifikat, und solche Zertifikate kosten Geld. Wenn Sie die Datei von der offiziellen GitHub-Release-Seite von OpenNetMeter heruntergeladen haben, können Sie unbesorgt fortfahren. Ist Smart App Control aktiviert, blockiert Windows den Start der unsignierten App; verwenden Sie dann die Version aus dem Microsoft Store.
  
 -1. Laden Sie die neueste .msi-Datei von der [Release-Seite](https://github.com/Ashfaaq18/OpenNetMeter/releases) herunter und führen Sie sie aus.
-+1. Laden Sie die neueste .msi-Datei von der [Release-Seite](https://github.com/Ashfaaq18/OpenNetMeter/releases) herunter und führen Sie sie aus. Auf einem PC mit Windows on Arm nehmen Sie die Datei mit `arm64` im Namen.
++1. Laden Sie die neueste .msi-Datei von der [Release-Seite](https://github.com/Ashfaaq18/OpenNetMeter/releases) herunter und führen Sie sie aus. Auf einem PC mit Windows on Arm wählen Sie die Datei mit `arm64` im Namen.
  
  > Kein .zip-Format und keine separate Installation der .NET-Laufzeit mehr nötig :)
  
