@@ -127,6 +127,8 @@ jobs:
           repository: artempyanykh/marksman
           ref: ${{ env.COMMIT }}
           persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
       - uses: actions/checkout@v7
         with:
           persist-credentials: false

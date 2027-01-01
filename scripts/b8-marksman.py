@@ -109,7 +109,7 @@ answers['exit code'] = p.wait(timeout=60)
 
 text = json.dumps(answers, ensure_ascii=False, indent=1, sort_keys=True)
 version = (answers['initialize'].get('serverInfo') or {}).get('version')
-text = re.sub(re.escape(notes.as_uri()), 'NOTES', text, flags=re.I)
+text = re.sub(r'file:///[^"]*?/notes(?=["/])', 'NOTES', text)
 result.write_text(text, encoding='utf-8')
 print(text)
 print('Version:', version)
