@@ -52,6 +52,36 @@ jobs:
         path: sioyek-release-windows.zip
         retention-days: 5
         if-no-files-found: error
+    - name: Start it without a software OpenGL
+      timeout-minutes: 5
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory nogl\results -Force | Out-Null
+        Expand-Archive sioyek-release-windows.zip nogl\app
+        Set-Location nogl
+        Add-Type -AssemblyName System.Drawing
+        Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);'
+        function Save-Picture($app, $name) {
+          Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost*, wsl -ErrorAction SilentlyContinue | Stop-Process -Force
+          $app.Refresh(); $null = [W.K]::SetWindowPos($app.MainWindowHandle, [IntPtr]-1, 0, 0, 1020, 740, 0x40); Start-Sleep 3
+          $b = [Drawing.Bitmap]::new(1024, 768); $g = [Drawing.Graphics]::FromImage($b)
+          $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\results\$name.png"); $g.Dispose(); $b.Dispose()
+        }
+        # What someone sees on a PC without an OpenGL driver. Only reported, never a failure.
+        Get-CimInstance Win32_VideoController | ForEach-Object { "Graphics: $($_.Name)" }
+        "opengl32sw.dll in the package: $([bool](Get-ChildItem app -Recurse -Filter opengl32sw.dll))"
+        $app = Start-Process (Get-ChildItem app -Recurse -Filter sioyek.exe).FullName -ArgumentList "`"$PWD\..\tutorial.pdf`"" -PassThru -RedirectStandardError results\error.txt -RedirectStandardOutput results\out.txt
+        $null = $app.Handle
+        Start-Sleep 30
+        $app.Refresh()
+        if ($app.HasExited) { "Ended by itself: yes, code $($app.ExitCode) (0x$('{0:X8}' -f $app.ExitCode))" } else { "Ended by itself: no. Window: '$($app.MainWindowTitle)', responding: $($app.Responding)" }
+        Save-Picture $app 'without-opengl'
+        if (!$app.HasExited) { Stop-Process $app -Force }
+        Get-Content results\error.txt | Select-Object -First 40
+        Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error' } -MaxEvents 3 -ErrorAction SilentlyContinue | ForEach-Object { $_.Message }
+        Start-Sleep 2
+        Remove-Item "$env:APPDATA\sioyek" -Recurse -Force -ErrorAction SilentlyContinue
+        exit 0
     - name: Unpack, and add a software OpenGL for the test
       shell: pwsh
       run: |
@@ -141,6 +171,7 @@ jobs:
         path: |
           results
           files.txt
+          nogl/results
         retention-days: 5
   build-arm64:
     name: Build and test (arm64)
@@ -192,6 +223,36 @@ jobs:
         python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
         python -m portwright inspect sioyek-release-windows-arm.zip
         if ($LASTEXITCODE) { exit 1 }
+    - name: Start it without a software OpenGL
+      timeout-minutes: 5
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory nogl\results -Force | Out-Null
+        Expand-Archive sioyek-release-windows-arm.zip nogl\app
+        Set-Location nogl
+        Add-Type -AssemblyName System.Drawing
+        Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);'
+        function Save-Picture($app, $name) {
+          Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost*, wsl -ErrorAction SilentlyContinue | Stop-Process -Force
+          $app.Refresh(); $null = [W.K]::SetWindowPos($app.MainWindowHandle, [IntPtr]-1, 0, 0, 1020, 740, 0x40); Start-Sleep 3
+          $b = [Drawing.Bitmap]::new(1024, 768); $g = [Drawing.Graphics]::FromImage($b)
+          $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\results\$name.png"); $g.Dispose(); $b.Dispose()
+        }
+        # What someone sees on a PC without an OpenGL driver. Only reported, never a failure.
+        Get-CimInstance Win32_VideoController | ForEach-Object { "Graphics: $($_.Name)" }
+        "opengl32sw.dll in the package: $([bool](Get-ChildItem app -Recurse -Filter opengl32sw.dll))"
+        $app = Start-Process (Get-ChildItem app -Recurse -Filter sioyek.exe).FullName -ArgumentList "`"$PWD\..\tutorial.pdf`"" -PassThru -RedirectStandardError results\error.txt -RedirectStandardOutput results\out.txt
+        $null = $app.Handle
+        Start-Sleep 30
+        $app.Refresh()
+        if ($app.HasExited) { "Ended by itself: yes, code $($app.ExitCode) (0x$('{0:X8}' -f $app.ExitCode))" } else { "Ended by itself: no. Window: '$($app.MainWindowTitle)', responding: $($app.Responding)" }
+        Save-Picture $app 'without-opengl'
+        if (!$app.HasExited) { Stop-Process $app -Force }
+        Get-Content results\error.txt | Select-Object -First 40
+        Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error' } -MaxEvents 3 -ErrorAction SilentlyContinue | ForEach-Object { $_.Message }
+        Start-Sleep 2
+        Remove-Item "$env:APPDATA\sioyek" -Recurse -Force -ErrorAction SilentlyContinue
+        exit 0
     - name: Unpack, and add a software OpenGL for the test
       shell: pwsh
       run: |
@@ -281,6 +342,7 @@ jobs:
         path: |
           results
           files.txt
+          nogl/results
         retention-days: 5
   compare:
     name: Compare Arm64 with x64

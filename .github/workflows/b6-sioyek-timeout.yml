@@ -41,7 +41,6 @@ jobs:
   all-fine-build-windows:
     name: all-fine-build-windows${{ matrix.suffix }}
     strategy:
-      fail-fast: false
       matrix:
         include:
         - arch: x64
@@ -74,7 +73,7 @@ jobs:
     - all-fine-build-mac-arm
     - all-fine-build-linux
     - all-fine-build-windows
-    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.all-fine-build-mac.result == 'success' && needs.all-fine-build-mac-arm.result == 'success' && needs.all-fine-build-linux.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.all-fine-build-windows.result) }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     outputs:
       released: ${{ steps.r.outputs.released }}
     steps:
@@ -151,7 +150,6 @@ jobs:
   arm-failed-build-windows:
     name: arm-failed-build-windows${{ matrix.suffix }}
     strategy:
-      fail-fast: false
       matrix:
         include:
         - arch: x64
@@ -184,7 +182,7 @@ jobs:
     - arm-failed-build-mac-arm
     - arm-failed-build-linux
     - arm-failed-build-windows
-    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.arm-failed-build-mac.result == 'success' && needs.arm-failed-build-mac-arm.result == 'success' && needs.arm-failed-build-linux.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.arm-failed-build-windows.result) }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     outputs:
       released: ${{ steps.r.outputs.released }}
     steps:
@@ -261,7 +259,6 @@ jobs:
   arm-step-limit-build-windows:
     name: arm-step-limit-build-windows${{ matrix.suffix }}
     strategy:
-      fail-fast: false
       matrix:
         include:
         - arch: x64
@@ -294,7 +291,7 @@ jobs:
     - arm-step-limit-build-mac-arm
     - arm-step-limit-build-linux
     - arm-step-limit-build-windows
-    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.arm-step-limit-build-mac.result == 'success' && needs.arm-step-limit-build-mac-arm.result == 'success' && needs.arm-step-limit-build-linux.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.arm-step-limit-build-windows.result) }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     outputs:
       released: ${{ steps.r.outputs.released }}
     steps:
@@ -371,7 +368,6 @@ jobs:
   arm-cancelled-build-windows:
     name: arm-cancelled-build-windows${{ matrix.suffix }}
     strategy:
-      fail-fast: false
       matrix:
         include:
         - arch: x64
@@ -404,7 +400,7 @@ jobs:
     - arm-cancelled-build-mac-arm
     - arm-cancelled-build-linux
     - arm-cancelled-build-windows
-    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.arm-cancelled-build-mac.result == 'success' && needs.arm-cancelled-build-mac-arm.result == 'success' && needs.arm-cancelled-build-linux.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.arm-cancelled-build-windows.result) }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     outputs:
       released: ${{ steps.r.outputs.released }}
     steps:
@@ -443,7 +439,7 @@ jobs:
     - env:
         NEEDS: ${{ toJSON(needs) }}
         GOT: ${{ needs.arm-cancelled-release.outputs.released || 'nothing' }}
-        WANT: released without arm64
+        WANT: nothing
       run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
   x64-failed-build-mac:
     runs-on: ubuntu-24.04
@@ -481,7 +477,6 @@ jobs:
   x64-failed-build-windows:
     name: x64-failed-build-windows${{ matrix.suffix }}
     strategy:
-      fail-fast: false
       matrix:
         include:
         - arch: x64
@@ -514,7 +509,7 @@ jobs:
     - x64-failed-build-mac-arm
     - x64-failed-build-linux
     - x64-failed-build-windows
-    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.x64-failed-build-mac.result == 'success' && needs.x64-failed-build-mac-arm.result == 'success' && needs.x64-failed-build-linux.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.x64-failed-build-windows.result) }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     outputs:
       released: ${{ steps.r.outputs.released }}
     steps:
@@ -591,7 +586,6 @@ jobs:
   x64-cancelled-build-windows:
     name: x64-cancelled-build-windows${{ matrix.suffix }}
     strategy:
-      fail-fast: false
       matrix:
         include:
         - arch: x64
@@ -624,7 +618,7 @@ jobs:
     - x64-cancelled-build-mac-arm
     - x64-cancelled-build-linux
     - x64-cancelled-build-windows
-    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.x64-cancelled-build-mac.result == 'success' && needs.x64-cancelled-build-mac-arm.result == 'success' && needs.x64-cancelled-build-linux.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.x64-cancelled-build-windows.result) }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     outputs:
       released: ${{ steps.r.outputs.released }}
     steps:
@@ -701,7 +695,6 @@ jobs:
   mac-failed-build-windows:
     name: mac-failed-build-windows${{ matrix.suffix }}
     strategy:
-      fail-fast: false
       matrix:
         include:
         - arch: x64
@@ -734,7 +727,7 @@ jobs:
     - mac-failed-build-mac-arm
     - mac-failed-build-linux
     - mac-failed-build-windows
-    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.mac-failed-build-mac.result == 'success' && needs.mac-failed-build-mac-arm.result == 'success' && needs.mac-failed-build-linux.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.mac-failed-build-windows.result) }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     outputs:
       released: ${{ steps.r.outputs.released }}
     steps:
@@ -775,6 +768,115 @@ jobs:
         GOT: ${{ needs.mac-failed-release.outputs.released || 'nothing' }}
         WANT: nothing
       run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
+  arm-cancelled-rerun-build-mac:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - run: echo ok
+    - run: echo file > f.txt; zip sioyek-release-mac.zip f.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-cancelled-rerun--mac-uploads
+        path: sioyek-release-mac.zip
+        retention-days: 1
+  arm-cancelled-rerun-build-mac-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - run: echo ok
+    - run: echo file > f.txt; zip sioyek-release-mac-arm.zip f.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-cancelled-rerun--mac-arm-uploads
+        path: sioyek-release-mac-arm.zip
+        retention-days: 1
+  arm-cancelled-rerun-build-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - run: echo ok
+    - run: echo file > f.txt; zip sioyek-release-linux.zip f.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-cancelled-rerun--linux-uploads
+        path: sioyek-release-linux.zip
+        retention-days: 1
+  arm-cancelled-rerun-build-windows:
+    name: arm-cancelled-rerun-build-windows${{ matrix.suffix }}
+    strategy:
+      matrix:
+        include:
+        - arch: x64
+          run: echo ok
+          limit: 5
+          step: 360
+        - arch: arm64
+          suffix: -arm
+          run: '[ $GITHUB_RUN_ATTEMPT != 1 ] || sleep 600'
+          limit: 1
+          step: 60
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.arch == 'arm64' }}
+    timeout-minutes: ${{ matrix.limit }}
+    steps:
+    - name: Build
+      timeout-minutes: ${{ matrix.step }}
+      run: ${{ matrix.run }}
+    - run: echo file > f.txt; zip sioyek-release-windows${{ matrix.suffix }}.zip f.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-cancelled-rerun--windows${{ matrix.suffix }}-uploads
+        path: sioyek-release-windows${{ matrix.suffix }}.zip
+        retention-days: 1
+  arm-cancelled-rerun-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - arm-cancelled-rerun-build-mac
+    - arm-cancelled-rerun-build-mac-arm
+    - arm-cancelled-rerun-build-linux
+    - arm-cancelled-rerun-build-windows
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: arm-cancelled-rerun--*
+        path: artifacts
+    - run: cd artifacts; for d in arm-cancelled-rerun--*; do mv "$d" "${d#arm-cancelled-rerun--}"; done; ls -R
+    - id: r
+      name: The lines of the change, without the release
+      run: |
+        packages=()
+        for platform in linux windows mac mac-arm; do
+          file="artifacts/$platform-uploads/sioyek-release-$platform.zip"
+          unzip -tq "$file"
+          packages+=("$file")
+        done
+        # Missing when the Arm64 build failed.
+        file=artifacts/windows-arm-uploads/sioyek-release-windows-arm.zip
+        if [[ -f "$file" ]]; then packages+=("$file"); fi
+        echo "${packages[@]}"
+        w=without; [[ "${packages[*]}" == *windows-arm.zip* ]] && w=with
+        echo "released=released $w arm64" >> "$GITHUB_OUTPUT"
+  arm-cancelled-rerun-check:
+    name: Check arm-cancelled-rerun
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - arm-cancelled-rerun-build-mac
+    - arm-cancelled-rerun-build-mac-arm
+    - arm-cancelled-rerun-build-linux
+    - arm-cancelled-rerun-build-windows
+    - arm-cancelled-rerun-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.arm-cancelled-rerun-release.outputs.released || 'nothing' }}
+        WANT: ${{ github.run_attempt == 1 && 'nothing' || 'released with arm64' }}
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
   both-cancelled-build-mac:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -811,7 +913,6 @@ jobs:
   both-cancelled-build-windows:
     name: both-cancelled-build-windows${{ matrix.suffix }}
     strategy:
-      fail-fast: false
       matrix:
         include:
         - arch: x64
@@ -844,7 +945,7 @@ jobs:
     - both-cancelled-build-mac-arm
     - both-cancelled-build-linux
     - both-cancelled-build-windows
-    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.both-cancelled-build-mac.result == 'success' && needs.both-cancelled-build-mac-arm.result == 'success' && needs.both-cancelled-build-linux.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.both-cancelled-build-windows.result) }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     outputs:
       released: ${{ steps.r.outputs.released }}
     steps:
@@ -921,7 +1022,6 @@ jobs:
   x64-failed-arm-cancelled-build-windows:
     name: x64-failed-arm-cancelled-build-windows${{ matrix.suffix }}
     strategy:
-      fail-fast: false
       matrix:
         include:
         - arch: x64
@@ -954,7 +1054,7 @@ jobs:
     - x64-failed-arm-cancelled-build-mac-arm
     - x64-failed-arm-cancelled-build-linux
     - x64-failed-arm-cancelled-build-windows
-    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.x64-failed-arm-cancelled-build-mac.result == 'success' && needs.x64-failed-arm-cancelled-build-mac-arm.result == 'success' && needs.x64-failed-arm-cancelled-build-linux.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.x64-failed-arm-cancelled-build-windows.result) }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     outputs:
       released: ${{ steps.r.outputs.released }}
     steps:

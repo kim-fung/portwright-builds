@@ -1,5 +1,5 @@
 diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
-index af72a97..657790e 100644
+index af72a97..6113560 100644
 --- a/.github/workflows/build.yml
 +++ b/.github/workflows/build.yml
 @@ -191,6 +191,74 @@ jobs:
@@ -77,17 +77,16 @@ index af72a97..657790e 100644
    unittests:
      name: Unit tests (Linux)
      runs-on: ubuntu-22.04
-@@ -217,7 +285,8 @@ jobs:
+@@ -217,7 +285,7 @@ jobs:
    pre-release:
      name: "pre-release"
      runs-on: "ubuntu-latest"
 -    needs: [buildwindows, buildmacos86, buildmacos-arm64, buildlinux, unittests]
 +    needs: [buildwindows, buildwindows-arm64, buildmacos86, buildmacos-arm64, buildlinux, unittests]
-+    if: ${{ !cancelled() && needs.buildwindows.result == 'success' && needs.buildmacos86.result == 'success' && needs.buildmacos-arm64.result == 'success' && needs.buildlinux.result == 'success' && needs.unittests.result == 'success' }}
  
      steps:
        - uses: actions/checkout@v3
-@@ -225,7 +294,9 @@ jobs:
+@@ -225,7 +293,9 @@ jobs:
        - uses: actions/download-artifact@v4.1.7
  
        - name: Display structure of downloaded files
@@ -98,7 +97,7 @@ index af72a97..657790e 100644
        - uses: "marvinpinto/action-automatic-releases@latest"
          with:
            repo_token: "${{ secrets.GITHUB_TOKEN }}"
-@@ -235,6 +306,7 @@ jobs:
+@@ -235,6 +305,7 @@ jobs:
            files: |
              SavvyCAN-Linux_x64.AppImage/SavvyCAN-*x86_64.AppImage
              SavvyCAN-Windows_x64_CIBuild.zip
