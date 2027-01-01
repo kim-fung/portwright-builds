@@ -1,0 +1,145 @@
+# Builds Anx Reader from a pinned commit with the change in patches/, with the steps of its release workflows. Installs the new EXE, imports a small EPUB in the app and opens it. Publishes nothing.
+name: Anx Reader on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-anx-reader.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    name: build (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - {arch: arm64, runner: windows-11-arm, args: '-Arch arm64', file: windows-arm64}
+        - {arch: x64, runner: windows-latest, args: '', file: windows}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      VERSION: 1.15.0-beta.14
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: Anxcye/anx-reader
+        ref: 52c9a407994ae05054a03b3b141e7882812fdf41
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/anx-reader.patch
+        git diff --stat
+        echo "FLUTTER=$(tr -d '[:space:]' < .github/flutter-version)" >> "$GITHUB_ENV"
+    - name: Set up Flutter (Arm64)
+      if: matrix.arch == 'arm64'
+      timeout-minutes: 15
+      shell: pwsh
+      run: |
+        git clone --depth 1 --branch "${{ env.FLUTTER }}" https://github.com/flutter/flutter.git "$env:RUNNER_TEMP\flutter"
+        "$env:RUNNER_TEMP\flutter\bin" >> $env:GITHUB_PATH
+    - name: Set up Flutter (x64)
+      if: matrix.arch == 'x64'
+      uses: subosito/flutter-action@v2
+      with:
+        channel: stable
+        flutter-version: ${{ env.FLUTTER }}
+    - name: Prepare for Windows
+      timeout-minutes: 15
+      shell: bash
+      run: |
+        flutter --version
+        flutter config --enable-windows-desktop
+        sed -i "1i #define MyAppVersion \"$VERSION\"" scripts/compile_windows_setup-inno.iss
+    - name: Install Inno Setup
+      timeout-minutes: 10
+      run: choco install innosetup -y --no-progress
+      shell: pwsh
+    - name: Build for Windows
+      timeout-minutes: 40
+      shell: pwsh
+      run: ./scripts/build_windows.ps1 ${{ matrix.args }}
+    - name: Build Windows exe
+      timeout-minutes: 15
+      shell: pwsh
+      run: |
+        Copy-Item build/windows/unsigned/app.zip build/windows/app.zip
+        ./scripts/build_windows_exe.ps1 ${{ matrix.args }}
+    - name: Rename builds
+      shell: bash
+      run: |
+        cd build/windows
+        mv app.zip Anx-Reader-${{ matrix.file }}-$VERSION.zip
+        mv unsigned/app.exe Anx-Reader-${{ matrix.file }}-$VERSION.exe
+        ls -l *.zip *.exe
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect (Get-Item build/windows/Anx-Reader-*.zip).FullName
+        python -m portwright inspect (Get-Item build/windows/Anx-Reader-*.exe).FullName
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: anx-reader-${{ matrix.arch }}
+        path: |
+          build/windows/*.zip
+          build/windows/*.exe
+        retention-days: 3
+    - name: A small book and the app's settings
+      shell: pwsh
+      run: |-
+        @'
+        import zipfile, json, os, re
+        os.makedirs(r'C:\book', exist_ok=True)
+        z = zipfile.ZipFile(r'C:\book\arm64.epub', 'w')
+        z.writestr('mimetype', 'application/epub+zip')
+        z.writestr('META-INF/container.xml', '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
+        z.writestr('content.opf', '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">arm64-test</dc:identifier><dc:title>Arm64 Test Book</dc:title><dc:creator>A Writer</dc:creator><dc:language>en</dc:language><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>')
+        z.writestr('nav.xhtml', '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="c1.xhtml">Chapter One</a></li></ol></nav></body></html>')
+        z.writestr('c1.xhtml', '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter One</title></head><body><h1>Chapter One</h1>' + '<p>The quick brown fox jumps over the lazy dog. This page is shown by the WebView of the app.</p>' * 12 + '</body></html>')
+        z.close()
+        version = re.search(r'^version: (\S+)', open('pubspec.yaml', encoding='utf-8').read(), re.M)[1]
+        d = os.path.join(os.environ['APPDATA'], 'com.anxcye', 'anx_reader'); os.makedirs(d, exist_ok=True)
+        json.dump({'flutter.lastAppVersion': version}, open(os.path.join(d, 'shared_preferences.json'), 'w'))
+        print(version, d)
+        '@ | Set-Content book.py
+        python book.py
+    - uses: ./pw/start-test
+      with:
+        path: build/windows/Anx-Reader-*.exe
+        main: anx_reader.exe
+        window: 'true'
+        seconds: '40'
+        expect: ${{ matrix.arch }}
+        script: |-
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+          Add-Type 'using System; using System.Runtime.InteropServices; public static class W { [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e); }'
+          function Click($x, $y) { $null = [W]::SetCursorPos($x, $y); Start-Sleep 1; [W]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 80; [W]::mouse_event(4, 0, 0, 0, 0); Start-Sleep 3 }
+          function Shot($name) { $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $pic = [Drawing.Bitmap]::new($b.Width, $b.Height); $g = [Drawing.Graphics]::FromImage($pic); $g.CopyFromScreen(0, 0, 0, 0, $pic.Size); $pic.Save("$env:RESULTS\$name.png") }
+          $p = Get-Process anx_reader | Where-Object MainWindowHandle | Select-Object -First 1
+          $root = [Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+          function All { $root.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $r = $_.Current.BoundingRectangle; [pscustomobject]@{ Name = $_.Current.Name; Type = $_.Current.ControlType.ProgrammaticName -replace '.*\.'; X = [int]$r.X; Y = [int]$r.Y; W = [int]$r.Width; H = [int]$r.Height } } }
+          function Press($pattern, $dx = 0) { $e = All | Where-Object { $_.Name -match $pattern -and $_.W -gt 0 } | Select-Object -Last 1; if (-not $e) { Shot "missing"; All | Format-Table | Out-String -Width 200; throw "Not found: $pattern" }; "Press $($e.Name) at $($e.X), $($e.Y)"; Click ($e.X + [int]($e.W / 2) + $dx) ($e.Y + [int]($e.H / 2)) }
+          $null = All; Start-Sleep 3
+          $null = [W]::SetForegroundWindow($p.MainWindowHandle); Shot '1-start'
+          All | Format-Table | Out-String -Width 200
+          # The button for adding books has no name. It is at the left of "Sort".
+          Press '^Sort' -48; Start-Sleep 3; Shot '2-file-dialog'
+          [Windows.Forms.SendKeys]::SendWait('C:\book\arm64.epub'); Start-Sleep 1; [Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 6; Shot '3-import'
+          Press 'Import 1 book'; Start-Sleep 12; Shot '4-imported'
+          All | Format-Table | Out-String -Width 200
+          if (All | Where-Object Name -match '^OK$') { Press '^OK$' }
+          Press 'Arm64 Test Book'; Start-Sleep 15; Shot '5-book'
+          All | Format-Table | Out-String -Width 200
+          Get-Process msedgewebview2 -ErrorAction Ignore | Format-Table Id, ProcessName
+          Get-ChildItem "$env:APPDATA\com.anxcye\anx_reader" -Recurse -File -ErrorAction Ignore | Where-Object FullName -notmatch 'EBWebView' | Select-Object -First 30 FullName, Length | Format-Table | Out-String -Width 200
+          Get-ChildItem "$env:APPDATA\com.anxcye\anx_reader" -Recurse -Filter *.log | ForEach-Object { Get-Content $_ | Select-Object -Last 40 }
+          if (-not (Get-Process msedgewebview2 -ErrorAction Ignore)) { throw 'The book was not opened in a WebView' }
+        artifact: anx-reader-start-${{ matrix.arch }}
