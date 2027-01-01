@@ -134,7 +134,9 @@ jobs:
         '## Higher version number'
         Clean; Add .\released-x64.msix
         # The released app runs once, so that there are settings to keep.
-        function Settings { Get-ChildItem "$env:LOCALAPPDATA\Packages\com.unicornsonlsd.finamp_*" -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.(hive|isar)$' } | ForEach-Object { "  $($_.Name) $($_.Length) created $($_.CreationTime.ToString('HH:mm:ss'))" } }
+        # The app was started from the ZIP before. The MSIX would use those files instead of its own folder.
+        Get-Item "$env:APPDATA\com.unicornsonlsd*", "$env:LOCALAPPDATA\com.unicornsonlsd*" -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+        function Settings { Get-Item "$env:LOCALAPPDATA\Packages\com.unicornsonlsd.finamp_*" -Force -ErrorAction SilentlyContinue | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Force -ErrorAction SilentlyContinue } | Where-Object { $_.Name -match '\.(hive|isar)$' } | Sort-Object Name | ForEach-Object { "  $($_.Name) $($_.Length) $((Get-FileHash -LiteralPath $_.FullName).Hash.Substring(0, 12))" } }
         function Start-App { $i = Get-AppxPackage com.unicornsonlsd.finamp; Start-Process explorer.exe "shell:AppsFolder\$($i.PackageFamilyName)!$(($i | Get-AppxPackageManifest).Package.Applications.Application.Id)"; Start-Sleep 30; "  Running: $((Get-Process finamp).Path)"; Get-Process finamp | Stop-Process -Force; Start-Sleep 3 }
         Start-App; 'Settings of the released version:'; $before = @(Settings); $before
         Add .\newer.msix
@@ -164,7 +166,7 @@ jobs:
         $p | Stop-Process -Force
         '## What happens to the settings when the MSIX is uninstalled'
         Start-Sleep 3
-        function Show-Files { foreach ($d in "$env:LOCALAPPDATA\Packages\com.unicornsonlsd.finamp_*", "$env:APPDATA\com.unicornsonlsd*", "$env:LOCALAPPDATA\com.unicornsonlsd*") { Get-ChildItem $d -Recurse -File -Force -ErrorAction Ignore | Where-Object Name -match '\.(hive|isar|json)$' | ForEach-Object { "  $($_.FullName) $($_.Length)" } } }
+        function Show-Files { foreach ($d in "$env:LOCALAPPDATA\Packages\com.unicornsonlsd.finamp_*", "$env:APPDATA\com.unicornsonlsd*", "$env:LOCALAPPDATA\com.unicornsonlsd*") { Get-Item $d -Force -ErrorAction Ignore | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Force -ErrorAction SilentlyContinue } | Where-Object Name -match '\.(hive|isar|json)$' | ForEach-Object { "  $($_.FullName) $($_.Length)" } } }
         Show-Files; powershell -NoProfile -Command "Get-AppxPackage com.unicornsonlsd.finamp | Remove-AppxPackage"; 'After uninstalling:'; Show-Files
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       if: ${{ !cancelled() }}
