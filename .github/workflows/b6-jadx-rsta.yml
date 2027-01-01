@@ -1,0 +1,74 @@
+# Opens a class in jadx-gui, built from a pinned commit, with several versions of RSyntaxTextArea and with both kinds of line endings, and looks for "Error: could not match input" in the log (skylot/jadx#3288). Publishes nothing.
+name: jadx code view and RSyntaxTextArea versions
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-jadx-rsta.yml
+permissions:
+  contents: read
+jobs:
+  open-class:
+    name: ${{ matrix.os }}, ${{ matrix.rsta }}, ${{ matrix.eol || 'default' }} line endings
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - {os: windows, rsta: 4.0.2, error: 'no'}
+        - {os: windows, rsta: 4.1.0, error: 'yes'}
+        - {os: windows, rsta: 4.1.0, eol: LF, error: 'no'}
+        - {os: windows, rsta: 4.2.0, error: 'no'}
+        - {os: windows, rsta: 4.2.1, error: 'no'}
+        - {os: ubuntu, rsta: 4.1.0, error: 'no'}
+        - {os: ubuntu, rsta: 4.1.0, eol: CRLF, error: 'yes'}
+    runs-on: ${{ matrix.os }}-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: skylot/jadx
+        ref: 80b9fb0df544cb097592391f71400121b3bfe927
+        persist-credentials: false
+    - uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: 25
+    - name: Set the library version
+      run: |-
+        sed -i 's/rsyntaxtextarea:4.1.0/rsyntaxtextarea:${{ matrix.rsta }}/' gradle/libs.versions.toml
+        git diff; grep 'rsyntaxtextarea:${{ matrix.rsta }}"' gradle/libs.versions.toml
+    - run: ./gradlew pack
+    - name: Screen for Linux
+      if: matrix.os == 'ubuntu'
+      run: |-
+        sudo apt-get update -q; sudo apt-get install -qy xvfb imagemagick libxi6 libxtst6 libxrender1 > /dev/null
+        Xvfb :99 -screen 0 1024x768x24 & echo 'DISPLAY=:99' >> "$GITHUB_ENV"
+    - name: Open a class
+      run: |-
+        eol=(); case '${{ matrix.eol }}' in LF) eol=($'-Dline.separator=\n');; CRLF) eol=($'-Dline.separator=\r\n');; esac
+        java "${eol[@]}" -cp 'build/jadx/lib/*' jadx.gui.JadxGUI --select-class io.github.skylot.android.smallapp.MainActivity jadx-cli/src/test/resources/samples/small.apk > jadx.log 2>&1 &
+        sleep 45
+        if [ '${{ matrix.os }}' = ubuntu ]; then import -window root screen.png
+        else powershell -Command "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; \$b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; \$p = New-Object Drawing.Bitmap \$b.Width, \$b.Height; [Drawing.Graphics]::FromImage(\$p).CopyFromScreen(0, 0, 0, 0, \$p.Size); \$p.Save('$(cygpath -w "$PWD/screen.png")')"; fi
+        kill %1 || true
+        grep -m1 -A22 'Assembler6502TokenMaker.zzScanError' jadx.log || true
+        echo "Lines with 'could not match input': $(grep -c 'could not match input' jadx.log)"
+        echo "Lines with LinesWithContentFoldParser: $(grep -c LinesWithContentFoldParser jadx.log)"
+        echo "Other errors: $(grep -E '^ERROR|^[a-z.]+(Exception|Error)' jadx.log | grep -vc 'could not match input\|Process tokens failed')"
+        grep -E '^ERROR|^WARN|^[a-z.]+(Exception|Error)' jadx.log | sort | uniq -c | sort -rn | head -12
+        if grep -q 'could not match input' jadx.log; then got=yes; else got=no; fi
+        echo "Error: $got. Expected: ${{ matrix.error }}."; [ $got = ${{ matrix.error }} ]
+    - name: Unit tests of jadx-gui
+      if: matrix.os == 'windows' && matrix.rsta == '4.2.1'
+      run: ./gradlew :jadx-gui:test
+    - uses: actions/upload-artifact@v7
+      if: ${{ !cancelled() }}
+      with:
+        name: ${{ matrix.os }}-${{ matrix.rsta }}-${{ matrix.eol || 'default' }}
+        path: |
+          jadx.log
+          screen.png
+        retention-days: 5
