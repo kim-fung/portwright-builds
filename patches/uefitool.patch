@@ -12,7 +12,7 @@ index b701f30..005740f 100644
    - `s390x_system`, which isn't one of CI's: a big-endian Linux with CMake, Ninja and Qt 6.
  - **Trying a fix there:** the folder of a job stays as a ready build, with the sources in `UEFITool/` and the
 diff --git a/.claude/skills/uefitool-harness/scripts/platforms.py b/.claude/skills/uefitool-harness/scripts/platforms.py
-index 5a5c1f8..865b560 100644
+index 5a5c1f8..8fb5031 100644
 --- a/.claude/skills/uefitool-harness/scripts/platforms.py
 +++ b/.claude/skills/uefitool-harness/scripts/platforms.py
 @@ -156,6 +156,20 @@ JOBS = {
@@ -32,12 +32,12 @@ index 5a5c1f8..865b560 100644
 +        Step('Configure unit tests', TREE, 'cmake -A ARM64 -S tests -B build/tests'),
 +        Step('Build unit tests', TREE, 'cmake --build build/tests --config Release --parallel 4'),
 +        Step('Run unit tests', TREE, 'ctest --test-dir build/tests -C Release --output-on-failure'),
-+    ], '89ed34d7ca50d09aee2ecea15aa0c575d5e3c476f30b63a7cfe9e597788f21da'),
++    ], '957edca5dd722619aae2fb8fcc61d73259afdfe484558aa693241b144b6307af'),
      'build_test_linux_meson': Job('bash', {}, [
          Step('Configure build', TREE, 'mkdir build-meson && meson ./build-meson'),
          Step('Build everything', TREE, 'ninja -C build-meson'),
 diff --git a/.github/workflows/main.yml b/.github/workflows/main.yml
-index d7e05ed..a707c45 100644
+index d7e05ed..b41040a 100644
 --- a/.github/workflows/main.yml
 +++ b/.github/workflows/main.yml
 @@ -466,6 +466,73 @@ jobs:
@@ -82,7 +82,7 @@ index d7e05ed..a707c45 100644
 +          windeployqt --release --no-translations --no-compiler-runtime --no-opengl-sw --no-system-d3d-compiler \
 +            --no-system-dxc-compiler package/UEFITool.exe
 +          VS=$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property installationPath)
-+          cp "$VS"/VC/Redist/MSVC/*/arm64/Microsoft.VC*.CRT/*.dll package
++          cp "$(ls -d "$VS"/VC/Redist/MSVC/14.*/arm64/Microsoft.VC*.CRT | tail -1)"/*.dll package
 +      - name: Archive everything
 +        shell: bash
 +        run: |
