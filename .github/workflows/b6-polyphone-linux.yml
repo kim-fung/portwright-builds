@@ -19,7 +19,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: davy7125/polyphone
-        ref: f2d7e8797dc65b54f8ed7c00f7e78ec5869922f8
+        ref: d0b3a8baec600008bd0a0f207690e18c1201cb7b
         persist-credentials: false
     - name: Build the AppImage of the project
       run: bash packaging/linux/build_appimage.sh 2.8.0
@@ -136,7 +136,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: davy7125/polyphone
-        ref: f2d7e8797dc65b54f8ed7c00f7e78ec5869922f8
+        ref: d0b3a8baec600008bd0a0f207690e18c1201cb7b
         persist-credentials: false
     - name: Set up Python
       uses: actions/setup-python@v7
@@ -250,7 +250,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: davy7125/polyphone
-        ref: f2d7e8797dc65b54f8ed7c00f7e78ec5869922f8
+        ref: d0b3a8baec600008bd0a0f207690e18c1201cb7b
         persist-credentials: false
     - name: Renderings
       env:
