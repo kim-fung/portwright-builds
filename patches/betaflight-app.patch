@@ -1,14 +1,14 @@
 diff --git a/.github/workflows/tauri-nightly.yml b/.github/workflows/tauri-nightly.yml
-index abfa2663..cb2e7695 100644
+index abfa2663..1cc0bf89 100644
 --- a/.github/workflows/tauri-nightly.yml
 +++ b/.github/workflows/tauri-nightly.yml
 @@ -86,7 +86,13 @@ jobs:
            - os: windows-latest
              label: windows
              target: ''
-+          - os: windows-latest
++          - os: windows-11-arm
 +            label: windows-arm64
-+            target: aarch64-pc-windows-msvc
++            target: ''
      runs-on: ${{ matrix.os }}
 +    # A failed Windows Arm64 build does not hold back the other downloads.
 +    continue-on-error: ${{ matrix.label == 'windows-arm64' }}
@@ -34,16 +34,16 @@ index abfa2663..cb2e7695 100644
                    group = 'macos';
                    label = platform === 'macos-arm64' ? 'macOS (Apple Silicon)' : 'macOS (Intel)';
 diff --git a/.github/workflows/tauri-release-assets.yml b/.github/workflows/tauri-release-assets.yml
-index 5bf6a95c..2d56c148 100644
+index 5bf6a95c..e4dc4775 100644
 --- a/.github/workflows/tauri-release-assets.yml
 +++ b/.github/workflows/tauri-release-assets.yml
 @@ -72,7 +72,13 @@ jobs:
            - os: windows-latest
              label: windows
              target: ''
-+          - os: windows-latest
++          - os: windows-11-arm
 +            label: windows-arm64
-+            target: aarch64-pc-windows-msvc
++            target: ''
      runs-on: ${{ matrix.os }}
 +    # A failed Windows Arm64 build does not hold back the other downloads.
 +    continue-on-error: ${{ matrix.label == 'windows-arm64' }}

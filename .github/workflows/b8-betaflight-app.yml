@@ -16,9 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - { label: windows-arm64, target: aarch64-pc-windows-msvc }
-        - { label: windows, target: '' }
-    runs-on: windows-latest
+        - { label: windows-arm64, os: windows-11-arm }
+        - { label: windows, os: windows-latest }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -45,8 +45,6 @@ jobs:
         node-version-file: .nvmrc
         cache: npm
     - uses: dtolnay/rust-toolchain@e081816240890017053eacbb1bdf337761dc5582
-      with:
-        targets: ${{ matrix.target }}
     - name: The release workflow's own steps
       run: python ../pw/scripts/b8-steps.py .github/workflows/tauri-release-assets.yml desktop matrix.label=${{ matrix.label }} -- 'Install dependencies' 'Sync bundle version to package.json' 'Build Tauri bundle' 'Stage desktop bundles'
     - name: Inspect
