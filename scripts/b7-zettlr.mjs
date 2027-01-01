@@ -12,10 +12,13 @@ const same = (what, got, want) => {
   console.log('OK:', what, JSON.stringify(got));
 };
 try {
+  await until('the page is ready', () => page.js(`typeof window.process?.arch === 'string' && !!document.querySelector('.cm-content')`));
   same('architecture that the app reports', await page.js('window.process.arch'), arch);
   console.log('Electron', await page.js('window.process.versions.electron'), '| bundled Pandoc', await page.js('window.process.env.PANDOC_PATH'));
   const dictionaries = await invoke('application', { command: 'get-available-dictionaries' });
-  console.log('Dictionaries found:', dictionaries.filter((d) => d.builtin ?? d.aff.includes('app.asar')).length, 'built-in,', dictionaries.filter((d) => !(d.builtin ?? d.aff.includes('app.asar'))).length, 'of the user');
+  // Older versions give only the names.
+  const builtIn = dictionaries.filter((d) => typeof d === 'string' || d.builtin).length;
+  console.log('Dictionaries found:', builtIn, 'built-in,', dictionaries.length - builtIn, 'of the user');
   await until('the text of the file in the editor', () => page.js(`!!document.querySelector('.cm-content')?.innerText.includes('quick brown fox')`));
   await until('a spelling mistake marked in the editor', () => page.js(`!!document.querySelector('.cm-content .cm-lintRange-error')`));
   same('marked words', await page.js(`[...new Set([...document.querySelectorAll('.cm-content .cm-lintRange-error')].map((e) => e.innerText))]`), ['sentense']);
