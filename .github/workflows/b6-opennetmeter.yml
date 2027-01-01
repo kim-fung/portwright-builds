@@ -104,7 +104,7 @@ jobs:
         include:
         - { os: windows-11-arm, file: '*-arm64.msi', arch: arm64, upgrade: 'false', name: arm64 }
         - { os: windows-11-arm, file: '*-arm64.msi', arch: arm64, upgrade: 'true', name: arm64-over-x64 }
-        - { os: windows-latest, file: '*[0-9].msi', arch: x64, upgrade: 'false', name: x64 }
+        - { os: windows-latest, file: OpenNetMeter-0.17.0.msi, arch: x64, upgrade: 'false', name: x64 }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -120,17 +120,22 @@ jobs:
     - uses: actions/setup-python@v6
       with:
         python-version: '3.13'
-    - name: Install the released x64 version first
+    - name: Install the released x64 version, then the Arm64 installer over it
       if: matrix.upgrade == 'true'
       shell: pwsh
       run: |-
         Invoke-WebRequest https://github.com/Ashfaaq18/OpenNetMeter/releases/download/v0.17.0/OpenNetMeter-0.17.0.msi -OutFile old.msi
         $p = Start-Process msiexec '/i old.msi /qn /norestart' -Wait -PassThru; "Exit code $($p.ExitCode)"
-        Get-ChildItem 'C:\Program Files\OpenNetMeter', 'C:\Program Files (x86)\OpenNetMeter' -ErrorAction SilentlyContinue | Format-Table FullName, Length
+        function Installed($when) { foreach ($f in Get-ChildItem 'C:\Program Files\OpenNetMeter', 'C:\Program Files (x86)\OpenNetMeter' -Recurse -Filter *.exe -ErrorAction SilentlyContinue) { $b = [IO.File]::ReadAllBytes($f.FullName); '{0} {1}: {2:X4}' -f $when, $f.FullName, [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4) } }
+        Installed 'Before'
+        $msi = (Get-Item build/*-arm64.msi).FullName
+        $p = Start-Process msiexec "/i `"$msi`" /qn /norestart /l*v upgrade.log" -Wait -PassThru; "Exit code $($p.ExitCode)"
+        Installed 'After'
+        if ($p.ExitCode) { Get-Content upgrade.log -Tail 60; exit 1 }
     - uses: ./pw/start-test
       with:
-        path: build/${{ matrix.file }}
-        main: OpenNetMeter.exe
+        path: ${{ matrix.upgrade == 'true' && 'C:\Program Files\OpenNetMeter\OpenNetMeter.exe' || format('build/{0}', matrix.file) }}
+        main: ${{ matrix.upgrade == 'true' && '' || 'OpenNetMeter.exe' }}
         window: 'true'
         seconds: '60'
         expect: ${{ matrix.arch }}
