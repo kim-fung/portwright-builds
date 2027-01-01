@@ -1,0 +1,178 @@
+diff --git a/.github/workflows/build.yaml b/.github/workflows/build.yaml
+index af7afa3..8ab3f08 100644
+--- a/.github/workflows/build.yaml
++++ b/.github/workflows/build.yaml
+@@ -188,3 +188,83 @@ jobs:
+       with:
+         name: FastFlix_${{ env.VERSION }}_installer
+         path: dist/FastFlix_${{ env.VERSION }}_installer.exe
++
++  build-windows-arm64:
++
++    runs-on: windows-11-arm
++    timeout-minutes: 60
++
++    steps:
++    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
++      with:
++        persist-credentials: false
++
++    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
++      with:
++        python-version: "3.13"
++
++    - name: Install the latest version of uv and activate the environment
++      uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
++      with:
++        activate-environment: true
++        enable-cache: false
++
++    - name: Gather build version
++      shell: powershell
++      run: |
++        mkdir dist
++        $version = python.exe scripts\get_version.py
++        "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
++        echo "Building branch $env:GITHUB_REF - version $version"
++
++    - name: Set up Go
++      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
++      with:
++        go-version: "1.24"
++        cache: false
++
++    - name: Install go-winres (icon / manifest / version resources)
++      shell: bash
++      run: |
++        go install github.com/tc-hib/go-winres@v0.3.3
++        echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
++
++    - name: Install Python Dependencies
++      run: uv sync --frozen
++
++    - name: Build distribution and installer
++      shell: cmd
++      run: uv run --with zstandard python scripts\build_distribution.py --archive --installer
++
++    - name: Go vet
++      shell: cmd
++      run: go vet ./...
++
++    - name: Go tests
++      shell: cmd
++      run: go test ./cmd/internal/...
++
++    - name: Test launcher
++      shell: cmd
++      run: |
++        dist\FastFlix\FastFlix.exe --version
++        dist\FastFlix\FastFlix.exe --test
++
++    - name: Package installer and portable archive
++      shell: cmd
++      run: |
++        move dist\FastFlix_installer.exe dist\FastFlix_%VERSION%_installer_arm64.exe
++        copy docs\build-licenses.txt dist\FastFlix\LICENSE
++        7z a -mm=Deflate -mfb=258 -mpass=15 dist\FastFlix_%VERSION%_win_arm64.zip .\dist\FastFlix\*
++
++    - name: Upload portable archive artifact
++      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
++      with:
++        name: FastFlix_${{ env.VERSION }}_win_arm64
++        path: dist/FastFlix_${{ env.VERSION }}_win_arm64.zip
++
++    - name: Upload installer artifact
++      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
++      with:
++        name: FastFlix_${{ env.VERSION }}_installer_arm64
++        path: dist/FastFlix_${{ env.VERSION }}_installer_arm64.exe
+diff --git a/CHANGES b/CHANGES
+index bc977f1..16f73db 100644
+--- a/CHANGES
++++ b/CHANGES
+@@ -2,6 +2,7 @@
+ 
+ ## Version 6.3.4
+ 
++* Adding Windows ARM64 builds (portable zip and installer)
+ * Adding a `maintainer-check` Claude Code skill for triaging new PRs, issues, discussions and comments, security reviewing outside PRs before their CI runs, and planning releases
+ * Changing PyPI releases to use Trusted Publishing instead of a stored PyPI password
+ * Changing GitHub Actions workflows to pin every action to a commit SHA, use read-only tokens, not persist checkout credentials, and skip caching for release builds
+diff --git a/WINDOWS_BUILD.md b/WINDOWS_BUILD.md
+index ec5de91..0e7877a 100644
+--- a/WINDOWS_BUILD.md
++++ b/WINDOWS_BUILD.md
+@@ -159,6 +159,8 @@ config survives.
+ The `build-windows-2022` job in `.github/workflows/build.yaml` installs Go and go-winres, runs the build script with
+ `--archive --installer`, runs `go vet` / `go test`, smoke-tests `FastFlix.exe --version` / `--test`, and uploads
+ `FastFlix_<version>_installer` (the installer) and `FastFlix_<version>_win64` (a portable zip of the distribution).
++The `build-windows-arm64` job does the same on an ARM64 runner and uploads `FastFlix_<version>_installer_arm64` and
++`FastFlix_<version>_win_arm64`.
+ The old PyInstaller one-file build and the NSIS installer (`FastFlix.nsi`) are no longer built on Windows.
+ 
+ ## Linux/macOS
+diff --git a/fastflix/shared.py b/fastflix/shared.py
+index 7b62bd9..eeef86b 100644
+--- a/fastflix/shared.py
++++ b/fastflix/shared.py
+@@ -3,6 +3,7 @@ import importlib.machinery
+ import logging
+ import os
+ import sys
++import sysconfig
+ from datetime import datetime, timedelta
+ from packaging import version as packaging_version
+ from pathlib import Path
+@@ -289,12 +290,13 @@ def latest_fastflix(app, show_new_dialog=False):
+ 
+     if packaging_version.parse(use_version) > current_version:
+         portable, installer = None, None
++        arm64 = sysconfig.get_platform() == "win-arm64"
+         for asset in release["assets"]:
+             if not safe_release_url(asset.get("browser_download_url")):
+                 continue
+-            if asset["name"].endswith("win64.zip"):
++            if asset["name"].endswith("win_arm64.zip" if arm64 else "win64.zip"):
+                 portable = asset["browser_download_url"]
+-            if asset["name"].endswith("installer.exe"):
++            if asset["name"].endswith("installer_arm64.exe" if arm64 else "installer.exe"):
+                 installer = asset["browser_download_url"]
+ 
+         download_link = ""
+diff --git a/pyproject.toml b/pyproject.toml
+index 7624bb5..30f30ea 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -16,7 +16,8 @@ dependencies = [
+     "mistune>=2.0,<3.0",
+     "packaging>=23.2",
+     "pathvalidate>=2.4,<3.0",
+-    "psutil>=5.9,<6.0",
++    "psutil>=5.9,<6.0; sys_platform != 'win32' or platform_machine != 'ARM64'",
++    "psutil>=7.2,<8.0; sys_platform == 'win32' and platform_machine == 'ARM64'",
+     "pydantic>=2.0,<3.0",
+     "pyside6==6.10.1",
+     "python-box[all]>=7.4,<8.0",
+@@ -30,7 +31,8 @@ dependencies = [
+     "babelfish>=0.6.0",
+     "cleanit>=0.4.0",
+     "trakit>=0.2.0",
+-    "opencv-python>=4.8.0",
++    "opencv-python>=4.8.0; sys_platform != 'win32' or platform_machine != 'ARM64'",
++    "opencv-python>=5.1.0; sys_platform == 'win32' and platform_machine == 'ARM64'",
+     "pysrt>=1.1.0",
+ ]
+ 
+diff --git a/scripts/build_distribution.py b/scripts/build_distribution.py
+index 2a42555..5ac9e25 100644
+--- a/scripts/build_distribution.py
++++ b/scripts/build_distribution.py
+@@ -162,7 +162,7 @@ def patch_winres(version):
+ 
+ def run_winres(cmd):
+     """Generate the .syso resource (icon, manifest, version info) for cmd/<cmd>."""
+-    subprocess.run(["go-winres", "make"], check=True, cwd=PROJECT_ROOT / "cmd" / cmd)
++    subprocess.run(["go-winres", "make", "--arch", "amd64,386,arm64"], check=True, cwd=PROJECT_ROOT / "cmd" / cmd)
+ 
+ 
+ def go_build(cmd, output, version, gui):
