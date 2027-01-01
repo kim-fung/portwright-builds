@@ -80,7 +80,7 @@ jobs:
         const load = f => yaml.load(fs.readFileSync(f, 'utf8'))
         const v = require('./package.json').version
         for (const [dir, channel, file] of [
-          ['release/win-unpacked', 'latest', `ColaMD-Setup-${v}.exe`], ['release-arm64/win-arm64-unpacked', 'latest-arm64', `ColaMD-Setup-${v}-arm64.exe`]]) {
+          ['release/win-unpacked', 'latest', `ColaMD-Setup-${v}.exe`], ['release-arm64/win-arm64-unpacked', 'latest-arm64', `ColaMD-${v}-win-arm64.exe`]]) {
           const provider = new GitHubProvider(load(`${dir}/resources/app-update.yml`), { allowPrerelease: false, channel: null }, { platform: 'win32', executor: {}, isUseMultipleRangeRequest: true })
           const names = load(`release/${channel}.yml`).files.map(f => f.url)
           console.log(dir, 'asks for', provider.channel + '.yml', names)
@@ -89,6 +89,31 @@ jobs:
         assert(fs.existsSync(`release/ColaMD-${v}-win-arm64.zip`))
         EOF
         node pick.cjs
+        grep -n -A12 'allowPrerelease' node_modules/electron-updater/out/providers/GitHubProvider.js
+    - name: Which files the website links
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        gh api 'repos/marswaveai/ColaMD/contents/index.html?ref=gh-pages' -H 'Accept: application/vnd.github.raw' > site.html
+        gh release view v2.8.5 -R marswaveai/ColaMD --json assets --jq '.assets[].name' > released.txt
+        cat > site.cjs <<'EOF'
+        const fs = require('fs'), assert = require('assert')
+        const wanted = Function('return ' + fs.readFileSync('site.html', 'utf8').match(/var wanted = (\{[\s\S]*?\});/)[1])()
+        const built = fs.readdirSync('release').filter(f => /\.(exe|zip|yml|blockmap)$/.test(f) && f !== 'builder-debug.yml')
+        const released = fs.readFileSync('released.txt', 'utf8').trim().split(/\r?\n/)
+        const all = [...new Set([...released, ...built])].sort()
+        console.log(all.join('\n'))
+        const v = require('./package.json').version
+        for (const [key, pattern] of Object.entries(wanted)) {
+          const found = all.filter(n => pattern.test(n))
+          console.log(key, pattern, found)
+          assert.equal(found[0], released.slice().sort().find(n => pattern.test(n)), key)
+        }
+        assert(all.includes(`ColaMD-${v}-win-arm64.exe`))
+        assert.deepEqual(all.filter(n => wanted['win-setup'].test(n)), [`ColaMD-Setup-${v}.exe`])
+        EOF
+        node site.cjs
     - name: Inspect
       if: ${{ !cancelled() }}
       run: |-
@@ -112,8 +137,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - { name: arm64, os: windows-11-arm, arch: arm64, file: ColaMD-Setup-*-arm64.exe }
-        - { name: arm64 over the released x64 version, os: windows-11-arm, arch: arm64, file: ColaMD-Setup-*-arm64.exe, over: true }
+        - { name: arm64, os: windows-11-arm, arch: arm64, file: ColaMD-*-win-arm64.exe }
+        - { name: arm64 over the released x64 version, os: windows-11-arm, arch: arm64, file: ColaMD-*-win-arm64.exe, over: true }
         - { name: arm64 ZIP, os: windows-11-arm, arch: arm64, file: ColaMD-*-win-arm64.zip }
         - { name: x64, os: windows-latest, arch: x64, file: 'ColaMD-Setup-*.?.?.exe' }
     runs-on: ${{ matrix.os }}

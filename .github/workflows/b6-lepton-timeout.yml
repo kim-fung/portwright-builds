@@ -27,7 +27,7 @@ jobs:
         mkdir -p node_modules/electron-builder
         cat > node_modules/electron-builder/cli.js <<EOF
         const { execSync } = require("child_process")
-        console.log(process.argv.slice(2), process.env.LEPTON_UPDATE_CHANNEL)
+        console.log(process.argv.slice(2))
         execSync("sleep 600", { shell: "/bin/bash", stdio: "inherit" })
         for (const f of ["Lepton-1-win-arm64.exe", "latest-arm64.yml"]) require("fs").writeFileSync("dist/" + f, "arm64")
         EOF
@@ -96,7 +96,7 @@ jobs:
         mkdir -p node_modules/electron-builder
         cat > node_modules/electron-builder/cli.js <<EOF
         const { execSync } = require("child_process")
-        console.log(process.argv.slice(2), process.env.LEPTON_UPDATE_CHANNEL)
+        console.log(process.argv.slice(2))
         execSync("exit 1", { shell: "/bin/bash", stdio: "inherit" })
         for (const f of ["Lepton-1-win-arm64.exe", "latest-arm64.yml"]) require("fs").writeFileSync("dist/" + f, "arm64")
         EOF
@@ -165,7 +165,7 @@ jobs:
         mkdir -p node_modules/electron-builder
         cat > node_modules/electron-builder/cli.js <<EOF
         const { execSync } = require("child_process")
-        console.log(process.argv.slice(2), process.env.LEPTON_UPDATE_CHANNEL)
+        console.log(process.argv.slice(2))
         execSync("exit 0", { shell: "/bin/bash", stdio: "inherit" })
         for (const f of ["Lepton-1-win-arm64.exe", "latest-arm64.yml"]) require("fs").writeFileSync("dist/" + f, "arm64")
         EOF
@@ -234,7 +234,7 @@ jobs:
         mkdir -p node_modules/electron-builder
         cat > node_modules/electron-builder/cli.js <<EOF
         const { execSync } = require("child_process")
-        console.log(process.argv.slice(2), process.env.LEPTON_UPDATE_CHANNEL)
+        console.log(process.argv.slice(2))
         execSync("exit 0", { shell: "/bin/bash", stdio: "inherit" })
         for (const f of ["Lepton-1-win-arm64.exe", "latest-arm64.yml"]) require("fs").writeFileSync("dist/" + f, "arm64")
         EOF

@@ -1,17 +1,18 @@
 diff --git a/.github/workflows/tauri-release.yml b/.github/workflows/tauri-release.yml
-index c413c34..80c3067 100644
+index c413c34..2eb040b 100644
 --- a/.github/workflows/tauri-release.yml
 +++ b/.github/workflows/tauri-release.yml
-@@ -20,6 +20,8 @@ jobs:
+@@ -20,6 +20,9 @@ jobs:
    build:
      name: Build ${{ matrix.os_name }} ${{ matrix.arch }}
      runs-on: ${{ matrix.os }}
 +    # The release goes out without Windows arm64 if only that build fails.
 +    continue-on-error: ${{ matrix.os == 'windows-11-arm' }}
++    timeout-minutes: ${{ matrix.os == 'windows-11-arm' && 60 || 360 }}
      permissions:
        contents: read
      defaults:
-@@ -49,6 +51,11 @@ jobs:
+@@ -49,6 +52,11 @@ jobs:
              arch: x86_64
              build_args: ""
              rust_target: ""
@@ -23,7 +24,7 @@ index c413c34..80c3067 100644
  
      steps:
        - name: Checkout
-@@ -120,6 +127,7 @@ jobs:
+@@ -120,6 +128,7 @@ jobs:
            echo "APPLE_API_KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
  
        - name: Build Tauri app
@@ -31,7 +32,7 @@ index c413c34..80c3067 100644
          env:
            # Signs the updater artifacts (.app.tar.gz / .msi / .AppImage + .sig)
            # so installed apps can verify what they download.
-@@ -354,6 +362,9 @@ jobs:
+@@ -354,6 +363,9 @@ jobs:
    release:
      name: Create GitHub Release
      needs: [build, android]
@@ -41,7 +42,7 @@ index c413c34..80c3067 100644
      runs-on: ubuntu-latest
      permissions:
        contents: write
-@@ -389,11 +400,16 @@ jobs:
+@@ -389,11 +401,16 @@ jobs:
                "darwin-x86_64": f"Aictionary-{tag}_macos_x86_64.app.tar.gz",
                "linux-x86_64": f"Aictionary-{tag}_linux_x86_64.AppImage",
                "windows-x86_64": f"Aictionary-{tag}_windows_x86_64.msi",

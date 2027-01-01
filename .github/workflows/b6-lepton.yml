@@ -83,7 +83,12 @@ jobs:
         ls -l dist/*.exe dist/*.7z dist/*.yml
         cmp before/latest.yml dist/latest.yml
         (cd dist && sha256sum -c ../before/sums.txt)
-        cat dist/latest.yml dist/latest-arm64.yml dist/win-unpacked/resources/app-update.yml dist/win-arm64-unpacked/resources/app-update.yml
+        cat dist/latest.yml dist/latest-arm64.yml
+        for d in win-unpacked win-arm64-unpacked; do echo "$d"; cat dist/$d/resources/app-update.yml; done
+        grep -qx 'channel: latest-arm64' dist/win-arm64-unpacked/resources/app-update.yml
+        grep -qx 'owner: hackjutsu' dist/win-arm64-unpacked/resources/app-update.yml
+        grep -qx 'repo: Lepton' dist/win-arm64-unpacked/resources/app-update.yml
+        ! grep -q arm64 dist/win-unpacked/resources/app-update.yml
         cat > pick.cjs <<'EOF'
         const fs = require('fs'), assert = require('assert'), yaml = require('js-yaml')
         const { GitHubProvider } = require('electron-updater/out/providers/GitHubProvider')
@@ -115,6 +120,85 @@ jobs:
           dist/*.yml
         if-no-files-found: error
         retention-days: 5
+  old-tag:
+    name: The new workflow started by hand for the older tag v2.0.1-beta.5
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: hackjutsu/Lepton
+        ref: v2.0.1-beta.5
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Take only the workflow from the patched master
+      shell: bash
+      run: |-
+        git fetch --depth 1 origin d1e6738e05684ef32fb6c1517a5ec0d7e09137bd
+        git show FETCH_HEAD:.github/workflows/release.yml > .github/workflows/release.yml
+        git apply --verbose --include=.github/workflows/release.yml pw/patches/lepton.patch
+        git diff --stat
+        git diff --quiet -- electron-builder.js
+    - uses: actions/setup-node@v5
+      with:
+        node-version-file: .nvmrc
+        cache: npm
+    - name: Install npm 11
+      run: npm install -g npm@11
+    - name: Apply release version
+      run: npm version 2.0.1-beta.5 --no-git-tag-version --allow-same-version --ignore-scripts
+    - name: Install dependencies
+      run: npm ci
+    - name: Create a dummy OAuth account config
+      run: Copy-Item configs/accountDummy.js configs/account.js
+    - name: Prepare package assets
+      run: npm run package:prepare
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - name: Build x64 and ia32 with the unchanged step
+      shell: bash
+      run: |-
+        python -m pip install -q pyyaml
+        python pw/scripts/b6-p-step.py .github/workflows/release.yml build-windows 'Build and publish Windows artifacts' \
+          needs.release-context.outputs.publish_policy=never needs.release-context.outputs.github_release_type=prerelease secrets.GITHUB_TOKEN=
+        mkdir before; cp dist/latest.yml before/; (cd dist && sha256sum *.exe *.7z) > before/sums.txt
+    - name: Build Arm64 with the new step
+      shell: bash
+      run: |-
+        python pw/scripts/b6-p-step.py .github/workflows/release.yml build-windows 'Build and publish Windows arm64 artifacts' \
+          needs.release-context.outputs.publish_policy=never needs.release-context.outputs.github_release_type=prerelease secrets.GITHUB_TOKEN=
+    - name: Compare the files and the update files
+      shell: bash
+      run: |-
+        ls -l dist/*.exe dist/*.7z dist/*.yml
+        cmp before/latest.yml dist/latest.yml
+        (cd dist && sha256sum -c ../before/sums.txt)
+        cat dist/latest.yml dist/latest-arm64.yml
+        for d in win-unpacked win-arm64-unpacked; do echo "$d"; cat dist/$d/resources/app-update.yml; done
+        grep -qx 'channel: latest-arm64' dist/win-arm64-unpacked/resources/app-update.yml
+        grep -qx 'owner: hackjutsu' dist/win-arm64-unpacked/resources/app-update.yml
+        grep -qx 'repo: Lepton' dist/win-arm64-unpacked/resources/app-update.yml
+        ! grep -q arm64 dist/win-unpacked/resources/app-update.yml
+        cat > pick.cjs <<'EOF'
+        const fs = require('fs'), assert = require('assert'), yaml = require('js-yaml')
+        const { GitHubProvider } = require('electron-updater/out/providers/GitHubProvider')
+        const load = f => yaml.load(fs.readFileSync(f, 'utf8'))
+        const v = require('./package.json').version
+        for (const [dir, channel, files] of [
+          ['win-unpacked', 'latest', [`Lepton-${v}-win.exe`]], ['win-ia32-unpacked', 'latest', null], ['win-arm64-unpacked', 'latest-arm64', [`Lepton-${v}-win-arm64.exe`]]]) {
+          const provider = new GitHubProvider(load(`dist/${dir}/resources/app-update.yml`), { allowPrerelease: false, channel: null }, { platform: 'win32', executor: {}, isUseMultipleRangeRequest: true })
+          const names = load(`dist/${channel}.yml`).files.map(f => f.url)
+          console.log(dir, 'asks for', provider.channel + '.yml', names)
+          assert.equal(provider.channel, channel)
+          for (const n of files ?? []) assert(names.includes(n), n)
+          for (const n of names) assert.equal(n.includes('arm64'), channel === 'latest-arm64')
+        }
+        EOF
+        node pick.cjs
   start:
     name: Install and use (${{ matrix.name }})
     needs: build
