@@ -103,7 +103,7 @@ jobs:
         7z e ff.zip -off ffmpeg.exe -r | Select-Object -Last 2
         ./ff/ffmpeg.exe -hide_banner -loglevel error -f lavfi -i testsrc2=size=640x360:rate=25:duration=60 -f lavfi -i sine=duration=60 -c:v mpeg4 -q:v 3 -c:a aac -movflags +faststart C:\rssfeed\test.mp4
         Get-Item C:\rssfeed\*
-        Start-Process python -ArgumentList '-m','http.server','8123','--bind','127.0.0.1','--directory','C:\rssfeed' -WindowStyle Hidden -RedirectStandardError C:\rssserver.txt -RedirectStandardOutput C:\rssserver-out.txt
+        Start-Process python -ArgumentList 'pw-tools/scripts/rssguard_feeds.py','serve' -WindowStyle Hidden
     - name: Read feeds and play a video with the portable app
       if: ${{ !cancelled() }}
       uses: ./pw-tools/start-test

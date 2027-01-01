@@ -10,6 +10,17 @@ TITLE = 'Příliš žluťoučký kůň'
 FEEDS = (('Local feed (windows-1250)', 'http://127.0.0.1:8123/feed.xml', '{"type": 1, "encoding": "windows-1250"}'),
          ('GitHub over HTTPS', 'https://github.com/martinrotter/rssguard/releases.atom', '{"type": 3}'))
 
+if sys.argv[1:] == ['serve']:
+    import functools
+    import http.server
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *args):
+            with open(r'C:\rssserver.txt', 'a', encoding='utf-8') as log:
+                log.write(args[0] % args[1:] + '\n')
+
+    http.server.ThreadingHTTPServer(('127.0.0.1', 8123), functools.partial(Handler, directory=r'C:\rssfeed')).serve_forever()
+
 if sys.argv[1:] == ['check']:
     db = sqlite3.connect(f'file:{DB}?mode=ro', uri=True)
     rows = db.execute('select feed, title, length(contents) from Messages order by feed, id').fetchall()
