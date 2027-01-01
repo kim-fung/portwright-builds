@@ -178,16 +178,13 @@ jobs:
         pattern: artifacts-build-*
         path: files
         merge-multiple: true
-    - name: Start a download server with the new files
-      shell: pwsh
-      run: |-
-        Start-Process python -ArgumentList '-m','http.server','8765','--bind','127.0.0.1','--directory','files' -WindowStyle Hidden -RedirectStandardError server.log
-        Start-Sleep 4; Get-ChildItem files | Format-Table Name, Length
     - name: Installers in each shell
       shell: pwsh
       env:
         WANT: ${{ matrix.os == 'windows-11-arm' && 'aarch64' || 'x86_64' }}
       run: |-
+        $server=Start-Process python -ArgumentList '-m','http.server','8765','--bind','127.0.0.1','--directory','files' -WindowStyle Hidden -RedirectStandardError server.log -PassThru
+        Start-Sleep 5
         $env:INSTALLER_DOWNLOAD_URL='http://127.0.0.1:8765'
         $bad=0
         $shells=[ordered]@{
@@ -206,7 +203,7 @@ jobs:
         '== Git Bash'
         $env:PROTO_CLI_UNMANAGED_INSTALL="$env:RUNNER_TEMP\proto-bash"; $env:PROTO_CLI_INSTALL_DIR=$env:PROTO_CLI_UNMANAGED_INSTALL
         & 'C:\Program Files\Git\bin\bash.exe' -c 'uname -sm; command -v unzip; curl -LsSf http://127.0.0.1:8765/proto_cli-installer.sh | sh; find "$(cygpath "$PROTO_CLI_INSTALL_DIR")" -type f | xargs file' 2>&1
-        Get-Content server.log | Select-String 'GET'
+        Stop-Process $server; Start-Sleep 2; Get-Content server.log | Select-String 'GET'
         exit $bad
     - uses: ./start-test
       with:
@@ -271,21 +268,27 @@ jobs:
         '== with the released x64 version'
         proto install; "exit $LASTEXITCODE"
         node -p 'process.version+" "+process.arch'; go version; moon --version
-        Get-Content .protolock
+        Get-Content .protolock; Copy-Item .protolock ..\x64.protolock
         '== the same folder with the new Arm64 version'
-        Copy-Item ..\new\*.exe "$env:PROTO_HOME\bin" -Force
+        for($i=0;$i -lt 30;$i++){ try{ Copy-Item ..\new\*.exe "$env:PROTO_HOME\bin" -Force -ErrorAction Stop; break }catch{ "waiting: $_"; Start-Sleep 2; if($i -eq 5){ Get-Process | Where-Object { $_.Path -like "$env:PROTO_HOME*" } | ForEach-Object { "running: $($_.Path)"; Stop-Process $_ -Force } } } }
         proto --version
         node -p 'process.version+" "+process.arch'; "exit $LASTEXITCODE"
         go version; "exit $LASTEXITCODE"; moon --version; "exit $LASTEXITCODE"
         '-- proto install again'; proto install; "exit $LASTEXITCODE"
-        '-- proto status'; proto status; "exit $LASTEXITCODE"
+        '-- proto status'; proto status --json; "exit $LASTEXITCODE"
         node -p 'process.version+" "+process.arch'
         '-- install with the immutable lockfile'; proto install --immutable-lockfile; "exit $LASTEXITCODE"
         '-- a newer Node.js'; proto install node 24.11.0 --pin; "exit $LASTEXITCODE"; node -p 'process.version+" "+process.arch'
         '-- the same Node.js again with --force'; proto install node 24.10.0 --force; "exit $LASTEXITCODE"; proto run node 24.10.0 -- -p 'process.version+" "+process.arch'
+        '-- uninstall it and install it again'; proto uninstall node 24.10.0; "exit $LASTEXITCODE"; proto install node 24.10.0; "exit $LASTEXITCODE"; proto run node 24.10.0 -- -p 'process.version+" "+process.arch'
         '-- a newer moon'; proto install moon 2.1.0; "exit $LASTEXITCODE"
         '-- lockfile'; Get-Content .protolock
         '-- proto upgrade'; proto upgrade --check; "exit $LASTEXITCODE"; proto upgrade 0.65.3; "exit $LASTEXITCODE"; proto --version
+        '== an Arm64 PC without any tools, and the lockfile of an x64 PC'
+        $home1=$env:PROTO_HOME; $env:PROTO_HOME="$env:RUNNER_TEMP\fresh"; New-Item -ItemType Directory "$env:PROTO_HOME\bin",..\project2 -Force | Out-Null; Copy-Item ..\new\*.exe "$env:PROTO_HOME\bin"
+        Push-Location ..\project2; Set-Content .prototools "node = `"24.10.0`"`ngo = `"1.25.3`"`n`n[settings]`nlockfile = true"; Copy-Item ..\x64.protolock .protolock
+        & "$env:PROTO_HOME\bin\proto.exe" install; "exit $LASTEXITCODE"; & "$env:PROTO_HOME\bin\proto.exe" run node -- -p 'process.version+" "+process.arch'; Get-Content .protolock
+        Pop-Location; $env:PROTO_HOME=$home1
         '== proto upgrade with the x64 version'
         Copy-Item ..\old\*.exe "$env:PROTO_HOME\bin" -Force
         proto upgrade 0.65.3; "exit $LASTEXITCODE"; proto --version

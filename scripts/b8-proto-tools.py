@@ -42,6 +42,8 @@ for name, proto in (('x64', old), ('arm64', new)):
         code, text = run(proto, home, 'plugin', 'add', tool, registry[tool], '--to', 'global', cwd=work)
         if code:
             print('plugin add', tool, code, text[-400:], flush=True)
+    for tool, version in (('node', '24'), ('python', '3.13')):  # npm, pnpm, yarn and Poetry need them
+        print(name, 'pin', tool, run(proto, home, 'install', tool, version, '--pin', 'global', cwd=work)[0], flush=True)
     for tool, version in TOOLS + [(t, 'latest') for t in OTHERS]:
         code, text = run(proto, home, 'install', tool, version, cwd=work)
         entry = {'exit': code}
