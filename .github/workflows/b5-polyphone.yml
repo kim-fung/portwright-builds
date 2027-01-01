@@ -35,6 +35,7 @@ jobs:
       run: python packaging/set_version.py "2.8.0"
     - name: Install MSYS2 and required libraries
       uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e
+      timeout-minutes: 30
       with:
         msystem: CLANGARM64
         install: |
@@ -46,6 +47,7 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release \
           -DPOLYPHONE_OFFICIAL_BUILD=ON
     - name: Build Polyphone
+      timeout-minutes: 60
       shell: msys2 {0}
       run: |
         cmake --build build --parallel $(nproc)
@@ -150,6 +152,7 @@ jobs:
         Compress-Archive -Path deploy\* -DestinationPath "$portableName.zip" -CompressionLevel Optimal
         Write-Host "Created portable archive: $portableName.zip"
     - name: Install Inno Setup
+      timeout-minutes: 15
       shell: pwsh
       run: |
         choco install innosetup -y
@@ -321,6 +324,8 @@ jobs:
         path: |-
           renders/first
           hashes
+          convert/from-sf3.sf2
+          convert/vintage-from-sf3.sf2
         retention-days: 1
     - uses: ./pw-tools/start-test
       if: ${{ !cancelled() }}
@@ -649,6 +654,8 @@ jobs:
         path: |-
           renders/first
           hashes
+          convert/from-sf3.sf2
+          convert/vintage-from-sf3.sf2
         retention-days: 1
     - uses: ./pw-tools/start-test
       if: ${{ !cancelled() }}
@@ -694,3 +701,19 @@ jobs:
         diff polyphone-x64-renders/hashes/sfark.txt polyphone-arm64-renders/hashes/sfark.txt
         cat polyphone-x64-renders/hashes/sfark.txt
         diff polyphone-x64-renders/hashes/formats.txt polyphone-arm64-renders/hashes/formats.txt || echo "formats differ"
+    - name: Samples of the files made from sf3
+      if: ${{ !cancelled() }}
+      run: |-
+        python3 - <<'EOF'
+        import array, math
+        def samples(path):
+            data = open(path, 'rb').read()
+            i = data.index(b'smpl'); n = int.from_bytes(data[i + 4:i + 8], 'little')
+            return array.array('h', data[i + 8:i + 8 + n]), b'sm24' in data
+        for name in ('from-sf3', 'vintage-from-sf3'):
+            (a, a24), (b, b24) = (samples('polyphone-%s-renders/convert/%s.sf2' % (arch, name)) for arch in ('x64', 'arm64'))
+            assert len(a) == len(b)
+            d = [abs(x - y) for x, y in zip(a, b)]
+            m = max(d)
+            print('%s: %d samples, %d differ, largest difference %d of 32768 (%.1f dBFS), largest sample %d, 24 bits: %s %s' % (name, len(a), sum(x > 0 for x in d), m, 20 * math.log10(m / 32768) if m else -999, max(map(abs, a)), a24, b24))
+        EOF

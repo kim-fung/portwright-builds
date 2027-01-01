@@ -1,13 +1,14 @@
 diff --git a/.github/workflows/build-windows-aarch64.yml b/.github/workflows/build-windows-aarch64.yml
 new file mode 100644
-index 00000000..5532a967
+index 00000000..a9b6c01a
 --- /dev/null
 +++ b/.github/workflows/build-windows-aarch64.yml
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,277 @@
 +name: Build Polyphone for Windows aarch64
 +
 +# Same steps as build-windows-x64.yml, with Qt and the compiler of MSYS2 (CLANGARM64): Qt has no MinGW version for
-+# Windows on ARM. If this build or its signature fails, the release is created without the files for aarch64.
++# Windows on ARM. If this build or its signature fails, hangs or is cancelled, the release is created without the files
++# for aarch64 (see create-release in release-on-tag.yml).
 +
 +on:
 +  workflow_call:
@@ -45,6 +46,7 @@ index 00000000..5532a967
 +
 +      - name: Install MSYS2 and required libraries
 +        uses: msys2/setup-msys2@v2
++        timeout-minutes: 30
 +        with:
 +          msystem: CLANGARM64
 +          install: >
@@ -70,6 +72,7 @@ index 00000000..5532a967
 +            -DPOLYPHONE_OFFICIAL_BUILD=ON
 +
 +      - name: Build Polyphone
++        timeout-minutes: 60
 +        shell: msys2 {0}
 +        run: |
 +          cmake --build build --parallel $(nproc)
@@ -180,6 +183,7 @@ index 00000000..5532a967
 +          Write-Host "Created portable archive: $portableName.zip"
 +
 +      - name: Install Inno Setup
++        timeout-minutes: 15
 +        shell: pwsh
 +        run: |
 +          choco install innosetup -y
@@ -291,7 +295,7 @@ index 8b0225e7..d0c1ac67 100644
              artifacts/polyphone-linux-aarch64-appimage/*
              artifacts/polyphone-macos-x64-installer/*
 diff --git a/.github/workflows/release-on-tag.yml b/.github/workflows/release-on-tag.yml
-index 54ea8069..cf854279 100644
+index 54ea8069..5c6c1bfc 100644
 --- a/.github/workflows/release-on-tag.yml
 +++ b/.github/workflows/release-on-tag.yml
 @@ -17,6 +17,13 @@ jobs:
@@ -308,7 +312,7 @@ index 54ea8069..cf854279 100644
    build-linux-x64:
      uses: ./.github/workflows/build-linux-x64.yml
      with:
-@@ -47,6 +54,7 @@ jobs:
+@@ -47,11 +54,18 @@ jobs:
      needs:
        - ci
        - build-windows-x64
@@ -316,6 +320,17 @@ index 54ea8069..cf854279 100644
        - build-linux-x64
        - build-linux-aarch64
        - build-macos-x64
+       - build-macos-aarch64
+       - build-plugin
++    # Everything must succeed, except build-windows-aarch64: a new build has to be added here too
++    if: >-
++      ${{ !cancelled() && needs.ci.result == 'success'
++      && needs.build-windows-x64.result == 'success' && needs.build-linux-x64.result == 'success'
++      && needs.build-linux-aarch64.result == 'success' && needs.build-macos-x64.result == 'success'
++      && needs.build-macos-aarch64.result == 'success' && needs.build-plugin.result == 'success' }}
+     uses: ./.github/workflows/create-release.yml
+     with:
+       tag: ${{ github.ref_name }}
 diff --git a/README.md b/README.md
 index 4408558b..06b51feb 100644
 --- a/README.md
@@ -363,14 +378,14 @@ index 0b1a4c2f..f35828ed 100644
  [Languages]
  Name: "catalan"; MessagesFile: "compiler:Languages\Catalan.isl"
 diff --git a/sources/CMakeLists.txt b/sources/CMakeLists.txt
-index 4eaa463a..82f0f265 100644
+index 4eaa463a..ad4b2f68 100644
 --- a/sources/CMakeLists.txt
 +++ b/sources/CMakeLists.txt
 @@ -39,6 +39,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
  # -std=c++17, not gnu++17: with GNU extensions, GCC may fuse multiplications and additions (FMA, ARM) and the
  # renderings would differ
  set(CMAKE_CXX_EXTENSIONS OFF)
-+# Clang fuses them in both modes: turned off for Windows on ARM (sfArk also needs these exact roundings)
++# Clang fuses them in both modes: turned off for Windows on ARM
 +if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
 +    add_compile_options(-ffp-contract=off)
 +endif()
