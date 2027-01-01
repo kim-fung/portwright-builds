@@ -1,0 +1,280 @@
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index 875fea0..e5b05dc 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -148,6 +148,19 @@ jobs:
+       run: |
+         & "${Env:ProgramFiles(x86)}\\Inno Setup 6\\iscc.exe" InstallerScript-x86.iss    
+         
++    # The arm64 steps don't stop the release: if they fail, it has no arm64 files
++    - name: Build & Publish HASS.Agent arm64
++      id: build-arm64
++      continue-on-error: true
++      timeout-minutes: 20
++      working-directory: "D:\\a\\HASS.Agent\\HASS.Agent\\src"
++      run: |
++        $PSNativeCommandUseErrorActionPreference = $true
++        dotnet publish HASS.Agent\HASS.Agent\HASS.Agent.csproj -c Release -f net10.0-windows10.0.26100.0 -o HASS.Agent\HASS.Agent\bin\Publish-arm64\Release\ --no-self-contained -r win-arm64 -p:Platform=arm64
++        dotnet publish HASS.Agent\HASS.Agent.Satellite.Service\HASS.Agent.Satellite.Service.csproj -c Release -f net10.0-windows10.0.26100.0 -o HASS.Agent\HASS.Agent.Satellite.Service\bin\Publish-arm64\Release\ --no-self-contained -r win-arm64 -p:Platform=arm64
++        & "${Env:ProgramFiles(x86)}\Inno Setup 6\iscc.exe" /DArm64 HASS.Agent.Installer\InstallerScript-Service.iss
++        & "${Env:ProgramFiles(x86)}\Inno Setup 6\iscc.exe" /DArm64 HASS.Agent.Installer\InstallerScript.iss
++
+     - name: Decode the pfx
+       working-directory: "D:\\a\\HASS.Agent\\HASS.Agent\\src\\HASS.Agent.Installer"
+       run: |
+@@ -169,6 +182,17 @@ jobs:
+         $certificate = Get-PfxCertificate -FilePath ".\\HASS.Agent.Installer.pfx" -Password $certificatePassword
+         Set-AuthenticodeSignature -FilePath ".\\bin\\HASS.Agent.Installer.x86.exe" -Certificate $certificate -HashAlgorithm SHA256 -TimestampServer http://timestamp.digicert.com
+     
++    - name: Sign the arm64 installer
++      id: sign-arm64
++      if: steps.build-arm64.outcome == 'success'
++      continue-on-error: true
++      timeout-minutes: 5
++      working-directory: "D:\\a\\HASS.Agent\\HASS.Agent\\src\\HASS.Agent.Installer"
++      run: |
++        $certificatePassword = ConvertTo-SecureString "${{ secrets.BASE64_ENCODED_PFX_PASSWORD }}" -AsPlainText -Force
++        $certificate = Get-PfxCertificate -FilePath ".\\HASS.Agent.Installer.pfx" -Password $certificatePassword
++        Set-AuthenticodeSignature -FilePath ".\\bin\\HASS.Agent.Installer.arm64.exe" -Certificate $certificate -HashAlgorithm SHA256 -TimestampServer http://timestamp.digicert.com
++
+     - name: Remove the pfx
+       working-directory: "D:\\a\\HASS.Agent\\HASS.Agent\\src\\HASS.Agent.Installer"
+       run: Remove-Item -path ".\\HASS.Agent.Installer.pfx"
+@@ -211,6 +235,28 @@ jobs:
+         name: HASS.Agent.Installer.x86
+         path: "src\\HASS.Agent.Installer\\bin\\HASS.Agent.Installer.x86.exe"
+         
++    # Upload arm64 project artifacts
++    - name: Upload build artifacts arm64 (HASS Agent)
++      if: steps.sign-arm64.outcome == 'success'
++      uses: actions/upload-artifact@v7.0.1
++      with:
++        name: HASS.Agent.arm64
++        path: "src\\HASS.Agent\\HASS.Agent\\bin\\Publish-arm64\\Release"
++
++    - name: Upload build artifacts arm64 (HASS Agent Satellite Service)
++      if: steps.sign-arm64.outcome == 'success'
++      uses: actions/upload-artifact@v7.0.1
++      with:
++        name: HASS.Agent.Satellite.Service.arm64
++        path: "src\\HASS.Agent\\HASS.Agent.Satellite.Service\\bin\\Publish-arm64\\Release"
++
++    - name: Upload build artifacts arm64 (HASS Agent Installer)
++      if: steps.sign-arm64.outcome == 'success'
++      uses: actions/upload-artifact@v7.0.1
++      with:
++        name: HASS.Agent.Installer.arm64
++        path: "src\\HASS.Agent.Installer\\bin\\HASS.Agent.Installer.arm64.exe"
++
+     #- name: Debugging artifact paths
+     #  run: |
+     #    Set-Location src\HASS.Agent
+@@ -271,11 +317,17 @@ jobs:
+         name: HASS.Agent.Installer.x86
+         path: HASS.Agent.Installer.x86
+ 
++    # arm64 download, each artifact gets its own directory
++    - name: Download Build Artifacts arm64
++      uses: actions/download-artifact@v8.0.1
++      with:
++        pattern: HASS.Agent*.arm64
++
+ 
+     - name: Compress HASS Agent directories for manual install
+       run: |
+         ls -la
+-        zip -r HASS.Agent.Standalone.zip HASS.Agent HASS.Agent.Satellite.Service HASS.Agent.x86 HASS.Agent.Satellite.Service.x86
++        zip -r HASS.Agent.Standalone.zip HASS.Agent HASS.Agent.Satellite.Service HASS.Agent.x86 HASS.Agent.Satellite.Service.x86 $(ls -d HASS.Agent.arm64 HASS.Agent.Satellite.Service.arm64)
+         ls -la
+         
+     - name: Create Draft Release and Upload Build Artifacts
+@@ -286,4 +338,4 @@ jobs:
+         prerelease: ${{ github.event.inputs.prerelease }}
+         tag: ${{ github.event.inputs.releasetag }}
+         artifacts:
+-          HASS.Agent.Installer/HASS.Agent.Installer.exe,HASS.Agent.Installer.x86/HASS.Agent.Installer.x86.exe,HASS.Agent.Standalone.zip
++          HASS.Agent.Installer/HASS.Agent.Installer.exe,HASS.Agent.Installer.x86/HASS.Agent.Installer.x86.exe,HASS.Agent.Installer.arm64/HASS.Agent.Installer.arm64.exe,HASS.Agent.Standalone.zip
+diff --git a/src/HASS.Agent.Installer/InstallerScript-Service.iss b/src/HASS.Agent.Installer/InstallerScript-Service.iss
+index 3f3a190..9d23009 100644
+--- a/src/HASS.Agent.Installer/InstallerScript-Service.iss
++++ b/src/HASS.Agent.Installer/InstallerScript-Service.iss
+@@ -16,7 +16,19 @@
+ #define ServiceDisplayName "HASS.Agent - Satellite Service" 
+ #define ServiceDescription "Satellite service for HASS.Agent: a Windows based Home Assistant client. This service processes commands and sensors without the requirement of a logged-in user."
+ 
++; Build with iscc /DArm64 for the arm64 installer, without it for x64
++#ifdef Arm64
++  #define PublishDir "Publish-arm64"
++  #define InstallerSuffix ".arm64"
++#else
++  #define PublishDir "Publish-x64"
++  #define InstallerSuffix ""
++#endif
++
+ [Setup]
++#ifdef Arm64
++ArchitecturesAllowed=arm64
++#endif
+ ArchitecturesInstallIn64BitMode=x64compatible
+ ;SetupMutex=Global\HASS.Agent.Setup.Satellite.Mutex,HASS.Agent.Satellite.Setup.Mutex
+ AppMutex=Global\\HASS.Agent.Service.Mutex
+@@ -35,7 +47,7 @@ InfoBeforeFile=.\BeforeInstallNotice-Service.rtf
+ InfoAfterFile=.\AfterInstallNotice-Service.rtf
+ PrivilegesRequired=admin
+ OutputDir=.\bin
+-OutputBaseFilename=HASS.Agent.Service.Installer
++OutputBaseFilename=HASS.Agent.Service.Installer{#InstallerSuffix}
+ SetupIconFile=..\HASS.Agent\HASS.Agent.Shared\hassagent.ico
+ Compression=lzma
+ SolidCompression=yes
+@@ -51,7 +63,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
+ ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
+ [Files]
+ ; Service files
+-Source: "..\HASS.Agent\HASS.Agent.Satellite.Service\bin\Publish-x64\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; BeforeInstall: StopSatelliteService()
++Source: "..\HASS.Agent\HASS.Agent.Satellite.Service\bin\{#PublishDir}\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; BeforeInstall: StopSatelliteService()
+ 
+ [Run]
+ Filename: "{sys}\sc.exe"; Parameters: "start {#ServiceName}"; Description: "Start Satellite Service"; Flags: postinstall runhidden runascurrentuser
+diff --git a/src/HASS.Agent.Installer/InstallerScript.iss b/src/HASS.Agent.Installer/InstallerScript.iss
+index ef93fb1..816c4e1 100644
+--- a/src/HASS.Agent.Installer/InstallerScript.iss
++++ b/src/HASS.Agent.Installer/InstallerScript.iss
+@@ -16,7 +16,19 @@
+ #define MigrationNotice "MigrationNotice.rtf"
+ #define DotNetNotice "DotNet10Notice.rtf"
+ 
++; Build with iscc /DArm64 for the arm64 installer, without it for x64
++#ifdef Arm64
++  #define PublishDir "Publish-arm64"
++  #define InstallerSuffix ".arm64"
++#else
++  #define PublishDir "Publish-x64"
++  #define InstallerSuffix ""
++#endif
++
+ [Setup]
++#ifdef Arm64
++ArchitecturesAllowed=arm64
++#endif
+ ArchitecturesInstallIn64BitMode=x64compatible
+ SetupMutex=Global\HASS.Agent.Setup.Mutex,HASS.Agent.Setup.Mutex
+ ;AppMutex=HASS.Agent.App.Mutex
+@@ -36,7 +48,7 @@ InfoAfterFile=.\AfterInstallNotice.rtf
+ ; Uncomment the following line to run in non administrative install mode (install for current user only.)
+ PrivilegesRequired=lowest
+ OutputDir=.\bin
+-OutputBaseFilename=HASS.Agent.Installer
++OutputBaseFilename=HASS.Agent.Installer{#InstallerSuffix}
+ SetupIconFile=..\HASS.Agent\HASS.Agent.Shared\hassagent.ico
+ Compression=lzma
+ SolidCompression=yes
+@@ -55,11 +67,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
+ ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
+ [Files]
+ ; Client files
+-Source: "..\HASS.Agent\HASS.Agent\bin\Publish-x64\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
++Source: "..\HASS.Agent\HASS.Agent\bin\{#PublishDir}\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+ Source: "{#MigrationNotice}"; Flags: dontcopy
+ Source: "{#DotNetNotice}"; Flags: dontcopy
+ ; Service installer
+-Source: ".\bin\HASS.Agent.Service.Installer.exe"; DestDir: "{tmp}"; Flags: ignoreversion
++Source: ".\bin\HASS.Agent.Service.Installer{#InstallerSuffix}.exe"; DestDir: "{tmp}"; Flags: ignoreversion
+ 
+ [Icons]
+ Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+@@ -72,7 +84,7 @@ Type: files; Name: "{app}\HASS.Agent.sys"
+ 
+ [Run]
+ Filename: "{app}\{#MyAppExeName}"; Parameters: "compat_migrate"; Description: "Try to migrate configuration - use only once (administrative permissions required)"; Flags: postinstall runascurrentuser unchecked
+-Filename: "{tmp}\HASS.Agent.Service.Installer.exe"; Parameters: "{code:GetCmdLineParams}"; Description: "Install Satellite Service (administrative permissions required)"; Flags: postinstall runascurrentuser 
++Filename: "{tmp}\HASS.Agent.Service.Installer{#InstallerSuffix}.exe"; Parameters: "{code:GetCmdLineParams}"; Description: "Install Satellite Service (administrative permissions required)"; Flags: postinstall runascurrentuser 
+ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: postinstall skipifsilent nowait
+ 
+ [Code]
+diff --git a/src/HASS.Agent/HASS.Agent.Satellite.Service/HASS.Agent.Satellite.Service.csproj b/src/HASS.Agent/HASS.Agent.Satellite.Service/HASS.Agent.Satellite.Service.csproj
+index e0b414b..8cb0b7b 100644
+--- a/src/HASS.Agent/HASS.Agent.Satellite.Service/HASS.Agent.Satellite.Service.csproj
++++ b/src/HASS.Agent/HASS.Agent.Satellite.Service/HASS.Agent.Satellite.Service.csproj
+@@ -21,7 +21,7 @@
+     <AssemblyVersion>2.3.0</AssemblyVersion>
+     <ApplicationIcon>hass.ico</ApplicationIcon>
+     <FileVersion>2.3.0</FileVersion>
+-    <RuntimeIdentifiers>win-x64;win-x86</RuntimeIdentifiers>
++    <RuntimeIdentifiers>win-x64;win-x86;win-arm64</RuntimeIdentifiers>
+     <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+ 	<IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+   </PropertyGroup>
+diff --git a/src/HASS.Agent/HASS.Agent.Shared/HASS.Agent.Shared.csproj b/src/HASS.Agent/HASS.Agent.Shared/HASS.Agent.Shared.csproj
+index 340f4d7..54b75c5 100644
+--- a/src/HASS.Agent/HASS.Agent.Shared/HASS.Agent.Shared.csproj
++++ b/src/HASS.Agent/HASS.Agent.Shared/HASS.Agent.Shared.csproj
+@@ -22,7 +22,7 @@
+     <Nullable>enable</Nullable>
+     <WarningsAsErrors>Nullable</WarningsAsErrors>
+     <DebugType>full</DebugType>
+-    <RuntimeIdentifiers>win-x64;win-x86</RuntimeIdentifiers>
++    <RuntimeIdentifiers>win-x64;win-x86;win-arm64</RuntimeIdentifiers>
+     <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+ 	<IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+   </PropertyGroup>
+@@ -54,7 +54,7 @@
+   <ItemGroup>
+     <Reference Include="Interop.WUApiLib">
+       <HintPath>Libraries\Interop.WUApiLib.dll</HintPath>
+-      <EmbedInteropTypes>False</EmbedInteropTypes>
++      <EmbedInteropTypes>True</EmbedInteropTypes>
+     </Reference>
+     <Reference Include="System.Windows.Forms">
+       <HintPath>C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8\System.Windows.Forms.dll</HintPath>
+diff --git a/src/HASS.Agent/HASS.Agent.Shared/Managers/WindowsUpdatesManager.cs b/src/HASS.Agent/HASS.Agent.Shared/Managers/WindowsUpdatesManager.cs
+index b2bc3e7..338a997 100644
+--- a/src/HASS.Agent/HASS.Agent.Shared/Managers/WindowsUpdatesManager.cs
++++ b/src/HASS.Agent/HASS.Agent.Shared/Managers/WindowsUpdatesManager.cs
+@@ -70,7 +70,7 @@ namespace HASS.Agent.Shared.Managers
+                 var updateList = new List<WindowsUpdateInfo>();
+ 
+                 // prepare an updater session
+-                var uSession = new UpdateSessionClass();
++                var uSession = new UpdateSession();
+ 
+                 // prepare an updater searcher
+                 var uSearcher = uSession.CreateUpdateSearcher();
+diff --git a/src/HASS.Agent/HASS.Agent/HASS.Agent.csproj b/src/HASS.Agent/HASS.Agent/HASS.Agent.csproj
+index 6b1c6f5..cb6101b 100644
+--- a/src/HASS.Agent/HASS.Agent/HASS.Agent.csproj
++++ b/src/HASS.Agent/HASS.Agent/HASS.Agent.csproj
+@@ -38,7 +38,7 @@
+ 	<ErrorOnDuplicatePublishOutputFiles>false</ErrorOnDuplicatePublishOutputFiles>
+ 	<IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+-    <RuntimeIdentifiers>win-x64;win-x86</RuntimeIdentifiers>
++    <RuntimeIdentifiers>win-x64;win-x86;win-arm64</RuntimeIdentifiers>
+ 	<CsWinRTAotOptimizerEnabled>false</CsWinRTAotOptimizerEnabled>
+   </PropertyGroup>
+     
+diff --git a/src/HASS.Agent/HASS.Agent/Managers/UpdateManager.cs b/src/HASS.Agent/HASS.Agent/Managers/UpdateManager.cs
+index fdf257f..21d6012 100644
+--- a/src/HASS.Agent/HASS.Agent/Managers/UpdateManager.cs
++++ b/src/HASS.Agent/HASS.Agent/Managers/UpdateManager.cs
+@@ -1,5 +1,6 @@
+ ﻿using System.Diagnostics;
+ using System.IO;
++using System.Runtime.InteropServices;
+ using HASS.Agent.Enums;
+ using HASS.Agent.Functions;
+ using HASS.Agent.Models.Internal;
+@@ -178,7 +179,12 @@ internal static class UpdateManager
+         {
+             // get the installer
+             var installerAssetUrl = string.Empty;
+-            var installerVersionSuffix = IntPtr.Size == 8 ? "installer.exe" : "installer.x86.exe";
++            var installerVersionSuffix = RuntimeInformation.ProcessArchitecture switch
++            {
++                Architecture.Arm64 => "installer.arm64.exe",
++                Architecture.X86 => "installer.x86.exe",
++                _ => "installer.exe"
++            };
+ 
+             var installerAsset = pendingUpdate.GitHubRelease?.Assets.Select(x => x).FirstOrDefault(y => y.BrowserDownloadUrl.ToLower().EndsWith(installerVersionSuffix));
+             if (installerAsset == null)
