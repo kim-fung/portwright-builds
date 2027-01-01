@@ -1,0 +1,91 @@
+# Quick version of b6-androidmic.yml for work on the sound test: uses the installers of an earlier run. Publishes nothing.
+name: AndroidMic sound test
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-androidmic-sound.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  start:
+    name: Install, start and send sound (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { os: windows-11-arm, arch: arm64, target: aarch64 }
+        - { os: windows-latest, arch: x64, target: x86_64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      RUST_LOG: info
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: androidmic-windows
+        path: build
+        run-id: 53100815898
+        github-token: ${{ github.token }}
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version: '3.13'
+    - name: Add a virtual sound device
+      shell: pwsh
+      run: ./tools/scripts/b6-cable.ps1
+    - name: Install the released x64 version first
+      if: matrix.arch == 'arm64'
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'
+        Invoke-WebRequest https://github.com/teamclouday/AndroidMic/releases/download/2.2.12/android-mic_2.2.12_x64-setup.exe -OutFile old-setup.exe
+        Start-Process ./old-setup.exe /S -Wait
+        Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction Ignore | Where-Object DisplayName -Match 'AndroidMic|android-mic' | Format-List DisplayName, DisplayVersion, InstallLocation
+    - name: Settings for the test
+      shell: pwsh
+      run: |-
+        $folder = "$env:APPDATA\teamclouday\AndroidMic\config"
+        New-Item -ItemType Directory -Force $folder | Out-Null
+        Set-Content "$folder\AndroidMic.toml" "connection_mode = `"Tcp`"`nip = `"127.0.0.1`"`nport = 54345`nauto_connect = true"
+        'Start-Sleep 5; Get-NetTCPConnection -LocalPort 54345 -State Listen | Format-Table LocalAddress, LocalPort, OwningProcess' | Set-Content "$env:RUNNER_TEMP\wait.ps1"
+    - uses: ./tools/start-test
+      with:
+        path: build/${{ matrix.target }}-pc-windows-msvc/release/*setup.exe
+        main: android-mic.exe
+        window: 'true'
+        expect: ${{ matrix.arch }}
+        seconds: '20'
+        script: |
+          . "$env:RUNNER_TEMP\wait.ps1"
+          python tools/scripts/b6-record.py phone 6 "$env:RESULTS/tone.wav" tone 1000 3
+          if ($LASTEXITCODE) { throw 'The tone did not arrive' }
+          Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction Ignore | Where-Object DisplayName -Match 'AndroidMic|android-mic' | Format-List DisplayName, DisplayVersion, InstallLocation
+          Get-Process android-mic | Format-List Path
+          "APP=$env:APP_PATH" >> $env:GITHUB_ENV
+        artifact: androidmic-start-${{ matrix.arch }}
+    - name: Noise reduction with both libraries
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'
+        Get-Process android-mic -ErrorAction Ignore | Stop-Process -Force
+        $config = "$env:APPDATA\teamclouday\AndroidMic\config\AndroidMic.toml"
+        foreach ($kind in 'none', 'Rnnoise', 'Speexdsp') {
+          Start-Sleep 3
+          $more = if ($kind -eq 'none') { 'denoise = false' } else { "denoise = true`ndenoise_kind = `"$kind`"" }
+          Set-Content $config "connection_mode = `"Tcp`"`nip = `"127.0.0.1`"`nport = 54345`nauto_connect = true`n$more"
+          $app = Start-Process $env:APP -PassThru
+          Start-Sleep 15
+          Write-Host "Noise reduction: $kind"
+          python tools/scripts/b6-record.py phone 6 "$kind.wav" voice
+          if ($LASTEXITCODE -or $app.HasExited) { throw "$kind failed" }
+          Stop-Process -Id $app.Id -Force
+        }
+    - name: Show the log of the app
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: Get-ChildItem "$env:LOCALAPPDATA\teamclouday\AndroidMic" -Recurse -Filter *.log | ForEach-Object { $_.FullName; Get-Content $_ -Tail 60 }

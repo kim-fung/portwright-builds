@@ -2,6 +2,7 @@
 record.py <seconds> <file.wav> [<expected tone in Hz> <allowed difference>]
 With `phone` as the first word it also acts as the AndroidMic phone app: it connects to the PC app over TCP and sends sound while recording.
 AndroidMic changes the playback speed by up to 2% until it knows the clock of the phone (about 60 s), so the tone is recorded after that.
+The virtual sound card has its own clock. Its real speed is measured with the clock that also paces the phone, and tones are given in real Hz.
 phone <seconds> <file.wav> tone|voice [<expected tone> <allowed difference>]"""
 import socket, struct, sys, threading, time, wave
 import numpy as np
@@ -62,7 +63,16 @@ if phone:
 hosts = sd.query_hostapis()
 device = next(i for i, d in enumerate(sd.query_devices()) if d['max_input_channels'] and 'CABLE Output' in d['name'] and hosts[d['hostapi']]['name'] == 'Windows WASAPI')
 rate = int(sd.query_devices(device)['default_samplerate'])
-x = sd.rec(int(seconds * rate), rate, 1, 'float32', device=device, blocking=True)[:, 0]
+blocks, times = [], []
+def keep(data, frames, when, status):
+    times.append(time.perf_counter())
+    blocks.append(data[:, 0].copy())
+with sd.InputStream(rate, 480, device, 1, 'float32', callback=keep):
+    time.sleep(seconds)
+x = np.concatenate(blocks)
+ends = np.cumsum([len(b) for b in blocks])
+skip = len(blocks) // 10  # the first blocks can arrive late
+speed = float(np.polyfit(np.array(times[skip:]) - times[0], ends[skip:], 1)[0])
 stop.set()
 if problem:
     raise problem[0]
@@ -71,12 +81,13 @@ with wave.open(file, 'wb') as w:
     w.writeframes((np.clip(x, -1, 1) * 32767).astype('<i2').tobytes())
 rms = float(np.sqrt(np.mean(x ** 2)))
 spectrum = np.abs(np.fft.rfft(x * np.hanning(len(x))))
-freqs = np.fft.rfftfreq(len(x), 1 / rate)
+freqs = np.fft.rfftfreq(len(x), 1 / speed)
 peak = float(freqs[spectrum.argmax()])
 near = np.abs(freqs - peak) < 5
 share = float((spectrum[near] ** 2).sum() / (spectrum ** 2).sum()) if rms else 0
 quiet = float(np.mean(np.abs(x) < 1e-4))
-print(f'Recorded {len(x) / rate:.1f} s at {rate} Hz: level {20 * np.log10(rms + 1e-9):.1f} dB, strongest tone {peak:.1f} Hz with {share:.1%} of the energy, {quiet:.1%} silent samples')
+print(f'The sound card says {rate} Hz and really runs at {speed:.0f} Hz')
+print(f'Recorded {len(x) / rate:.1f} s: level {20 * np.log10(rms + 1e-9):.1f} dB, strongest tone {peak:.1f} Hz with {share:.1%} of the energy, {quiet:.1%} silent samples')
 if rms < 0.001:
     sys.exit('Nothing was heard')
 if args:
