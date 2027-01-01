@@ -154,6 +154,10 @@ jobs:
       env:
         HATCHZIP_EXPECT_PUNCH: '1'
         SHARD: ${{ matrix.shard }}
+        # Windows 11 takes the space for files in the user's Temp folder from its storage reserve,
+        # so free space doesn't change there and two tests fail, as x64 too (see b4-hatchzip-space.yml).
+        TEMP: ${{ runner.temp }}
+        TMP: ${{ runner.temp }}
       run: cargo nextest run --workspace --locked --no-fail-fast --features rar --partition "count:$SHARD"
   x64:
     runs-on: windows-2025
