@@ -8,6 +8,27 @@ name: ColaMD on Windows Arm64
 permissions:
   contents: read
 jobs:
+  check:
+    name: The project's own checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: marswaveai/ColaMD
+        ref: 4ecb319f4ac8c1a3b5bef6579502000438ba36a6
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      run: git apply --verbose pw/patches/colamd.patch
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 20
+    - run: npm install
+    - run: npm run check:ci
   build:
     name: Build
     runs-on: windows-latest

@@ -8,6 +8,29 @@ name: Lepton on Windows Arm64
 permissions:
   contents: read
 jobs:
+  check:
+    name: The project's unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: hackjutsu/Lepton
+        ref: d1e6738e05684ef32fb6c1517a5ec0d7e09137bd
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      run: git apply --verbose pw/patches/lepton.patch
+    - uses: actions/setup-node@v5
+      with:
+        node-version-file: .nvmrc
+    - run: npm install -g npm@11
+    - run: npm ci
+    - run: cp configs/accountDummy.js configs/account.js
+    - run: npx vitest run --exclude 'pw/**'
   build:
     name: Build
     runs-on: windows-latest
@@ -37,9 +60,6 @@ jobs:
       run: npm ci
     - name: Create a dummy OAuth account config
       run: Copy-Item configs/accountDummy.js configs/account.js
-    - name: Unit tests
-      shell: bash
-      run: npx vitest run --exclude 'pw/**'
     - name: Prepare package assets
       run: npm run package:prepare
     - uses: actions/setup-python@v6
