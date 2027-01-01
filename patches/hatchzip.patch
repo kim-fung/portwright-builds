@@ -1,5 +1,5 @@
 diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
-index 2f75f26..3a792ff 100644
+index 2f75f26..749ce01 100644
 --- a/.github/workflows/release.yml
 +++ b/.github/workflows/release.yml
 @@ -392,6 +392,56 @@ jobs:
@@ -11,7 +11,7 @@ index 2f75f26..3a792ff 100644
 +  # job fails, the release goes out without the zip; running the workflow by
 +  # hand on the tag adds it later. The time limits are on the steps: a step
 +  # over its limit fails, which continue-on-error covers, but a job over its
-+  # limit is cancelled, and that skips update-signing and pypi.
++  # limit is cancelled, and that skips pypi.
 +  windows-arm64:
 +    name: windows aarch64
 +    runs-on: windows-11-arm
@@ -59,16 +59,33 @@ index 2f75f26..3a792ff 100644
    # Both Mac architectures from one Apple Silicon runner. Only the native one
    # can be smoke tested; the Intel build is checked to be the right kind of file.
    #
-@@ -951,7 +1001,7 @@ jobs:
+@@ -949,10 +999,22 @@ jobs:
+ 
+   # Signs, in the `update-signing` environment, the only place the secret
    # HATCHZIP_UPDATE_KEY exists; the environment admits only version tags.
-   # Nothing is built here: it runs the program the job above built.
+-  # Nothing is built here: it runs the program the job above built.
++  # Nothing is built here: it runs the program the job above built. It needs
++  # every job but windows-arm64 to succeed, so a release without the ARM64 zip
++  # is still signed.
    update-signing:
 -    needs: [linux, linux-arm, windows, macos, linux-packages, sbom, update-signer]
+-    if: startsWith(github.ref, 'refs/tags/') && vars.UPDATE_SIGNING == 'true'
 +    needs: [linux, linux-arm, windows, windows-arm64, macos, linux-packages, sbom, update-signer]
-     if: startsWith(github.ref, 'refs/tags/') && vars.UPDATE_SIGNING == 'true'
++    if: >-
++      ${{ !cancelled()
++      && needs.linux.result == 'success'
++      && needs.linux-arm.result == 'success'
++      && needs.windows.result == 'success'
++      && needs.macos.result == 'success'
++      && needs.linux-packages.result == 'success'
++      && needs.sbom.result == 'success'
++      && needs.update-signer.result == 'success'
++      && startsWith(github.ref, 'refs/tags/')
++      && vars.UPDATE_SIGNING == 'true' }}
      runs-on: ubuntu-24.04
      timeout-minutes: 10
-@@ -1005,7 +1055,7 @@ jobs:
+     environment: update-signing
+@@ -1005,7 +1067,7 @@ jobs:
    # Runs when update-signing was skipped (no release key yet), not when any
    # job before it failed.
    publish:

@@ -1,6 +1,7 @@
-# What do HatchZip's update-signing, publish and pypi jobs do when a step of the ARM64 job reaches its own time limit, when the ARM64 job fails, or when an x64 job fails or reaches its job limit?
-# Stand-ins with the needs: and the unchanged if: of its release.yml. Tags and repository variables are replaced by conditions that are true here.
-# "today" is the workflow without the ARM64 job. Some jobs fail or time out on purpose. Builds, signs and publishes nothing.
+# What do HatchZip's update-signing, publish and pypi jobs do when a step of the ARM64 job reaches its limit, when the whole ARM64 job fails or is cancelled, or when an x64 job fails or is cancelled?
+# Stand-ins with the needs: and if: of its release.yml. Tags and repository variables are replaced by conditions that are true here.
+# A short job limit stands in for a cancelled job. "today" is the workflow without the ARM64 job and with the old condition of update-signing.
+# Some jobs fail or time out on purpose. Builds, signs and publishes nothing.
 name: b4-hatchzip-timeout
 'on':
   workflow_dispatch: null
@@ -57,7 +58,17 @@ jobs:
       timeout-minutes: 1
   arm64-step-limit--update-signing:
     needs: [linux, linux-arm, arm64-step-limit--windows, arm64-step-limit--windows-arm64, macos, linux-packages, sbom, update-signer]
-    if: startsWith(github.ref, 'refs/heads/') && github.repository == 'kim-fung/portwright-builds'
+    if: >-
+      ${{ !cancelled()
+      && needs.linux.result == 'success'
+      && needs.linux-arm.result == 'success'
+      && needs.arm64-step-limit--windows.result == 'success'
+      && needs.macos.result == 'success'
+      && needs.linux-packages.result == 'success'
+      && needs.sbom.result == 'success'
+      && needs.update-signer.result == 'success'
+      && startsWith(github.ref, 'refs/heads/')
+      && github.repository == 'kim-fung/portwright-builds' }}
     runs-on: ubuntu-latest
     steps:
     - run: echo ok
@@ -73,6 +84,44 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - run: echo ok
+  arm64-cancelled--windows:
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo ok
+  arm64-cancelled--windows-arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    continue-on-error: true
+    steps:
+    - run: sleep 240
+  arm64-cancelled--update-signing:
+    needs: [linux, linux-arm, arm64-cancelled--windows, arm64-cancelled--windows-arm64, macos, linux-packages, sbom, update-signer]
+    if: >-
+      ${{ !cancelled()
+      && needs.linux.result == 'success'
+      && needs.linux-arm.result == 'success'
+      && needs.arm64-cancelled--windows.result == 'success'
+      && needs.macos.result == 'success'
+      && needs.linux-packages.result == 'success'
+      && needs.sbom.result == 'success'
+      && needs.update-signer.result == 'success'
+      && startsWith(github.ref, 'refs/heads/')
+      && github.repository == 'kim-fung/portwright-builds' }}
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo ok
+  arm64-cancelled--publish:
+    needs: [linux, linux-arm, arm64-cancelled--windows, arm64-cancelled--windows-arm64, macos, linux-packages, sbom, update-signer, arm64-cancelled--update-signing]
+    if: ${{ !cancelled() && !failure() && startsWith(github.ref, 'refs/heads/') }}
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo ok
+  arm64-cancelled--pypi:
+    needs: [arm64-cancelled--publish, pypi-wheels, pypi-sdist]
+    if: startsWith(github.ref, 'refs/heads/') && github.repository == 'kim-fung/portwright-builds'
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo ok
   arm64-fails--windows:
     runs-on: ubuntu-latest
     steps:
@@ -84,7 +133,17 @@ jobs:
     - run: exit 1
   arm64-fails--update-signing:
     needs: [linux, linux-arm, arm64-fails--windows, arm64-fails--windows-arm64, macos, linux-packages, sbom, update-signer]
-    if: startsWith(github.ref, 'refs/heads/') && github.repository == 'kim-fung/portwright-builds'
+    if: >-
+      ${{ !cancelled()
+      && needs.linux.result == 'success'
+      && needs.linux-arm.result == 'success'
+      && needs.arm64-fails--windows.result == 'success'
+      && needs.macos.result == 'success'
+      && needs.linux-packages.result == 'success'
+      && needs.sbom.result == 'success'
+      && needs.update-signer.result == 'success'
+      && startsWith(github.ref, 'refs/heads/')
+      && github.repository == 'kim-fung/portwright-builds' }}
     runs-on: ubuntu-latest
     steps:
     - run: echo ok
@@ -111,7 +170,17 @@ jobs:
     - run: echo ok
   x64-fails--update-signing:
     needs: [linux, linux-arm, x64-fails--windows, x64-fails--windows-arm64, macos, linux-packages, sbom, update-signer]
-    if: startsWith(github.ref, 'refs/heads/') && github.repository == 'kim-fung/portwright-builds'
+    if: >-
+      ${{ !cancelled()
+      && needs.linux.result == 'success'
+      && needs.linux-arm.result == 'success'
+      && needs.x64-fails--windows.result == 'success'
+      && needs.macos.result == 'success'
+      && needs.linux-packages.result == 'success'
+      && needs.sbom.result == 'success'
+      && needs.update-signer.result == 'success'
+      && startsWith(github.ref, 'refs/heads/')
+      && github.repository == 'kim-fung/portwright-builds' }}
     runs-on: ubuntu-latest
     steps:
     - run: echo ok
@@ -127,60 +196,70 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - run: echo ok
-  x64-job-limit--windows:
+  x64-cancelled--windows:
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:
     - run: sleep 240
-  x64-job-limit--windows-arm64:
+  x64-cancelled--windows-arm64:
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
     - run: echo ok
-  x64-job-limit--update-signing:
-    needs: [linux, linux-arm, x64-job-limit--windows, x64-job-limit--windows-arm64, macos, linux-packages, sbom, update-signer]
-    if: startsWith(github.ref, 'refs/heads/') && github.repository == 'kim-fung/portwright-builds'
+  x64-cancelled--update-signing:
+    needs: [linux, linux-arm, x64-cancelled--windows, x64-cancelled--windows-arm64, macos, linux-packages, sbom, update-signer]
+    if: >-
+      ${{ !cancelled()
+      && needs.linux.result == 'success'
+      && needs.linux-arm.result == 'success'
+      && needs.x64-cancelled--windows.result == 'success'
+      && needs.macos.result == 'success'
+      && needs.linux-packages.result == 'success'
+      && needs.sbom.result == 'success'
+      && needs.update-signer.result == 'success'
+      && startsWith(github.ref, 'refs/heads/')
+      && github.repository == 'kim-fung/portwright-builds' }}
     runs-on: ubuntu-latest
     steps:
     - run: echo ok
-  x64-job-limit--publish:
-    needs: [linux, linux-arm, x64-job-limit--windows, x64-job-limit--windows-arm64, macos, linux-packages, sbom, update-signer, x64-job-limit--update-signing]
+  x64-cancelled--publish:
+    needs: [linux, linux-arm, x64-cancelled--windows, x64-cancelled--windows-arm64, macos, linux-packages, sbom, update-signer, x64-cancelled--update-signing]
     if: ${{ !cancelled() && !failure() && startsWith(github.ref, 'refs/heads/') }}
     runs-on: ubuntu-latest
     steps:
     - run: echo ok
-  x64-job-limit--pypi:
-    needs: [x64-job-limit--publish, pypi-wheels, pypi-sdist]
+  x64-cancelled--pypi:
+    needs: [x64-cancelled--publish, pypi-wheels, pypi-sdist]
     if: startsWith(github.ref, 'refs/heads/') && github.repository == 'kim-fung/portwright-builds'
     runs-on: ubuntu-latest
     steps:
     - run: echo ok
-  today-x64-job-limit--windows:
+  today-x64-cancelled--windows:
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:
     - run: sleep 240
-  today-x64-job-limit--update-signing:
-    needs: [linux, linux-arm, today-x64-job-limit--windows, macos, linux-packages, sbom, update-signer]
+  today-x64-cancelled--update-signing:
+    needs: [linux, linux-arm, today-x64-cancelled--windows, macos, linux-packages, sbom, update-signer]
     if: startsWith(github.ref, 'refs/heads/') && github.repository == 'kim-fung/portwright-builds'
     runs-on: ubuntu-latest
     steps:
     - run: echo ok
-  today-x64-job-limit--publish:
-    needs: [linux, linux-arm, today-x64-job-limit--windows, macos, linux-packages, sbom, update-signer, today-x64-job-limit--update-signing]
+  today-x64-cancelled--publish:
+    needs: [linux, linux-arm, today-x64-cancelled--windows, macos, linux-packages, sbom, update-signer, today-x64-cancelled--update-signing]
     if: ${{ !cancelled() && !failure() && startsWith(github.ref, 'refs/heads/') }}
     runs-on: ubuntu-latest
     steps:
     - run: echo ok
-  today-x64-job-limit--pypi:
-    needs: [today-x64-job-limit--publish, pypi-wheels, pypi-sdist]
+  today-x64-cancelled--pypi:
+    needs: [today-x64-cancelled--publish, pypi-wheels, pypi-sdist]
     if: startsWith(github.ref, 'refs/heads/') && github.repository == 'kim-fung/portwright-builds'
     runs-on: ubuntu-latest
     steps:
     - run: echo ok
   results:
     if: always()
-    needs: [arm64-step-limit--windows-arm64, arm64-step-limit--windows, arm64-step-limit--update-signing, arm64-step-limit--publish, arm64-step-limit--pypi, arm64-fails--windows-arm64, arm64-fails--windows, arm64-fails--update-signing, arm64-fails--publish, arm64-fails--pypi, x64-fails--windows-arm64, x64-fails--windows, x64-fails--update-signing, x64-fails--publish, x64-fails--pypi, x64-job-limit--windows-arm64, x64-job-limit--windows, x64-job-limit--update-signing, x64-job-limit--publish, x64-job-limit--pypi, today-x64-job-limit--windows, today-x64-job-limit--update-signing, today-x64-job-limit--publish, today-x64-job-limit--pypi]
+    needs: [arm64-step-limit--windows-arm64, arm64-step-limit--windows, arm64-step-limit--update-signing, arm64-step-limit--publish, arm64-step-limit--pypi, arm64-cancelled--windows-arm64, arm64-cancelled--windows, arm64-cancelled--update-signing, arm64-cancelled--publish, arm64-cancelled--pypi, arm64-fails--windows-arm64, arm64-fails--windows, arm64-fails--update-signing, arm64-fails--publish, arm64-fails--pypi, x64-fails--windows-arm64, x64-fails--windows, x64-fails--update-signing, x64-fails--publish, x64-fails--pypi, x64-cancelled--windows-arm64, x64-cancelled--windows, x64-cancelled--update-signing, x64-cancelled--publish, x64-cancelled--pypi, today-x64-cancelled--windows, today-x64-cancelled--update-signing, today-x64-cancelled--publish, today-x64-cancelled--pypi]
     runs-on: ubuntu-latest
     steps:
     - env:
