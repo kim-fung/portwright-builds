@@ -193,7 +193,7 @@ jobs:
           Get-ChildItem $root, $root\bin | Format-Table Name, Length
           (New-Object -ComObject Shell.Application).MinimizeAll()
           Add-Type -AssemblyName System.Drawing
-          Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra); [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint id); [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);'
+          Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra); [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint id); [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);'
           function Save-Picture($name) {
             $b = [Drawing.Bitmap]::new(1024, 768); $g = [Drawing.Graphics]::FromImage($b)
             $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\pictures\$name.png"); $g.Dispose(); $b.Dispose()
@@ -208,8 +208,11 @@ jobs:
           $game.Refresh(); $window = $game.MainWindowHandle
           # A new machine first shows the privacy settings of Windows over everything
           foreach ($i in 1..40) {
-            $null = [W.K]::SetWindowPos($window, [IntPtr]-1, 0, 0, 0, 0, 3)
-            $null = (New-Object -ComObject WScript.Shell).AppActivate($game.Id)
+            $null = [W.K]::SetWindowPos($window, [IntPtr]-1, 112, 30, 0, 0, 1)
+            if ([W.K]::GetForegroundWindow() -ne $window) {
+              # A click on the title bar, which always gives the window the keyboard
+              $null = [W.K]::SetCursorPos(500, 44); [W.K]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [W.K]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+            }
             Start-Sleep 3
             $front = [W.K]::GetForegroundWindow()
             if ($front -eq $window) { $inFront++ } else {
