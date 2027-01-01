@@ -20,7 +20,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: ProwlEngine/Prowl
-        ref: 5f262395386fc303e36ba928ad28dc16d8ca2e59
+        ref: c30678d1bf18415e503eea74933fb608cd8809c0
         fetch-depth: 0
         persist-credentials: false
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -67,7 +67,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: ProwlEngine/Prowl
-        ref: 5f262395386fc303e36ba928ad28dc16d8ca2e59
+        ref: c30678d1bf18415e503eea74933fb608cd8809c0
         path: prowl
         persist-credentials: false
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -83,6 +83,7 @@ jobs:
     - name: Build it again with the changed workflow, and compare it with the file in the patch
       run: |
         git -C prowl apply --verbose ../pw-tools/patches/prowl.patch
+        sha256sum prowl/Packages/prowl.audio/Plugins/runtimes/win-arm64/native/miniaudioex.dll
         python -m pip install -q pyyaml pefile
         python - <<'EOF'
         import yaml
@@ -120,7 +121,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: ProwlEngine/Prowl
-        ref: 5f262395386fc303e36ba928ad28dc16d8ca2e59
+        ref: c30678d1bf18415e503eea74933fb608cd8809c0
         fetch-depth: 0
         persist-credentials: false
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
