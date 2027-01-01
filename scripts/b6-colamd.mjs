@@ -18,6 +18,7 @@ try {
   if (!readFileSync(file, 'utf8').includes('# Hello from the test file')) throw new Error('The rest of the file changed');
   console.log(readFileSync(file, 'utf8'));
   await page.picture('2-edited');
+  await wait(3000); // The app ignores changes of the file around its own save.
   writeFileSync(file, readFileSync(file, 'utf8') + '\n\nAdded by another program.\n');
   await until('the change from outside in the window', async () => (await page.text()).includes('Added by another program.'), 20);
   await page.picture('3-changed-outside');

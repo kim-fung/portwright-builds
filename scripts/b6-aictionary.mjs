@@ -1,7 +1,7 @@
 // Lets Aictionary download its dictionary and looks up words.
 import { connect, until, wait } from './b6-p-page.mjs';
 
-const page = await connect((t) => t.url.includes('tauri.localhost'));
+const page = await connect((t) => t.url.includes('tauri.localhost') && !t.url.includes('popup'));
 try {
   console.log('Agent:', await page.js('navigator.userAgent'));
   await until('the question about the dictionary', () => page.js(`!!document.querySelector('[role=alertdialog]')`));
