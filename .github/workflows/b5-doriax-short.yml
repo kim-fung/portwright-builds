@@ -205,14 +205,19 @@ jobs:
         $dir = "$vs\VC\Auxiliary\Build"; Rename-Item "$dir\vcvarsall.bat" vcvarsall-real.bat
         Set-Content "$dir\vcvarsall.bat" '@call "%~dp0vcvarsall-real.bat" arm64'
         cmd /c "call `"$dir\vcvarsall.bat`" x64 && where cl && set VSCMD_ARG"; exit $LASTEXITCODE
-    - name: Play with clang-fixed
+    - name: Play with clang-arm64-env
       if: ${{ !cancelled() }}
       shell: pwsh
-      run: ./pw-tools/scripts/b5-doriax-play.ps1 -Editor gl -Kit clang -Arch arm64 -Name clang-fixed
-    - name: Play with ninja-cl-fixed
+      run: ./pw-tools/scripts/b5-doriax-play.ps1 -Editor gl -Kit clang -Arch arm64 -Name clang-arm64-env
+      continue-on-error: true
+    - name: Play with clang-arm64-env-filter
       if: ${{ !cancelled() }}
       shell: pwsh
-      run: ./pw-tools/scripts/b5-doriax-play.ps1 -Editor gl -Kit ninja-cl -Arch arm64 -Name ninja-cl-fixed
+      run: ./pw-tools/scripts/b5-doriax-play.ps1 -Editor gl -Kit clang -Arch arm64 -Name clang-arm64-env-filter -Filter
+    - name: Play with ninja-cl-arm64-env
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: ./pw-tools/scripts/b5-doriax-play.ps1 -Editor gl -Kit ninja-cl -Arch arm64 -Name ninja-cl-arm64-env
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       if: ${{ !cancelled() }}
       with:
@@ -257,6 +262,11 @@ jobs:
       if: ${{ !cancelled() }}
       shell: pwsh
       run: ./pw-tools/scripts/b5-doriax-play.ps1 -Editor gl -Kit clang -Arch x64 -Name clang
+      continue-on-error: true
+    - name: Play with clang-filter
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: ./pw-tools/scripts/b5-doriax-play.ps1 -Editor gl -Kit clang -Arch x64 -Name clang-filter -Filter
     - name: Play with ninja-cl
       if: ${{ !cancelled() }}
       shell: pwsh

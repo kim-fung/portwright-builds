@@ -1,5 +1,5 @@
 # Plays a project with C++ scripts in the Doriax editor and reads its log. Publishes nothing.
-param([string]$Editor, [string]$Kit, [string]$Arch, [string]$Name = $Kit)
+param([string]$Editor, [string]$Kit, [string]$Arch, [string]$Name = $Kit, [switch]$Filter)
 $ErrorActionPreference = 'Stop'
 $project = "$env:RUNNER_TEMP\play-$Name\lostslime"; $work = "$env:RUNNER_TEMP\play-$Name\run"
 New-Item -ItemType Directory $work | Out-Null
@@ -16,6 +16,15 @@ $build = switch ($Kit) {
 New-Item -ItemType Directory "$project\.doriax\user" -Force | Out-Null
 Set-Content "$project\.doriax\user\build.yaml" $build
 $editorPath = (Resolve-Path "$Editor\doriax-editor-cmd.exe").Path
+# copies the engine headers into the project, as opening it in the editor does
+& $editorPath ide --project $project | Select-Object -Last 5
+if ($LASTEXITCODE) { exit 1 }
+if ($Filter) {
+  # leaves out two options that Clang does not know for the MSVC ABI
+  Set-Content "$work\filter.py" "import subprocess, sys`nsys.exit(subprocess.call([a for a in sys.argv[1:] if a not in ('-fPIC', '-Wl,--no-undefined')]))"
+  $launcher = "$((Get-Command python).Source);$work\filter.py".Replace('\', '/')
+  $env:CMAKE_CXX_COMPILER_LAUNCHER = $launcher; $env:CMAKE_CXX_LINKER_LAUNCHER = $launcher
+}
 $p = Start-Process $editorPath -ArgumentList 'play', '--project', $project -WorkingDirectory $work -PassThru -RedirectStandardOutput "$work\out.txt" -RedirectStandardError "$work\err.txt"
 $null = $p.Handle
 $bad = 'Failed to load library|Build failed|CMake configuration failed|Build exception|Cannot play|Failed to'
@@ -41,6 +50,7 @@ Get-ChildItem "$project\.doriax" -Recurse -Filter *.dll | ForEach-Object {
   $b = [IO.File]::ReadAllBytes($_.FullName); $m = [int][BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4)
   "Script library: $($_.Name) is $($machines[$m])"; if ($machines[$m] -ne $Arch) { $script:wrong = $true }
 }
+if (Test-Path "$project\CMakeUserPresets.json") { $c = (Get-Content "$project\CMakeUserPresets.json" -Raw | ConvertFrom-Json).configurePresets[0]; "IDE preset: generator $($c.generator), architecture $($c.architecture | ConvertTo-Json -Compress)" }
 $ok = $running -and !$wrong -and $log -match 'Build completed successfully' -and $log -notmatch $bad
 "RESULT $Name on ${Arch}: $(if ($ok) { 'passed' } else { 'FAILED' })"
 exit [int](!$ok)
