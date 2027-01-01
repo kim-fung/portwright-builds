@@ -46,6 +46,15 @@ jobs:
     - name: Build with Gradle
       timeout-minutes: 20
       run: .\gradlew.bat dist --no-daemon
+    - name: Install WiX
+      if: matrix.arch == 'arm64'
+      timeout-minutes: 5
+      run: |
+        $ErrorActionPreference = 'Stop'
+        Invoke-WebRequest https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip -OutFile "$env:RUNNER_TEMP\wix.zip"
+        if ((Get-FileHash "$env:RUNNER_TEMP\wix.zip").Hash -ne '6AC824E1642D6F7277D0ED7EA09411A508F6116BA6FAE0AA5F2C7DAA2FF43D31') { throw 'Unexpected WiX checksum' }
+        Expand-Archive "$env:RUNNER_TEMP\wix.zip" "$env:RUNNER_TEMP\wix"
+        "$env:RUNNER_TEMP\wix" >> $env:GITHUB_PATH
     - name: Create Distribution
       timeout-minutes: 10
       run: .\scripts\build\create-distribution-windows-${{ matrix.arch }}.bat $env:VERSION

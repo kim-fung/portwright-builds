@@ -1,0 +1,131 @@
+# Builds Finamp from a pinned commit with the change in patches/, with the steps of its build.yml. Runs the project's integration test (it logs in to Jellyfin's public demo server and plays a track), then starts the app from the ZIP and from the MSIX. Publishes nothing.
+name: Finamp on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-finamp.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    name: build (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - {arch: arm64, os: windows-11-arm, flutter-channel: master, suffix: -arm64}
+        - {arch: x64, os: windows-latest, flutter-channel: stable, suffix: ''}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      BASE_NAME: Finamp-test-Windows${{ matrix.suffix }}
+    steps:
+    - name: Support longpaths
+      run: git config --system core.longpaths true
+    - name: Clone repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: finamp-app/finamp
+        ref: 6b45414531546289629958c21445011d5a7c9de5
+        persist-credentials: false
+    - name: Clone the patches
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/finamp.patch
+        git diff --stat
+    - name: Set up Rust (for smtc_windows)
+      uses: hecrj/setup-rust-action@v2
+    - name: Determine Flutter version
+      id: flutter-version
+      uses: ./.github/actions/flutter-version
+    - name: Set up Flutter
+      uses: subosito/flutter-action@v2
+      with:
+        channel: ${{ matrix.flutter-channel }}
+        flutter-version: ${{ steps.flutter-version.outputs.version }}
+        cache: false
+        pub-cache: false
+    - run: flutter doctor
+    - run: flutter pub get
+    - name: Inject ARM isar core and libmpv into cached packages
+      if: matrix.arch == 'arm64'
+      shell: bash
+      run: |
+        # The step of the patched build.yml, taken from the file itself.
+        python -m pip install -q pyyaml
+        python - <<'EOF'
+        import yaml
+        steps = yaml.safe_load(open('.github/workflows/build.yml', encoding='utf-8'))['jobs']['build-windows']['steps']
+        run = [s['run'] for s in steps if s.get('name', '').startswith('Inject ARM')]
+        assert len(run) == 1
+        open('inject.sh', 'w', encoding='utf-8', newline='\n').write(run[0])
+        EOF
+        cat inject.sh
+        bash -eo pipefail inject.sh
+    - run: flutter build windows
+    - name: Create the MSIX
+      run: |
+        dart run msix:create --install-certificate false --architecture ${{ matrix.arch }}
+        # move msix file with correct naming
+        mv build/windows/${{ matrix.arch }}/runner/Release/finamp.msix ./${{ env.BASE_NAME }}.msix
+    - name: Prepare release archive
+      run: |
+        # zip folder
+        powershell -Command "Compress-Archive -Path './build/windows/${{ matrix.arch }}/runner/Release/*' -DestinationPath './${{ env.BASE_NAME }}.zip'"
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect (Get-Item Finamp-test-*.zip).FullName
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: finamp-${{ matrix.arch }}
+        path: |
+          Finamp-test-*.zip
+          Finamp-test-*.msix
+        retention-days: 3
+    - name: Start the app from the ZIP
+      uses: ./pw/start-test
+      with:
+        path: Finamp-test-*.zip
+        main: finamp.exe
+        window: 'true'
+        seconds: '40'
+        expect: ${{ matrix.arch }}
+        artifact: finamp-start-${{ matrix.arch }}
+    - name: Install the MSIX and start the app
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference = 'Stop'
+        Get-Process finamp -ErrorAction Ignore | Stop-Process -Force
+        $msix = (Get-Item Finamp-test-*.msix).FullName
+        $signer = (Get-AuthenticodeSignature $msix).SignerCertificate
+        "Signed by: $($signer.Subject)"
+        # The msix package signs with its public test certificate. Trust it on this throwaway machine only.
+        $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root', 'LocalMachine'); $store.Open('ReadWrite'); $store.Add($signer); $store.Close()
+        powershell -NoProfile -Command "Add-AppxPackage -Path '$msix'; Get-AppxPackage com.unicornsonlsd.finamp | Format-List Name, Version, Architecture, PackageFamilyName; (Get-AppxPackage com.unicornsonlsd.finamp).PackageFamilyName + '!' + (Get-AppxPackage com.unicornsonlsd.finamp | Get-AppxPackageManifest).Package.Applications.Application.Id | Set-Content app.txt"
+        Start-Process explorer.exe "shell:AppsFolder\$((Get-Content app.txt).Trim())"
+        Start-Sleep 30
+        $p = Get-Process finamp; $p | Format-Table Id, Path, MainWindowTitle
+        if (($p | Select-Object -First 1).Path -notmatch 'WindowsApps') { throw 'This is not the app from the MSIX' }
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $pic = [Drawing.Bitmap]::new($b.Width, $b.Height); [Drawing.Graphics]::FromImage($pic).CopyFromScreen(0, 0, 0, 0, $pic.Size); $pic.Save("$PWD\msix.png")
+        $p | Stop-Process -Force
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: finamp-msix-picture-${{ matrix.arch }}
+        path: msix.png
+        retention-days: 3
+    - name: Run Integration Tests
+      if: ${{ !cancelled() }}
+      timeout-minutes: 40
+      shell: bash
+      run: flutter test integration_test/test_cases.dart -d windows

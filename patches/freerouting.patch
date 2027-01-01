@@ -1,8 +1,8 @@
 diff --git a/.github/workflows/create-release.yml b/.github/workflows/create-release.yml
-index 45d2ad1..d01201c 100644
+index 45d2ad1..e889274 100644
 --- a/.github/workflows/create-release.yml
 +++ b/.github/workflows/create-release.yml
-@@ -190,6 +190,42 @@ jobs:
+@@ -190,6 +190,51 @@ jobs:
            path: './scripts/build/freerouting-${{ needs.setup-release.outputs.version }}-windows-x64.msi'
            retention-days: 1
  
@@ -32,6 +32,15 @@ index 45d2ad1..d01201c 100644
 +      - name: Build with Gradle
 +        timeout-minutes: 20
 +        run: .\gradlew.bat dist --no-daemon
++      # jpackage needs WiX, which GitHub's Windows ARM64 image does not include.
++      - name: Install WiX
++        timeout-minutes: 5
++        run: |
++          $ErrorActionPreference = 'Stop'
++          Invoke-WebRequest https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip -OutFile "$env:RUNNER_TEMP\wix.zip"
++          if ((Get-FileHash "$env:RUNNER_TEMP\wix.zip").Hash -ne '6AC824E1642D6F7277D0ED7EA09411A508F6116BA6FAE0AA5F2C7DAA2FF43D31') { throw 'Unexpected WiX checksum' }
++          Expand-Archive "$env:RUNNER_TEMP\wix.zip" "$env:RUNNER_TEMP\wix"
++          "$env:RUNNER_TEMP\wix" >> $env:GITHUB_PATH
 +      - name: Create Distribution
 +        timeout-minutes: 10
 +        run: .\scripts\build\create-distribution-windows-arm64.bat ${{ needs.setup-release.outputs.version }}
@@ -45,7 +54,7 @@ index 45d2ad1..d01201c 100644
    build-macos-arm64:
      name: 'Build macOS ARM64 DMG'
      needs: [ setup-release ]
-@@ -528,11 +564,24 @@ jobs:
+@@ -528,11 +573,24 @@ jobs:
        - setup-release
        - build-jar
        - build-windows-x64
@@ -71,10 +80,10 @@ index 45d2ad1..d01201c 100644
      timeout-minutes: 30
      permissions:
 diff --git a/.github/workflows/create-snapshot.yml b/.github/workflows/create-snapshot.yml
-index cabcf13..891c0e7 100644
+index cabcf13..4e2d754 100644
 --- a/.github/workflows/create-snapshot.yml
 +++ b/.github/workflows/create-snapshot.yml
-@@ -200,6 +200,44 @@ jobs:
+@@ -200,6 +200,53 @@ jobs:
            path: './scripts/build/freerouting-${{ needs.setup-snapshot.outputs.snapshot_version }}-windows-x64.msi'
            retention-days: 1
  
@@ -106,6 +115,15 @@ index cabcf13..891c0e7 100644
 +      - name: Build with Gradle
 +        timeout-minutes: 20
 +        run: .\gradlew.bat dist --no-daemon
++      # jpackage needs WiX, which GitHub's Windows ARM64 image does not include.
++      - name: Install WiX
++        timeout-minutes: 5
++        run: |
++          $ErrorActionPreference = 'Stop'
++          Invoke-WebRequest https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip -OutFile "$env:RUNNER_TEMP\wix.zip"
++          if ((Get-FileHash "$env:RUNNER_TEMP\wix.zip").Hash -ne '6AC824E1642D6F7277D0ED7EA09411A508F6116BA6FAE0AA5F2C7DAA2FF43D31') { throw 'Unexpected WiX checksum' }
++          Expand-Archive "$env:RUNNER_TEMP\wix.zip" "$env:RUNNER_TEMP\wix"
++          "$env:RUNNER_TEMP\wix" >> $env:GITHUB_PATH
 +      - name: Create Distribution
 +        timeout-minutes: 10
 +        run: .\scripts\build\create-distribution-SNAPSHOT-windows-arm64.bat "${{ needs.setup-snapshot.outputs.snapshot_version }}"
@@ -119,7 +137,7 @@ index cabcf13..891c0e7 100644
    build-macos-arm64:
      needs: [ setup-snapshot ]
      runs-on: [ macos-15 ]
-@@ -454,11 +492,24 @@ jobs:
+@@ -454,11 +501,24 @@ jobs:
        - setup-snapshot
        - build-jar
        - build-windows-x64
@@ -144,7 +162,7 @@ index cabcf13..891c0e7 100644
      runs-on: [ ubuntu-latest ]
      timeout-minutes: 30
      concurrency:
-@@ -522,6 +573,14 @@ jobs:
+@@ -522,6 +582,14 @@ jobs:
            release-tag: SNAPSHOT
            repo-token: ${{ secrets.GITHUB_TOKEN }}
  
