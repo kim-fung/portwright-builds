@@ -1,0 +1,42 @@
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index 9491390..f7cf3a7 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -240,3 +240,25 @@ jobs:
+         with:
+           name: zk-${{ steps.vars.outputs.version }}-windows-x86_64.tar.gz
+           path: zk-${{ steps.vars.outputs.version }}-windows-x86_64.tar.gz
++      # Last, and allowed to fail, so a problem with Arm64 doesn't stop the release
++      - name: Build for Arm64
++        id: arm64
++        continue-on-error: true
++        timeout-minutes: 15
++        shell: bash
++        env:
++          GOARCH: arm64
++          CC: ${{ runner.temp }}/llvm-mingw-20261215-ucrt-x86_64/bin/aarch64-w64-mingw32-clang.exe
++        run: |
++          curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm-mingw.zip" https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-x86_64.zip
++          echo "3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797 *$RUNNER_TEMP/llvm-mingw.zip" | sha256sum -c
++          unzip -q "$RUNNER_TEMP/llvm-mingw.zip" -d "$RUNNER_TEMP"
++          go build -buildvcs=false -tags "fts5" -ldflags "-X=main.Version=${{ steps.vars.outputs.version }} -X=main.Build=${{ steps.vars.outputs.version }}"
++          tar -cvzf zk-${{ steps.vars.outputs.version }}-windows-arm64.tar.gz zk.exe
++      - name: Upload Arm64 artifact
++        if: steps.arm64.outcome == 'success'
++        continue-on-error: true
++        uses: actions/upload-artifact@v7
++        with:
++          name: zk-${{ steps.vars.outputs.version }}-windows-arm64.tar.gz
++          path: zk-${{ steps.vars.outputs.version }}-windows-arm64.tar.gz
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index a73a561..4eb0ffa 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -12,6 +12,7 @@ Format: `<description> (by @<contributor>, #<pr number>)`
+ - Disable full notebook scans when running regular commands
+   `notebook.scan = false` (by @paoValle, #788)
+ - Support note aliases for lsp link completion (by @nachoxmacho, #762)
++- Pre-built binary for Windows on Arm (by @kim-fung)
+ 
+ ### Fixed
+ 

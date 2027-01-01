@@ -1,0 +1,47 @@
+# Checks which files zk's release would get when the Arm64 steps fail or hang, and when the x64 build fails. One case fails on purpose; only the Check job must pass. Publishes nothing.
+name: zk on Windows Arm64, release conditions
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b7-zk-timeout.yml
+permissions:
+  contents: read
+jobs:
+  release:
+    name: ${{ matrix.case }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { case: all-good, x64: ok, arm64: ok }
+        - { case: arm-failed, x64: ok, arm64: failed }
+        - { case: arm-step-limit, x64: ok, arm64: limit }
+        - { case: x64-failed, x64: failed, arm64: ok }
+    uses: ./.github/workflows/b7-zk-release.yml
+    with:
+      case: ${{ matrix.case }}
+      x64: ${{ matrix.x64 }}
+      arm64: ${{ matrix.arm64 }}
+  check:
+    name: Check
+    needs: release
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        path: got
+        pattern: result-*
+    - name: The stand-in has the conditions of the patch
+      run: |-
+        for line in 'id: arm64' 'continue-on-error: true' "if: steps.arm64.outcome == 'success'"; do
+          grep -F "$line" patches/zk.patch && grep -qF "$line" .github/workflows/b7-zk-build.yml
+        done
+    - run: |-
+        got=$(cd got; for f in *; do echo "${f#result-}:$(cat "$f/result")"; done | sort | tr '\n' ' ')
+        want='all-good:arm64+x64 arm-failed:x64 arm-step-limit:x64 '
+        echo "Got:  $got"; echo "Want: $want"; [ "$got" = "$want" ]

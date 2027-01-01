@@ -1,0 +1,179 @@
+# Builds zk's Windows files with the steps of its own build workflow, from a pinned commit with the change in patches/, then uses both files with a small notebook and the language server. Publishes nothing.
+name: zk on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b7-zk.yml
+permissions:
+  contents: read
+env:
+  REF: 6b290378f1fe95ca92f0cfaf4bf943778d60f809
+jobs:
+  build:
+    name: Build with the steps of build-win
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: zk-org/zk
+        ref: ${{ env.REF }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw-tools/patches/zk.patch
+        git diff --stat
+        python -m pip install -q pyyaml "git+https://github.com/kim-fung/portwright@v0.11.0"
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version: 1.26
+    - name: Build
+      run: python pw-tools/scripts/b7-zk-steps.py .github/workflows/build.yml build-win
+    - name: Look at the files
+      shell: bash
+      run: |-
+        ls -l zk-v*.tar.gz
+        for arch in x86_64 arm64; do
+          mkdir "$arch" && tar -xzf zk-v*-windows-$arch.tar.gz -C "$arch" && ls -l "$arch"
+          "$RUNNER_TEMP"/llvm-mingw-*/bin/llvm-objdump.exe -p "$arch/zk.exe" | grep -i 'DLL Name' | sort -u
+          python -m portwright inspect "$arch/zk.exe" || true
+        done
+    - name: Make 3,000 notes for the test
+      shell: bash
+      run: go run ./cmd/gentestdata -output big -notes 3000
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: zk-files
+        path: |
+          zk-v*-windows-*.tar.gz
+          big
+        include-hidden-files: true
+        retention-days: 5
+        if-no-files-found: error
+  use:
+    name: Use it (${{ matrix.arch }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { os: windows-11-arm, arch: arm64, file: arm64 }
+        - { os: windows-latest, arch: x64, file: x86_64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: zk-files
+        path: files
+    - name: Unpack
+      shell: bash
+      run: |-
+        for file in x86_64 arm64; do mkdir "app-$file"; tar -xzf files/zk-v*-windows-$file.tar.gz -C "app-$file"; done
+    - uses: ./start-test
+      with:
+        path: app-${{ matrix.file }}/zk.exe
+        main: zk.exe
+        arguments: --version
+        window: 'false'
+        expect: ${{ matrix.arch }}
+        seconds: '10'
+        artifact: start-${{ matrix.arch }}
+    - name: Notebook, search, links and language server
+      shell: pwsh
+      env:
+        PYTHONUTF8: '1'
+      run: |-
+        New-Item -ItemType Directory answers | Out-Null
+        python scripts/b7-zk-use.py app-${{ matrix.file }}/zk.exe answers/${{ matrix.arch }}.json files/big
+        exit $LASTEXITCODE
+    - name: The x64 file on the Arm64 machine
+      if: matrix.arch == 'arm64'
+      shell: pwsh
+      env:
+        PYTHONUTF8: '1'
+      run: |-
+        python scripts/b7-zk-use.py app-x86_64/zk.exe answers/x64-on-arm64.json files/big
+        exit $LASTEXITCODE
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: answers-${{ matrix.arch }}
+        path: answers
+        retention-days: 5
+    # Defender flagged two released x64 files of zk before (issues 717 and 740)
+    - name: Microsoft Defender
+      continue-on-error: true
+      shell: pwsh
+      run: |-
+        Update-MpSignature -ErrorAction Continue
+        Get-MpComputerStatus | Select-Object AMServiceEnabled, AntivirusEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated | Format-List
+        foreach ($file in 'x86_64', 'arm64') {
+          "== $file"
+          & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File "$PWD\app-$file\zk.exe" -DisableRemediation
+          "Exit code $LASTEXITCODE (0 = nothing found, 2 = something found or an error)"
+        }
+        exit 0
+  tests:
+    name: Run its tests (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { os: windows-11-arm, arch: arm64, tool: aarch64, sha256: 229e7ee3a76c1a8a1814691508bbd1671976262f7b63b9c260aeac3bad047bc6 }
+        - { os: windows-latest, arch: x64, tool: x86_64, sha256: 3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      CGO_ENABLED: 1
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: zk-org/zk
+        ref: ${{ env.REF }}
+        persist-credentials: false
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version: 1.26
+    - name: Unit tests with the same compiler
+      shell: bash
+      run: |-
+        name=llvm-mingw-20261215-ucrt-${{ matrix.tool }}
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm-mingw.zip" "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$name.zip"
+        echo "${{ matrix.sha256 }} *$RUNNER_TEMP/llvm-mingw.zip" | sha256sum -c
+        unzip -q "$RUNNER_TEMP/llvm-mingw.zip" -d "$RUNNER_TEMP"
+        export CC="$(cygpath -m "$RUNNER_TEMP")/$name/bin/${{ matrix.tool }}-w64-mingw32-clang.exe"
+        go env GOARCH GOVERSION CC
+        go test -buildvcs=false -tags fts5 ./... 2>&1 | tee test.log || true
+        mkdir result
+        grep -E '^\s*--- FAIL|^FAIL|^ok|^panic' test.log | sed -E 's/\(?[0-9.]+s\)?//; s/\(cached\)//; s/[[:space:]]+/ /g' | sort > result/${{ matrix.arch }}.txt
+        cat result/${{ matrix.arch }}.txt
+        grep -q '^ok' result/${{ matrix.arch }}.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: tests-${{ matrix.arch }}
+        path: result
+        retention-days: 5
+  compare:
+    name: Same answers and same test results as x64
+    needs: [use, tests]
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: '{answers,tests}-*'
+        merge-multiple: true
+    - run: |-
+        ls -l *.json *.txt
+        diff x64.txt arm64.txt && echo "Same test results"
+        diff x64.json x64-on-arm64.json && diff x64.json arm64.json && echo "Same answers"

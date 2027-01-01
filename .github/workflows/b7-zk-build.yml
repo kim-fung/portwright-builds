@@ -1,0 +1,46 @@
+# Stand-in for zk's build.yml with the steps of the patch, used by b7-zk-release.yml. Publishes nothing.
+name: zk stand-in build
+'on':
+  workflow_call:
+    inputs:
+      case: { type: string, required: true }
+      x64: { type: string, required: true }
+      arm64: { type: string, required: true }
+permissions:
+  contents: read
+jobs:
+  build-other:
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo ok
+  build-win:
+    runs-on: windows-latest
+    steps:
+    - name: Build
+      shell: bash
+      run: |-
+        echo x64 > ${{ inputs.case }}-x86_64.txt
+        [ "${{ inputs.x64 }}" = ok ]
+    - name: Upload artifact
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ${{ inputs.case }}-x86_64
+        path: ${{ inputs.case }}-x86_64.txt
+        retention-days: 1
+    - name: Build for Arm64
+      id: arm64
+      continue-on-error: true
+      timeout-minutes: 1
+      shell: bash
+      run: |-
+        echo arm64 > ${{ inputs.case }}-arm64.txt
+        if [ "${{ inputs.arm64 }}" = limit ]; then sleep 400; fi
+        [ "${{ inputs.arm64 }}" = ok ]
+    - name: Upload Arm64 artifact
+      if: steps.arm64.outcome == 'success'
+      continue-on-error: true
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ${{ inputs.case }}-arm64
+        path: ${{ inputs.case }}-arm64.txt
+        retention-days: 1
