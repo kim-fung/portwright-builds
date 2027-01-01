@@ -1,0 +1,144 @@
+# Builds PyGlossary (Tk) from a pinned commit with the change in patches/, with the steps of its release workflow, then installs it and converts a glossary. Publishes nothing.
+name: b5-pyglossary
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b5-pyglossary.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    name: build (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - arch: x64
+          runner: windows-2022
+        - arch: arm64
+          runner: windows-11-arm
+    env:
+      PYTHONWARNDEFAULTENCODING: true
+      APPNAME: PyGlossaryTk
+      DIST_DIR: dist.nuitka.tk
+      DEFAULT_UI: tk
+      MAIN_SCRIPT: main.py
+      RESOURCE_DIR: resources
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: ilius/pyglossary
+        ref: 01134a69da57fb1d2556365e913c8f71bf8db0d7
+        persist-credentials: false
+        submodules: true
+        fetch-depth: 0
+        fetch-tags: true
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/pyglossary.patch
+        git diff --stat
+    - name: Set up Python 3.13
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.13'
+        architecture: ${{ matrix.arch }}
+    - name: Set environment variables
+      shell: bash
+      run: |
+        VERSION=$(git describe --abbrev=0 --tags || git describe)
+        echo "VERSION=$VERSION" >> $GITHUB_ENV
+        echo "VERSION_WITH_HASH=$(git describe)" >> $GITHUB_ENV
+        echo "FILENAME_BASE=PyGlossaryTk-${VERSION}-Windows-${RUNNER_ARCH}" >> $GITHUB_ENV
+    - name: create and activate venv
+      shell: cmd
+      run: python3 -m venv .venv && .venv\Scripts\activate.bat
+    - name: Create entry script for nuitka build
+      shell: cmd
+      run: python3 scripts/ci/create_entry_script.py
+    - name: install nuitka
+      shell: cmd
+      run: python3 -m pip install nuitka
+    - name: Install Dependencies
+      shell: cmd
+      run: python3 scripts/ci/win/install-deps.py
+    - name: Nuitka build
+      env:
+        PYTHONWARNDEFAULTENCODING: 0
+      timeout-minutes: ${{ matrix.arch == 'arm64' && 90 || 360 }}
+      shell: cmd
+      run: python scripts/ci/win/nuitka-build.py
+    - name: Copy assets
+      shell: cmd
+      run: python3 scripts/ci/win/copy_assets.py
+    - name: Pack to zip before uploading
+      shell: cmd
+      working-directory: ${{ env.DIST_DIR }}\${{ env.APPNAME }}.dist
+      run: |
+        7z a -tzip ..\..\${{ env.FILENAME_BASE }}-dist.zip .
+    - name: Upload Artifacts
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ${{ env.FILENAME_BASE }}
+        if-no-files-found: error
+        path: |
+          ${{ env.FILENAME_BASE }}-dist.zip
+        retention-days: 5
+    - name: Create Inno Installer
+      shell: cmd
+      run: iscc scripts/ci/win/inno_setup.iss /DMyAppName="PyGlossary (Tk)" /DMyAppExeName="${{ env.APPNAME }}.exe" /DOutputBaseFilenamePrefix="${{ env.APPNAME }}" /DMyAppVersion="${{ env.VERSION }}" /DArch="${{ matrix.arch }}" /DSourceFilesGlob="${{ github.workspace }}\${{ env.DIST_DIR }}\${{ env.APPNAME }}.dist\*" /DLicenseFile="${{ github.workspace }}\LICENSE" /O${{ github.workspace }}\Output
+    - name: Upload Inno Installer EXE
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ${{ env.FILENAME_BASE }}-installer
+        if-no-files-found: error
+        path: |
+          Output\*.exe
+        retention-days: 5
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect "${{ env.FILENAME_BASE }}-dist.zip"
+        python -m portwright inspect (Get-Item Output/*.exe).FullName
+        exit 0
+    - name: Libraries
+      shell: bash
+      run: python -c "import lzo, icu, lxml.etree; d = b'glossary' * 500; assert lzo.decompress(lzo.compress(d)) == d; print(icu.ICU_VERSION, lzo.__file__, icu.__file__)"
+    - uses: ./pw/start-test
+      with:
+        path: Output/*.exe
+        main: PyGlossaryTk.exe
+        window: 'true'
+        seconds: '30'
+        expect: ${{ matrix.arch }}
+        script: |-
+          $w = Join-Path $env:RUNNER_TEMP 'glossary'; New-Item -ItemType Directory -Force $w | Out-Null
+          "zebra`tan animal with stripes`näpple`ta fruit`nApple`tanother fruit`nbook`tpages to read" | Set-Content "$w\in.txt" -Encoding utf8NoBOM
+          function Convert-It($from, $to, $more) {
+            $p = Start-Process $env:APP_PATH -ArgumentList (@($from, $to, '--ui=none') + $more) -PassThru -RedirectStandardError "$w\err.txt" -RedirectStandardOutput "$w\out.log"
+            if (-not $p.WaitForExit(120000)) { throw "$to took too long" }
+            Get-Content "$w\err.txt", "$w\out.log" -Tail 15
+            if ($p.ExitCode -or -not (Test-Path $to)) { throw "$to was not written (exit code $($p.ExitCode))" }
+          }
+          Convert-It "$w\in.txt" "$w\dict.ifo"
+          Convert-It "$w\dict.ifo" "$w\back.txt"
+          Convert-It "$w\in.txt" "$w\dict.epub"
+          Convert-It "$w\in.txt" "$w\dict.slob"
+          Convert-It "$w\dict.slob" "$w\slob.txt"
+          Get-ChildItem $w | Format-Table Name, Length
+          Get-Content "$w\back.txt"; '---'; Get-Content "$w\slob.txt"
+          Copy-Item "$w\*.txt" $env:RESULTS
+          $words = { param($f) (Get-Content $f -Encoding utf8 | Where-Object { $_ -notlike '#*' } | ForEach-Object { $_.Split("`t")[0] }) }
+          $back = & $words "$w\back.txt"
+          $slob = & $words "$w\slob.txt"
+          foreach ($word in 'zebra', 'äpple', 'Apple', 'book') { if ($back -cnotcontains $word -or $slob -cnotcontains $word) { throw "$word is missing" } }
+        artifact: pyglossary-start-${{ matrix.arch }}

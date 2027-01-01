@@ -1,0 +1,79 @@
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index 7fcc1da..290ced3 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -35,9 +35,9 @@ jobs:
+           - os: windows-latest
+             platform: Windows
+             package-cmd: vp run package:win --publish=never
+-            cleanup-path: dist/win-unpacked
+-            verify-path: dist/win-unpacked
+-            fuse-path: dist/win-unpacked/Gitify.exe
++            cleanup-path: dist/win-unpacked dist/win-arm64-unpacked
++            verify-path: dist/win-unpacked dist/win-arm64-unpacked
++            fuse-path: dist/win-unpacked/Gitify.exe dist/win-arm64-unpacked/Gitify.exe
+             artifact-name: Gitify-dist-win
+           - os: ubuntu-latest
+             platform: Linux
+@@ -71,10 +71,10 @@ jobs:
+ 
+       - name: Verify packaged dependencies
+         shell: bash
+-        run: node scripts/verifyPackagedDependencies.js "${{ matrix.verify-path }}"
++        run: node scripts/verifyPackagedDependencies.js ${{ matrix.verify-path }}
+ 
+       - name: Verify Electron fuses
+-        run: node scripts/verifyFuses.js "${{ matrix.fuse-path }}"
++        run: node scripts/verifyFuses.js ${{ matrix.fuse-path }}
+ 
+       - name: Clean up builds
+         shell: bash
+diff --git a/.github/workflows/publish.yml b/.github/workflows/publish.yml
+index 49645e8..a3d0bb6 100644
+--- a/.github/workflows/publish.yml
++++ b/.github/workflows/publish.yml
+@@ -76,8 +76,8 @@ jobs:
+           - os: windows-latest
+             platform: Windows
+             package-cmd: vp run package:win --publish onTagOrDraft
+-            verify-path: dist/win-unpacked
+-            fuse-path: dist/win-unpacked/Gitify.exe
++            verify-path: dist/win-unpacked dist/win-arm64-unpacked
++            fuse-path: dist/win-unpacked/Gitify.exe dist/win-arm64-unpacked/Gitify.exe
+             artifact-name: Gitify-release-win
+             use-apple-notarization: false
+           - os: ubuntu-latest
+@@ -124,10 +124,10 @@ jobs:
+ 
+       - name: Verify packaged dependencies
+         shell: bash
+-        run: node scripts/verifyPackagedDependencies.js "${{ matrix.verify-path }}"
++        run: node scripts/verifyPackagedDependencies.js ${{ matrix.verify-path }}
+ 
+       - name: Verify Electron fuses
+-        run: node scripts/verifyFuses.js "${{ matrix.fuse-path }}"
++        run: node scripts/verifyFuses.js ${{ matrix.fuse-path }}
+ 
+       - name: Upload artifacts
+         uses: actions/upload-artifact@v7.0.2
+diff --git a/electron-builder.js b/electron-builder.js
+index 83f06b2..2fd08e2 100644
+--- a/electron-builder.js
++++ b/electron-builder.js
+@@ -78,7 +78,7 @@ const config = {
+     target: [
+       {
+         target: 'nsis',
+-        arch: ['x64'],
++        arch: ['x64', 'arm64'],
+       },
+     ],
+     icon: 'assets/images/app-icon.ico',
+@@ -86,6 +86,7 @@ const config = {
+   nsis: {
+     oneClick: false,
+     uninstallDisplayName: 'Gitify',
++    buildUniversalInstaller: false, // one installer per architecture
+   },
+   linux: {
+     target: ['AppImage', 'deb', 'rpm'],

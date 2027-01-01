@@ -1,0 +1,225 @@
+# Builds ScreenTask from a pinned commit with the change in patches/, with the steps of its release workflow, then starts it and opens the shared screen. Publishes nothing.
+name: b5-screentask
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b5-screentask.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: EslaMx7/ScreenTask
+        ref: 8ec5b47c33452069b82cd0613509b37581ce5dcd
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/screentask.patch
+        git diff --stat
+    - name: Setup .NET 10.0 SDK
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 10.0.x
+    - name: Restore dependencies
+      run: dotnet restore
+    - name: Match the tag with the app version
+      if: startsWith(github.ref, 'refs/tags/v')
+      shell: pwsh
+      run: |
+        # The update check compares the release tag with AppVersion. A mismatch hides updates or repeats the prompt.
+        $app = [regex]::Match((Get-Content ScreenTask/Constants.cs -Raw), 'AppVersion = "([\d.]+)"').Groups[1].Value
+        $project = [regex]::Match((Get-Content ScreenTask/ScreenTask.csproj -Raw), '<Version>([\d.]+)</Version>').Groups[1].Value
+        $tag = $env:GITHUB_REF_NAME.TrimStart('v')
+        if ($app -ne $project) { throw "AppVersion $app does not match project version $project" }
+        if (($app -replace '(\.0)+$', '') -ne ($tag -replace '(\.0)+$', '')) { throw "Tag v$tag does not match AppVersion $app" }
+    - name: Verify Web Viewer syntax and i18n catalogs
+      run: |
+        node -c ScreenTask/WebServer/viewer-i18n.js
+        node -c ScreenTask/WebServer/viewer.js
+        node scripts/check-viewer-i18n.mjs
+    - name: Build & Run Automated Test Suite
+      run: |
+        dotnet build -c Release --no-restore
+        dotnet test -c Release --no-build --verbosity normal
+    - name: Package Standalone & Framework-Dependent Binaries
+      shell: pwsh
+      run: |
+        # Note: Keep major release tags 2-5 chars (e.g., "v3.0") so legacy v1.2 clients
+        # matching \"tag_name\":\"(.{2,5})\", detect the update on startup.
+        $tag = if ($env:GITHUB_REF_NAME -like "v*") { $env:GITHUB_REF_NAME } else { "v3.0" }
+        New-Item -ItemType Directory -Force -Path dist | Out-Null
+
+        # 1. Standalone Self-Contained Single-File EXE (Zero .NET runtime install required)
+        dotnet publish ScreenTask/ScreenTask.csproj -c Release -r win-x64 --self-contained true `
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false `
+          -o publish/standalone
+
+        Copy-Item "publish/standalone/ScreenTask.exe" "dist/ScreenTask-$tag-win-x64-standalone.exe"
+
+        # Verify standalone single-file EXE bundles all 7 locales with no external culture folders
+        $isolatedDir = Join-Path $env:RUNNER_TEMP "isolated-release-i18n-check"
+        if (Test-Path $isolatedDir) { Remove-Item -Recurse -Force $isolatedDir }
+        New-Item -ItemType Directory -Path $isolatedDir | Out-Null
+        Copy-Item "dist/ScreenTask-$tag-win-x64-standalone.exe" (Join-Path $isolatedDir "ScreenTask.exe")
+        $stdout = Join-Path $isolatedDir "stdout.txt"
+        $stderr = Join-Path $isolatedDir "stderr.txt"
+        $proc = Start-Process -FilePath (Join-Path $isolatedDir "ScreenTask.exe") `
+          -ArgumentList "--verify-i18n" -Wait -PassThru `
+          -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+        $outText = if (Test-Path $stdout) { Get-Content $stdout -Raw } else { "" }
+        $errText = if (Test-Path $stderr) { Get-Content $stderr -Raw } else { "" }
+        Write-Host "standalone --verify-i18n stdout: $outText"
+        if ($errText) { Write-Host "standalone --verify-i18n stderr: $errText" }
+        if ($proc.ExitCode -ne 0 -or $outText -notmatch "i18n-ok:en,ar,de,es,fr,zh-Hans,zh-Hant") {
+          throw "Standalone EXE --verify-i18n failed (exit=$($proc.ExitCode)): $outText $errText"
+        }
+
+        # 2. Lightweight Framework-Dependent Single-File ZIP (Requires .NET 10 Desktop Runtime)
+        dotnet publish ScreenTask/ScreenTask.csproj -c Release -r win-x64 --self-contained false `
+          -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false `
+          -o publish/fxdependent
+
+        Compress-Archive -Path "publish/fxdependent/ScreenTask.exe", "README.md", "LICENSE" `
+          -DestinationPath "dist/ScreenTask-$tag-win-x64-portable.zip" -Force
+
+        # 3. Generate SHA-256 Checksums
+        Push-Location dist
+        $lines = @("ScreenTask-$tag-win-x64-standalone.exe", "ScreenTask-$tag-win-x64-portable.zip") | ForEach-Object {
+          $hash = (Get-FileHash $_ -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $_"
+        }
+        [System.IO.File]::WriteAllLines((Join-Path $PWD "SHA256SUMS.txt"), $lines)
+        Get-Content "SHA256SUMS.txt"
+        Pop-Location
+    - name: Package Arm64 Binaries
+      timeout-minutes: 15
+      shell: pwsh
+      run: |
+        $tag = if ($env:GITHUB_REF_NAME -like "v*") { $env:GITHUB_REF_NAME } else { "v3.0" }
+
+        dotnet publish ScreenTask/ScreenTask.csproj -c Release -r win-arm64 --self-contained true `
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false `
+          -o publish/standalone-arm64
+        if ($LASTEXITCODE -ne 0) { throw "The standalone Arm64 build failed" }
+
+        dotnet publish ScreenTask/ScreenTask.csproj -c Release -r win-arm64 --self-contained false `
+          -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false `
+          -o publish/fxdependent-arm64
+        if ($LASTEXITCODE -ne 0) { throw "The portable Arm64 build failed" }
+
+        Copy-Item "publish/standalone-arm64/ScreenTask.exe" "dist/ScreenTask-$tag-win-arm64-standalone.exe"
+        Compress-Archive -Path "publish/fxdependent-arm64/ScreenTask.exe", "README.md", "LICENSE" `
+          -DestinationPath "dist/ScreenTask-$tag-win-arm64-portable.zip" -Force
+
+        Push-Location dist
+        $lines = @("ScreenTask-$tag-win-arm64-standalone.exe", "ScreenTask-$tag-win-arm64-portable.zip") | ForEach-Object {
+          $hash = (Get-FileHash $_ -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $_"
+        }
+        [System.IO.File]::AppendAllLines((Join-Path $PWD "SHA256SUMS.txt"), [string[]]$lines)
+        Get-Content "SHA256SUMS.txt"
+        Pop-Location
+    - name: Upload Release Artifacts
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ScreenTask-Release-Packages
+        path: dist/*
+        if-no-files-found: error
+        retention-days: 5
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect publish/fxdependent-arm64
+        python -m portwright inspect (Get-Item dist/*-arm64-standalone.exe).FullName
+        exit 0
+  start:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: windows-11-arm
+          arch: arm64
+        - os: windows-latest
+          arch: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: ScreenTask-Release-Packages
+        path: build
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - uses: actions/setup-dotnet@v5
+      with:
+        dotnet-version: 10.0.x
+    - name: Languages and checksums
+      shell: pwsh
+      run: |-
+        $exe = (Get-Item build/*-win-${{ matrix.arch }}-standalone.exe).FullName
+        $p = Start-Process $exe '--verify-i18n' -Wait -PassThru -RedirectStandardOutput out.txt; Get-Content out.txt
+        if ($p.ExitCode) { exit 1 }
+        foreach ($line in Get-Content build/SHA256SUMS.txt) { $hash, $name = $line -split '  '; if ((Get-FileHash "build/$name").Hash -ne $hash) { throw $name }; "$name OK" }
+        if ((Get-Content build/SHA256SUMS.txt).Count -ne 4) { throw 'SHA256SUMS.txt should list four files' }
+    - name: Start sharing at launch
+      shell: pwsh
+      run: |-
+        $dir = Join-Path $env:APPDATA 'ScreenTask'; New-Item -ItemType Directory -Force $dir | Out-Null
+        '<?xml version="1.0" encoding="utf-8"?><AppSettings><IP>127.0.0.1</IP><Port>7070</Port><IsAutoStartServerEnabled>true</IsAutoStartServerEnabled><Language>en</Language></AppSettings>' | Set-Content "$dir\settings.xml"
+    - uses: ./pw/start-test
+      with:
+        path: build/*-win-${{ matrix.arch }}-standalone.exe
+        main: ScreenTask.exe
+        window: 'true'
+        seconds: '30'
+        expect: ${{ matrix.arch }}
+        script: |-
+          $file = Join-Path $env:RESULTS 'shared-screen.jpg'
+          for ($i = 0; $i -lt 30; $i++) { try { Invoke-WebRequest http://127.0.0.1:7070/ScreenTask.jpg -OutFile $file; break } catch { Start-Sleep 1 } }
+          $status = Invoke-RestMethod http://127.0.0.1:7070/api/status; $status | ConvertTo-Json
+          $page = (Invoke-WebRequest http://127.0.0.1:7070/).Content; "Viewer page: $($page.Length) characters"
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $picture = [Drawing.Image]::FromFile($file); "Shared picture: $($picture.Width) x $($picture.Height)"
+          $colors = [Collections.Generic.HashSet[int]]::new(); for ($x = 0; $x -lt $picture.Width; $x += 16) { for ($y = 0; $y -lt $picture.Height; $y += 16) { $null = $colors.Add($picture.GetPixel($x, $y).ToArgb()) } }
+          "Colors: $($colors.Count)"
+          if ($colors.Count -lt 20 -or $picture.Width -lt 600) { throw 'The shared picture is empty' }
+        artifact: screentask-standalone-${{ matrix.arch }}
+    - uses: ./pw/start-test
+      with:
+        path: build/*-win-${{ matrix.arch }}-portable.zip
+        main: ScreenTask.exe
+        window: 'true'
+        seconds: '30'
+        expect: ${{ matrix.arch }}
+        script: |-
+          $file = Join-Path $env:RESULTS 'shared-screen.jpg'
+          for ($i = 0; $i -lt 30; $i++) { try { Invoke-WebRequest http://127.0.0.1:7070/ScreenTask.jpg -OutFile $file; break } catch { Start-Sleep 1 } }
+          $status = Invoke-RestMethod http://127.0.0.1:7070/api/status; $status | ConvertTo-Json
+          $page = (Invoke-WebRequest http://127.0.0.1:7070/).Content; "Viewer page: $($page.Length) characters"
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $picture = [Drawing.Image]::FromFile($file); "Shared picture: $($picture.Width) x $($picture.Height)"
+          $colors = [Collections.Generic.HashSet[int]]::new(); for ($x = 0; $x -lt $picture.Width; $x += 16) { for ($y = 0; $y -lt $picture.Height; $y += 16) { $null = $colors.Add($picture.GetPixel($x, $y).ToArgb()) } }
+          "Colors: $($colors.Count)"
+          if ($colors.Count -lt 20 -or $picture.Width -lt 600) { throw 'The shared picture is empty' }
+        artifact: screentask-portable-${{ matrix.arch }}

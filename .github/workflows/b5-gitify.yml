@@ -1,0 +1,174 @@
+# Builds Gitify from a pinned commit with the change in patches/, with the steps of its build workflow, then installs it and shows a notification from a local server. Publishes nothing.
+name: b5-gitify
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b5-gitify.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: gitify-app/gitify
+        ref: 13cbcd2759fe0641b01b10924e7b67342c3abfda
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/gitify.patch
+        git diff --stat
+    - name: Setup Vite+
+      uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060
+      with:
+        cache: true
+    - name: Build application
+      run: vp run build
+    - name: Package for Windows
+      run: vp run package:win --publish=never
+    - name: Verify packaged dependencies
+      shell: bash
+      run: node scripts/verifyPackagedDependencies.js dist/win-unpacked dist/win-arm64-unpacked
+    - name: Verify Electron fuses
+      run: node scripts/verifyFuses.js dist/win-unpacked/Gitify.exe dist/win-arm64-unpacked/Gitify.exe
+    - name: Update file
+      shell: bash
+      run: |-
+        ls -l dist/*.exe dist/*.yml; cat dist/latest.yml
+        cat > pick.cjs <<'EOF'
+        const fs = require('fs'), assert = require('assert'), path = require('path')
+        const dir = fs.realpathSync('node_modules/electron-updater')
+        const p = require(path.join(dir, 'out/providers/Provider.js'))
+        const v = require('./package.json').version, x64 = `Gitify-Setup-${v}.exe`, arm64 = `Gitify-Setup-${v}-arm64.exe`
+        const info = p.parseUpdateInfo(fs.readFileSync('dist/latest.yml', 'utf8'), 'latest.yml', new URL('https://example.com/latest.yml'))
+        assert.deepEqual(info.files.map(f => f.url), [x64, arm64]); assert.equal(info.path, x64)
+        for (const [arch, want] of [['x64', x64], ['arm64', arm64]]) {
+          Object.defineProperty(process, 'arch', { value: arch })
+          const got = p.findFile(p.resolveFiles(info, new URL('https://example.com/')), 'exe').url.pathname.slice(1)
+          console.log(require(path.join(dir, 'package.json')).version, arch, got); assert.equal(got, want)
+        }
+        // Apps with an older electron-updater take the first installer. The website looks for the x64 name.
+        assert.equal(info.files[0].url, x64); assert(x64.match(/Gitify-Setup-\d+.\d+.\d+.exe/g)); assert(!arm64.match(/Gitify-Setup-\d+.\d+.\d+.exe/g))
+        EOF
+        node pick.cjs
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect dist/win-arm64-unpacked
+        exit 0
+    - name: Upload artifacts
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: Gitify-dist-win
+        path: |
+          dist/*
+          !dist/*/
+        overwrite: true
+        if-no-files-found: error
+        retention-days: 5
+  start:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: windows-11-arm
+          arch: arm64
+          file: Gitify Setup *-arm64.exe
+        - os: windows-latest
+          arch: x64
+          file: Gitify Setup *.?.?.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: Gitify-dist-win
+        path: build
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - uses: actions/setup-node@v6
+      with:
+        node-version: 24
+    - name: Write the test
+      shell: pwsh
+      run: |-
+        @'
+        // Signs in to a small local Gitea stand-in through the app's own form and waits for its notification.
+        import http from 'node:http'
+        import fs from 'node:fs'
+        import { spawn } from 'node:child_process'
+        const seen = []
+        const thread = { id: 7, unread: true, updated_at: new Date().toISOString(), url: 'http://localhost:3999/api/v1/notifications/threads/7',
+          repository: { id: 1, name: 'demo', full_name: 'octo/demo', html_url: 'http://localhost:3999/octo/demo', owner: { id: 1, login: 'octo' } },
+          subject: { title: 'Hello from the test server', url: 'http://localhost:3999/api/v1/repos/octo/demo/issues/1', html_url: 'http://localhost:3999/octo/demo/issues/1', type: 'Issue', state: 'open' } }
+        http.createServer((q, r) => {
+          seen.push(`${q.method} ${q.url} ${q.headers.authorization ?? ''}`)
+          r.setHeader('Access-Control-Allow-Origin', '*'); r.setHeader('Access-Control-Allow-Headers', '*, Authorization'); r.setHeader('Access-Control-Allow-Methods', '*')
+          if (q.method === 'OPTIONS') { r.writeHead(204); return r.end() }
+          r.setHeader('Content-Type', 'application/json')
+          const path = q.url.split('?')[0]
+          const body = path === '/api/v1/user' ? { id: 1, login: 'octo', full_name: 'Octo Test' } : path === '/api/v1/notifications' ? [thread]
+            : path.endsWith('/issues/1') ? { id: 1, number: 1, state: 'open', title: thread.subject.title, user: { id: 1, login: 'octo' }, comments: 0, labels: [], html_url: thread.subject.html_url } : path === '/api/v1/version' ? { version: '1.25.0' } : {}
+          r.end(JSON.stringify(body))
+        }).listen(3999)
+        const sleep = ms => new Promise(done => setTimeout(done, ms))
+        let page
+        for (let i = 0; i < 60 && !page; i++) { try { page = (await (await fetch('http://127.0.0.1:9222/json')).json()).find(t => t.type === 'page') } catch {} await sleep(1000) }
+        if (!page) throw new Error('No page of the app was found')
+        const ws = new WebSocket(page.webSocketDebuggerUrl)
+        await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no })
+        let next = 0; const waiting = new Map()
+        ws.onmessage = e => { const m = JSON.parse(e.data); waiting.get(m.id)?.(m); waiting.delete(m.id) }
+        const send = (method, params = {}) => new Promise(ok => { const id = ++next; waiting.set(id, ok); ws.send(JSON.stringify({ id, method, params })) })
+        const run = async code => { const m = await send('Runtime.evaluate', { expression: code, awaitPromise: true, returnByValue: true }); if (m.result?.exceptionDetails) throw new Error(JSON.stringify(m.result.exceptionDetails)); return m.result?.result?.value }
+        const shot = async name => { const m = await send('Page.captureScreenshot', { format: 'png' }); if (m.result) fs.writeFileSync(`${process.env.RESULTS}/${name}.png`, Buffer.from(m.result.data, 'base64')) }
+        // Starting the app again shows the window of the running one.
+        spawn(process.env.APP_PATH, [], { detached: true, stdio: 'ignore' }).unref()
+        await sleep(5000)
+        console.log('Agent:', await run('navigator.userAgent'))
+        console.log('First page:', (await run('document.body.innerText')).replace(/\s+/g, ' ').slice(0, 300))
+        await shot('first')
+        await run(`location.hash = '#/login/gitea/personal-access-token'`); await sleep(2000)
+        await run(`(() => { const set = (n, v) => { const e = document.querySelector('input[name=' + n + ']'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, v); e.dispatchEvent(new Event('input', { bubbles: true })) }; set('hostname', 'http://localhost:3999'); return new Promise(r => setTimeout(() => { set('token', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'); r() }, 500)) })()`)
+        await sleep(500)
+        await shot('login')
+        await run(`document.querySelector('[data-testid=login-submit]').click()`)
+        let text = ''
+        for (let i = 0; i < 40; i++) { await sleep(1000); text = await run('document.body.innerText'); if (text.includes('Hello from the test server')) break }
+        await shot('notifications')
+        console.log('Page:', text.replace(/\s+/g, ' ').slice(0, 400)); console.log(seen.slice(0, 20).join('\n'))
+        if (!text.includes('Hello from the test server')) process.exit(1)
+        console.log('The notification of the test server is shown.')
+        process.exit(0)
+        '@ | Set-Content gitify.mjs
+    - uses: ./pw/start-test
+      with:
+        path: build/${{ matrix.file }}
+        main: Gitify.exe
+        window: 'false'
+        seconds: '30'
+        expect: ${{ matrix.arch }}
+        arguments: --remote-debugging-port=9222
+        script: |-
+          node "$env:GITHUB_WORKSPACE\gitify.mjs"
+          if ($LASTEXITCODE) { throw 'The notification was not shown' }
+        artifact: gitify-start-${{ matrix.arch }}

@@ -1,0 +1,222 @@
+diff --git a/.github/scripts/release_notes.py b/.github/scripts/release_notes.py
+index 0901062..c9c4695 100644
+--- a/.github/scripts/release_notes.py
++++ b/.github/scripts/release_notes.py
+@@ -32,6 +32,7 @@ INSTALL = """---
+ | Platform | File |
+ |---|---|
+ | Windows | `PrismDesktopSetup.exe` |
++| Windows (Arm64) | `PrismDesktopSetup-arm64.exe` |
+ | Linux | `PrismDesktop-x86_64.AppImage` |
+ | macOS (Apple Silicon) | `PrismDesktop-macOS-arm64.dmg` |
+ | macOS (Intel) | `PrismDesktop-macOS-x86_64.dmg` |
+diff --git a/.github/workflows/build-windows.yml b/.github/workflows/build-windows.yml
+index 6ba16ed..f96e2da 100644
+--- a/.github/workflows/build-windows.yml
++++ b/.github/workflows/build-windows.yml
+@@ -1,8 +1,9 @@
+ name: Build Windows Installer
+ 
+ # Builds PrismDesktop.exe with PyInstaller (build_exe.py) and packs it into
+-# PrismDesktopSetup.exe with Inno Setup (setup.iss). The GitHub Windows
+-# runners ship with Inno Setup 6, so nothing has to be installed for it.
++# PrismDesktopSetup.exe (x64) or PrismDesktopSetup-arm64.exe with Inno Setup
++# (setup.iss). The GitHub Windows runners ship with Inno Setup 6, so nothing has
++# to be installed for it.
+ 
+ on:
+   # release.yml calls this on a version tag and publishes once every platform has built.
+@@ -17,8 +18,21 @@ on:
+ 
+ jobs:
+   build-windows:
+-    name: Build installer (x64)
+-    runs-on: windows-2025
++    name: Build installer (${{ matrix.arch }})
++    strategy:
++      fail-fast: false
++      matrix:
++        include:
++          - arch: x64
++            runner: windows-2025
++            setup: PrismDesktopSetup
++          - arch: arm64
++            runner: windows-11-arm
++            setup: PrismDesktopSetup-arm64
++            iscc-args: /DArm64
++    runs-on: ${{ matrix.runner }}
++    # A release goes on without the arm64 installer if its build fails.
++    continue-on-error: ${{ matrix.arch == 'arm64' }}
+     permissions:
+       contents: read
+     defaults:
+@@ -35,7 +49,7 @@ jobs:
+         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+         with:
+           python-version: '3.11'
+-          architecture: x64
++          architecture: ${{ matrix.arch }}
+ 
+       # The installer's version comes from the app's own APP_VERSION, which
+       # the auto-updater compares with the release tag. A tag that does not
+@@ -57,11 +71,13 @@ jobs:
+           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+ 
+       - name: Install Dependencies
++        timeout-minutes: ${{ matrix.arch == 'arm64' && 30 || 360 }}
+         run: |
+           python -m pip install --upgrade pip
+           python -m pip install --prefer-binary --no-cache-dir -r requirements.txt pyinstaller
+ 
+       - name: Build PrismDesktop.exe
++        timeout-minutes: ${{ matrix.arch == 'arm64' && 30 || 360 }}
+         run: python build_exe.py
+ 
+       - name: Build PrismDesktopSetup.exe
+@@ -72,12 +88,12 @@ jobs:
+             if (-not $found) { Write-Error "Inno Setup (ISCC.exe) not found on the runner"; exit 1 }
+             $iscc = $found.Source
+           }
+-          & $iscc "/DMyAppVersion=${{ steps.version.outputs.version }}" setup.iss
++          & $iscc "/DMyAppVersion=${{ steps.version.outputs.version }}" ${{ matrix.iscc-args }} setup.iss
+           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+-          if (-not (Test-Path installer/PrismDesktopSetup.exe)) {
+-            Write-Error "installer/PrismDesktopSetup.exe was not produced"; exit 1
++          if (-not (Test-Path installer/${{ matrix.setup }}.exe)) {
++            Write-Error "installer/${{ matrix.setup }}.exe was not produced"; exit 1
+           }
+-          Get-Item installer/PrismDesktopSetup.exe | Format-List Name, Length
++          Get-Item installer/${{ matrix.setup }}.exe | Format-List Name, Length
+ 
+       # Replays the in-app update: a stand-in PrismDesktop.exe starts the
+       # installer exactly like services/auto_updater.py (_apply_windows) and,
+@@ -87,7 +103,7 @@ jobs:
+       - name: In-app update test
+         timeout-minutes: 10
+         run: |
+-          $inst = (Resolve-Path installer/PrismDesktopSetup.exe).Path
++          $inst = (Resolve-Path installer/${{ matrix.setup }}.exe).Path
+           $appDir = Join-Path $env:LOCALAPPDATA 'Programs\Prism Desktop'
+           $tmp = $env:RUNNER_TEMP
+ 
+@@ -144,6 +160,6 @@ jobs:
+       - name: Upload Artifact to GitHub Actions Run
+         uses: actions/upload-artifact@v7
+         with:
+-          name: PrismDesktop-Windows-x64
+-          path: installer/PrismDesktopSetup.exe
++          name: PrismDesktop-Windows-${{ matrix.arch }}
++          path: installer/${{ matrix.setup }}.exe
+           if-no-files-found: error
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 35dad2a..ae030d5 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -7,6 +7,7 @@ name: Release
+ #
+ # One job owns the release, after all three builds have passed:
+ # - If any build fails, no release is created. Fix it and re-run the failed jobs.
++#   Windows Arm64 is the exception: the release goes out without its installer.
+ # - The release is created as a draft and published last, so "latest" never
+ #   points at a release that is still missing files.
+ # - A tag with no matching section in CHANGELOG.md fails the release.
+@@ -88,7 +89,9 @@ jobs:
+           ls -l dist
+ 
+       - name: Write the release notes
+-        run: python3 .github/scripts/release_notes.py "$VERSION" > notes.md
++        run: |
++          python3 .github/scripts/release_notes.py "$VERSION" > notes.md
++          [ -s dist/PrismDesktopSetup-arm64.exe ] || sed -i '/^| Windows (Arm64) |/d' notes.md
+ 
+       - name: Write SHA256SUMS
+         working-directory: dist
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 6f9be08..d4db3f3 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,10 @@
+ 
+ ## Unreleased
+ 
++### Windows on Arm
++
++- Prism has its own installer for Windows PCs with an Arm processor: `PrismDesktopSetup-arm64.exe`. If you already use Prism on such a PC, run it once to switch. Later updates then stay with the Arm version.
++
+ ### Fixes
+ 
+ - Shutting down the PC or putting it to sleep now sets the **Logged In** sensor to `logged-out` in Home Assistant, and waking it sets it back to `logged-in`. Before, only a command sent from Home Assistant did, so the PC showed as logged in while it was off. This needs systemd-logind or elogind on Linux.
+diff --git a/README.md b/README.md
+index a4e2ec6..ae0a36b 100644
+--- a/README.md
++++ b/README.md
+@@ -165,7 +165,7 @@ Get the file for your system from the [latest release](https://github.com/lassel
+ 
+ ### Windows
+ 
+-Run `PrismDesktopSetup.exe`. It can also start Prism together with Windows.
++Run `PrismDesktopSetup.exe`, or `PrismDesktopSetup-arm64.exe` if your PC has an Arm processor (Windows on Arm). It can also start Prism together with Windows.
+ 
+ ### Linux
+ 
+diff --git a/services/auto_updater.py b/services/auto_updater.py
+index 16d5091..346a17f 100644
+--- a/services/auto_updater.py
++++ b/services/auto_updater.py
+@@ -10,6 +10,7 @@ import platform
+ import shutil
+ import subprocess
+ import sys
++import sysconfig
+ import tempfile
+ from pathlib import Path
+ 
+@@ -38,7 +39,8 @@ _update_in_progress = False
+ def _platform_asset_name() -> str | None:
+     """Return the expected GitHub release asset filename for this platform/arch."""
+     if sys.platform == "win32":
+-        return "PrismDesktopSetup.exe"
++        # What this build is for, not the PC: the x64 build also runs on Arm64 PCs.
++        return "PrismDesktopSetup-arm64.exe" if sysconfig.get_platform() == "win-arm64" else "PrismDesktopSetup.exe"
+     if sys.platform.startswith("linux"):
+         machine = platform.machine().lower()
+         arch = "aarch64" if machine in ("aarch64", "arm64") else "x86_64"
+diff --git a/setup.iss b/setup.iss
+index f0b66ef..2423245 100644
+--- a/setup.iss
++++ b/setup.iss
+@@ -20,7 +20,12 @@ DefaultDirName={autopf}\{#MyAppName}
+ DisableProgramGroupPage=yes
+ PrivilegesRequired=lowest
+ OutputDir=installer
++#ifdef Arm64
++OutputBaseFilename=PrismDesktopSetup-arm64
++ArchitecturesAllowed=arm64
++#else
+ OutputBaseFilename=PrismDesktopSetup
++#endif
+ Compression=lzma
+ SolidCompression=yes
+ WizardStyle=modern
+diff --git a/tests/services/test_auto_updater.py b/tests/services/test_auto_updater.py
+index f529783..0f4e424 100644
+--- a/tests/services/test_auto_updater.py
++++ b/tests/services/test_auto_updater.py
+@@ -78,6 +78,17 @@ def test_platform_asset_name(monkeypatch, platform_name, machine, expected):
+     assert au._platform_asset_name() == expected
+ 
+ 
++@pytest.mark.parametrize(
++    "build,expected",
++    [("win-amd64", "PrismDesktopSetup.exe"), ("win-arm64", "PrismDesktopSetup-arm64.exe")],
++)
++def test_windows_asset_matches_the_build(monkeypatch, build, expected):
++    monkeypatch.setattr(au.sys, "platform", "win32")
++    monkeypatch.setattr(au.platform, "machine", lambda: "ARM64")
++    monkeypatch.setattr(au.sysconfig, "get_platform", lambda: build)
++    assert au._platform_asset_name() == expected
++
++
+ def test_run_refuses_second_concurrent_update(thread, monkeypatch):
+     monkeypatch.setattr(au, "_update_in_progress", True)
+     thread.run()

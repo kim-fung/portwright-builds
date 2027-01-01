@@ -1,0 +1,335 @@
+# Builds the SimUtil desktop app from a pinned commit with the change in patches/, with the steps of its release workflow, then installs it, asks it for devices and plays a video with its decoder. Publishes nothing.
+name: b5-simutil
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b5-simutil.yml
+permissions:
+  contents: read
+jobs:
+  video:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+    - name: Make a test video
+      run: |-
+        sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+        ffmpeg -hide_banner -loglevel error -f lavfi -i smptebars=size=640x480:rate=15 -t 6 -c:v libx264 -profile:v baseline -pix_fmt yuv420p -x264-params aud=1:bframes=0:keyint=15:repeat-headers=1 -f h264 test.h264
+        ls -l test.h264
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: video
+        path: test.h264
+        retention-days: 5
+  arm64:
+    needs: video
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: dungngminh/simutil
+        ref: efa533947e9b1d6240b9ffd26e429b6ba10980e4
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/simutil.patch
+        git diff --stat
+    - uses: ./.github/actions/setup-dart
+      with:
+        run-codegen: 'false'
+    - name: Build app
+      working-directory: app
+      timeout-minutes: 30
+      run: flutter build windows --release
+    - name: Bundle MSVC runtime
+      shell: pwsh
+      run: |
+        foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+          Copy-Item "C:\Windows\System32\$dll" app\build\windows\arm64\runner\Release\
+        }
+    - name: Build installer
+      shell: pwsh
+      run: |
+        choco install innosetup -y --no-progress
+        & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=0.8.0 /DArch=arm64 app\packaging\windows\simutil.iss
+    - name: Verify silent install
+      shell: pwsh
+      run: |
+        Start-Process app\build\installer\SimUtil-windows-arm64-setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+        $exe = Join-Path $env:LOCALAPPDATA 'Programs\SimUtil\simutil_app.exe'
+        if (-not (Test-Path $exe)) { throw "not installed: $exe" }
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: app-windows-arm64
+        path: app/build/installer/SimUtil-windows-arm64-setup.exe
+        retention-days: 5
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect app/build/windows/arm64/runner/Release
+        python -m portwright inspect app/build/installer/SimUtil-windows-arm64-setup.exe
+        exit 0
+    - name: Android platform-tools
+      shell: pwsh
+      run: |-
+        Invoke-WebRequest https://dl.google.com/android/repository/platform-tools_r36.0.0-win.zip -OutFile pt.zip
+        Expand-Archive pt.zip "$env:RUNNER_TEMP\sdk"
+        "ANDROID_HOME=$env:RUNNER_TEMP\sdk" >> $env:GITHUB_ENV
+        "ANDROID_SDK_ROOT=$env:RUNNER_TEMP\sdk" >> $env:GITHUB_ENV
+        & "$env:RUNNER_TEMP\sdk\platform-tools\adb.exe" version
+    - uses: ./pw/start-test
+      with:
+        path: app/build/installer/SimUtil-windows-arm64-setup.exe
+        main: simutil_app.exe
+        window: 'true'
+        seconds: '30'
+        expect: arm64
+        script: |-
+          function Ask($method, $params) { (Invoke-RestMethod http://127.0.0.1:8765/mcp -Method Post -ContentType application/json -Body (@{ jsonrpc = '2.0'; id = 1; method = $method; params = $params } | ConvertTo-Json -Depth 5) -TimeoutSec 60) }
+          $tools = (Ask 'tools/list' @{}).result.tools.name; "Tools: $($tools -join ', ')"
+          Ask 'tools/call' @{ name = 'list_devices'; arguments = @{} } | ConvertTo-Json -Depth 8
+          Get-Process adb -ErrorAction Ignore | Format-Table Name, Id, Path
+          Get-Process simutil_app | ForEach-Object { $_.Modules } | Where-Object FileName -Like '*SimUtil*' | ForEach-Object ModuleName | Sort-Object -Unique
+          if ($tools -notcontains 'list_devices') { throw 'The app did not answer' }
+        artifact: simutil-start-arm64
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: video
+    - name: Play H.264 with the decoder of the app
+      shell: pwsh
+      run: |-
+        @'
+        // Plays an H.264 file with the app's own decoder and writes how many frames were shown.
+        import 'dart:async';
+        import 'dart:io';
+        import 'dart:typed_data';
+        import 'package:flutter/material.dart';
+        import 'package:simutil_h264/simutil_h264.dart';
+        import 'package:window_manager/window_manager.dart';
+
+        List<Uint8List> units(Uint8List d) {
+          final starts = <int>[];
+          for (var i = 0; i + 4 < d.length; i++) {
+            if (d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 1 && (d[i + 3] & 31) == 9) {
+              starts.add(i > 0 && d[i - 1] == 0 ? i - 1 : i);
+            }
+          }
+          return [
+            for (var n = 0; n < starts.length; n++)
+              Uint8List.sublistView(d, starts[n], n + 1 < starts.length ? starts[n + 1] : d.length),
+          ];
+        }
+
+        Future<void> main() async {
+          WidgetsFlutterBinding.ensureInitialized();
+          await windowManager.ensureInitialized();
+          await windowManager.setSize(const Size(700, 560));
+          await windowManager.show();
+          final env = Platform.environment;
+          final list = units(File(env['PW_VIDEO']!).readAsBytesSync());
+          final decoder = await H264Decoder.create();
+          runApp(MaterialApp(home: Center(child: SizedBox(width: 640, height: 480, child: Texture(textureId: decoder.textureId)))));
+          await Future<void>.delayed(const Duration(seconds: 2));
+          var behind = 0;
+          for (final unit in list) {
+            decoder.decode(unit, onKeyFrameNeeded: () => behind++);
+            await Future<void>.delayed(const Duration(milliseconds: 60));
+          }
+          await Future<void>.delayed(const Duration(seconds: 1));
+          File(env['PW_RESULT']!).writeAsStringSync('sent=${list.length} shown=${await decoder.framesShown()} behind=$behind');
+        }
+        '@ | Set-Content h264.dart
+        Move-Item h264.dart app/lib/pw_h264.dart
+        Set-Content app/test/pw_arch_test.dart @"
+        import "dart:ffi";
+        import "package:flutter_test/flutter_test.dart";
+        void main() => test("architecture", () { print(Abi.current()); });
+        "@
+        cd app
+        flutter test test/app_installer_test.dart test/pw_arch_test.dart
+        if ($LASTEXITCODE) { exit 1 }
+        flutter build windows --release -t lib/pw_h264.dart
+        if ($LASTEXITCODE) { exit 1 }
+        $env:PW_VIDEO = (Resolve-Path ../test.h264).Path; $env:PW_RESULT = "$env:RUNNER_TEMP\h264.txt"
+        $p = Start-Process (Resolve-Path build/windows/arm64/runner/Release/simutil_app.exe) -PassThru
+        for ($i = 0; $i -lt 60 -and -not (Test-Path $env:PW_RESULT); $i++) { Start-Sleep 1 }
+        Start-Sleep 1
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $pic = [Drawing.Bitmap]::new($b.Width, $b.Height); $g = [Drawing.Graphics]::FromImage($pic)
+        $g.CopyFromScreen(0, 0, 0, 0, $pic.Size); $pic.Save("$env:RUNNER_TEMP\h264.png")
+        $p | Stop-Process -Force
+        $result = Get-Content $env:PW_RESULT; "Decoder: $result"
+        if ($result -notmatch 'sent=(\d+) shown=(\d+)' -or [int]$Matches[1] -lt 50 -or [int]$Matches[2] -lt [int]$Matches[1] * 0.8) { throw 'The decoder did not show the video' }
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: simutil-h264-arm64
+        path: ${{ runner.temp }}/h264.*
+        retention-days: 5
+  x64:
+    needs: video
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: dungngminh/simutil
+        ref: efa533947e9b1d6240b9ffd26e429b6ba10980e4
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/simutil.patch
+        git diff --stat
+    - uses: ./.github/actions/setup-dart
+      with:
+        run-codegen: 'false'
+    - name: Build app
+      working-directory: app
+      run: flutter build windows --release
+    - name: Bundle MSVC runtime
+      shell: pwsh
+      run: |
+        foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+          Copy-Item "C:\Windows\System32\$dll" app\build\windows\x64\runner\Release\
+        }
+    - name: Build installer
+      shell: pwsh
+      run: |
+        choco install innosetup -y --no-progress
+        & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=0.8.0 app\packaging\windows\simutil.iss
+    - name: Verify silent install
+      shell: pwsh
+      run: |
+        Start-Process app\build\installer\SimUtil-windows-x64-setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+        $exe = Join-Path $env:LOCALAPPDATA 'Programs\SimUtil\simutil_app.exe'
+        if (-not (Test-Path $exe)) { throw "not installed: $exe" }
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: app-windows
+        path: app/build/installer/SimUtil-windows-x64-setup.exe
+        retention-days: 5
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect app/build/windows/x64/runner/Release
+        python -m portwright inspect app/build/installer/SimUtil-windows-x64-setup.exe
+        exit 0
+    - name: Android platform-tools
+      shell: pwsh
+      run: |-
+        Invoke-WebRequest https://dl.google.com/android/repository/platform-tools_r36.0.0-win.zip -OutFile pt.zip
+        Expand-Archive pt.zip "$env:RUNNER_TEMP\sdk"
+        "ANDROID_HOME=$env:RUNNER_TEMP\sdk" >> $env:GITHUB_ENV
+        "ANDROID_SDK_ROOT=$env:RUNNER_TEMP\sdk" >> $env:GITHUB_ENV
+        & "$env:RUNNER_TEMP\sdk\platform-tools\adb.exe" version
+    - uses: ./pw/start-test
+      with:
+        path: app/build/installer/SimUtil-windows-x64-setup.exe
+        main: simutil_app.exe
+        window: 'true'
+        seconds: '30'
+        expect: x64
+        script: |-
+          function Ask($method, $params) { (Invoke-RestMethod http://127.0.0.1:8765/mcp -Method Post -ContentType application/json -Body (@{ jsonrpc = '2.0'; id = 1; method = $method; params = $params } | ConvertTo-Json -Depth 5) -TimeoutSec 60) }
+          $tools = (Ask 'tools/list' @{}).result.tools.name; "Tools: $($tools -join ', ')"
+          Ask 'tools/call' @{ name = 'list_devices'; arguments = @{} } | ConvertTo-Json -Depth 8
+          Get-Process adb -ErrorAction Ignore | Format-Table Name, Id, Path
+          Get-Process simutil_app | ForEach-Object { $_.Modules } | Where-Object FileName -Like '*SimUtil*' | ForEach-Object ModuleName | Sort-Object -Unique
+          if ($tools -notcontains 'list_devices') { throw 'The app did not answer' }
+        artifact: simutil-start-x64
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: video
+    - name: Play H.264 with the decoder of the app
+      shell: pwsh
+      run: |-
+        @'
+        // Plays an H.264 file with the app's own decoder and writes how many frames were shown.
+        import 'dart:async';
+        import 'dart:io';
+        import 'dart:typed_data';
+        import 'package:flutter/material.dart';
+        import 'package:simutil_h264/simutil_h264.dart';
+        import 'package:window_manager/window_manager.dart';
+
+        List<Uint8List> units(Uint8List d) {
+          final starts = <int>[];
+          for (var i = 0; i + 4 < d.length; i++) {
+            if (d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 1 && (d[i + 3] & 31) == 9) {
+              starts.add(i > 0 && d[i - 1] == 0 ? i - 1 : i);
+            }
+          }
+          return [
+            for (var n = 0; n < starts.length; n++)
+              Uint8List.sublistView(d, starts[n], n + 1 < starts.length ? starts[n + 1] : d.length),
+          ];
+        }
+
+        Future<void> main() async {
+          WidgetsFlutterBinding.ensureInitialized();
+          await windowManager.ensureInitialized();
+          await windowManager.setSize(const Size(700, 560));
+          await windowManager.show();
+          final env = Platform.environment;
+          final list = units(File(env['PW_VIDEO']!).readAsBytesSync());
+          final decoder = await H264Decoder.create();
+          runApp(MaterialApp(home: Center(child: SizedBox(width: 640, height: 480, child: Texture(textureId: decoder.textureId)))));
+          await Future<void>.delayed(const Duration(seconds: 2));
+          var behind = 0;
+          for (final unit in list) {
+            decoder.decode(unit, onKeyFrameNeeded: () => behind++);
+            await Future<void>.delayed(const Duration(milliseconds: 60));
+          }
+          await Future<void>.delayed(const Duration(seconds: 1));
+          File(env['PW_RESULT']!).writeAsStringSync('sent=${list.length} shown=${await decoder.framesShown()} behind=$behind');
+        }
+        '@ | Set-Content h264.dart
+        Move-Item h264.dart app/lib/pw_h264.dart
+        Set-Content app/test/pw_arch_test.dart @"
+        import "dart:ffi";
+        import "package:flutter_test/flutter_test.dart";
+        void main() => test("architecture", () { print(Abi.current()); });
+        "@
+        cd app
+        flutter test test/app_installer_test.dart test/pw_arch_test.dart
+        if ($LASTEXITCODE) { exit 1 }
+        flutter build windows --release -t lib/pw_h264.dart
+        if ($LASTEXITCODE) { exit 1 }
+        $env:PW_VIDEO = (Resolve-Path ../test.h264).Path; $env:PW_RESULT = "$env:RUNNER_TEMP\h264.txt"
+        $p = Start-Process (Resolve-Path build/windows/x64/runner/Release/simutil_app.exe) -PassThru
+        for ($i = 0; $i -lt 60 -and -not (Test-Path $env:PW_RESULT); $i++) { Start-Sleep 1 }
+        Start-Sleep 1
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $pic = [Drawing.Bitmap]::new($b.Width, $b.Height); $g = [Drawing.Graphics]::FromImage($pic)
+        $g.CopyFromScreen(0, 0, 0, 0, $pic.Size); $pic.Save("$env:RUNNER_TEMP\h264.png")
+        $p | Stop-Process -Force
+        $result = Get-Content $env:PW_RESULT; "Decoder: $result"
+        if ($result -notmatch 'sent=(\d+) shown=(\d+)' -or [int]$Matches[1] -lt 50 -or [int]$Matches[2] -lt [int]$Matches[1] * 0.8) { throw 'The decoder did not show the video' }
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: simutil-h264-x64
+        path: ${{ runner.temp }}/h264.*
+        retention-days: 5

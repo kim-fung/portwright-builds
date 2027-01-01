@@ -1,0 +1,219 @@
+diff --git a/.github/actions/setup-dart/action.yml b/.github/actions/setup-dart/action.yml
+index 2cbe4f3..be59a20 100644
+--- a/.github/actions/setup-dart/action.yml
++++ b/.github/actions/setup-dart/action.yml
+@@ -21,7 +21,16 @@ runs:
+       shell: pwsh
+       run: if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) { choco install unzip -y --no-progress }
+ 
++    # Flutter has no SDK download for Windows Arm64.
++    - name: Setup Flutter (Windows Arm64)
++      if: runner.os == 'Windows' && runner.arch == 'ARM64'
++      shell: pwsh
++      run: |
++        git clone --depth 1 --branch '${{ inputs.flutter-version }}' https://github.com/flutter/flutter.git "$env:RUNNER_TEMP\flutter"
++        "$env:RUNNER_TEMP\flutter\bin" >> $env:GITHUB_PATH
++
+     - name: Setup Flutter
++      if: runner.os != 'Windows' || runner.arch != 'ARM64'
+       uses: subosito/flutter-action@v2
+       with:
+         channel: stable
+diff --git a/.github/workflows/release-app.yaml b/.github/workflows/release-app.yaml
+index 55085b1..ceb49c0 100644
+--- a/.github/workflows/release-app.yaml
++++ b/.github/workflows/release-app.yaml
+@@ -146,6 +146,49 @@ jobs:
+           name: app-windows
+           path: app/build/installer/SimUtil-windows-x64-setup.exe
+ 
++  windows-arm64:
++    name: Windows Arm64 (installer)
++    needs: version
++    runs-on: windows-11-arm
++    # If this job fails, the release goes on without the Arm64 installer.
++    continue-on-error: true
++    steps:
++      - uses: actions/checkout@v6
++
++      - uses: ./.github/actions/setup-dart
++        with:
++          run-codegen: 'false'
++
++      - name: Build app
++        working-directory: app
++        timeout-minutes: 30
++        run: flutter build windows --release
++
++      - name: Bundle MSVC runtime
++        shell: pwsh
++        run: |
++          foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
++            Copy-Item "C:\Windows\System32\$dll" app\build\windows\arm64\runner\Release\
++          }
++
++      - name: Build installer
++        shell: pwsh
++        run: |
++          choco install innosetup -y --no-progress
++          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=${{ needs.version.outputs.version }} /DArch=arm64 app\packaging\windows\simutil.iss
++
++      - name: Verify silent install
++        shell: pwsh
++        run: |
++          Start-Process app\build\installer\SimUtil-windows-arm64-setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
++          $exe = Join-Path $env:LOCALAPPDATA 'Programs\SimUtil\simutil_app.exe'
++          if (-not (Test-Path $exe)) { throw "not installed: $exe" }
++
++      - uses: actions/upload-artifact@v7
++        with:
++          name: app-windows-arm64
++          path: app/build/installer/SimUtil-windows-arm64-setup.exe
++
+   linux:
+     name: Linux (AppImage)
+     needs: version
+@@ -224,7 +267,7 @@ jobs:
+   release:
+     name: Draft GitHub Release
+     if: github.ref_type == 'tag'
+-    needs: [version, macos, windows, linux]
++    needs: [version, macos, windows, windows-arm64, linux]
+     runs-on: ubuntu-latest
+     permissions:
+       contents: write
+diff --git a/README.md b/README.md
+index f317a90..37d516e 100644
+--- a/README.md
++++ b/README.md
+@@ -88,7 +88,8 @@ brew install --cask simutil-desktop
+ 
+ Or download `SimUtil-macos.dmg` and drag SimUtil into Applications.
+ 
+-**Windows**: run `SimUtil-windows-x64-setup.exe` from the
++**Windows**: run `SimUtil-windows-x64-setup.exe` (or
++`SimUtil-windows-arm64-setup.exe` on an Arm PC) from the
+ [latest desktop release](https://github.com/dungngminh/simutil/releases?q=app-v).
+ The installer offers to install Android platform-tools and FFmpeg.
+ 
+diff --git a/app/CHANGELOG.md b/app/CHANGELOG.md
+index 301ffae..9b64b56 100644
+--- a/app/CHANGELOG.md
++++ b/app/CHANGELOG.md
+@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ## [Unreleased]
+ 
++### Added
++
++- Installer for Windows PCs with an Arm processor. To switch from the x64 app,
++  run it once; updates then stay on Arm64.
++
+ ## [0.8.0] - 2026-12-18
+ 
+ ### Added
+diff --git a/app/README.md b/app/README.md
+index 162dbab..c2f9853 100644
+--- a/app/README.md
++++ b/app/README.md
+@@ -88,8 +88,9 @@ releases on
+ - macOS: `SimUtil-macos.dmg` (Apple Silicon + Intel), drag SimUtil onto
+   Applications. Unsigned builds: run `xattr -dr com.apple.quarantine
+   /Applications/SimUtil.app` once if macOS says the app is damaged.
+-- Windows: `SimUtil-windows-x64-setup.exe`, a per-user install (no admin);
+-  it offers to install adb and FFmpeg with winget.
++- Windows: `SimUtil-windows-x64-setup.exe`, or
++  `SimUtil-windows-arm64-setup.exe` on an Arm PC, a per-user install (no
++  admin); it offers to install adb and FFmpeg with winget.
+ - Linux: `SimUtil-linux-x86_64.AppImage`; `chmod +x` and run it. Needs
+   `libfuse2` (or pass `--appimage-extract-and-run`). Packaged as an AppImage
+   rather than Flatpak / Snap because their sandboxes block the host `adb`
+diff --git a/app/lib/src/update/app_installer.dart b/app/lib/src/update/app_installer.dart
+index b0ebd95..3f782f5 100644
+--- a/app/lib/src/update/app_installer.dart
++++ b/app/lib/src/update/app_installer.dart
+@@ -1,4 +1,5 @@
+ import 'dart:convert';
++import 'dart:ffi' show Abi;
+ import 'dart:io';
+ 
+ import 'package:crypto/crypto.dart';
+@@ -194,7 +195,10 @@ final class _AppInstaller implements AppInstaller {
+ 
+   Future<void> _runInstaller(AppUpdate update) async {
+     final dir = await Directory.systemTemp.createTemp('simutil-update');
+-    final setup = await _download(update, 'SimUtil-windows-x64-setup.exe', dir);
++    final asset = Abi.current() == Abi.windowsArm64
++        ? 'SimUtil-windows-arm64-setup.exe'
++        : 'SimUtil-windows-x64-setup.exe';
++    final setup = await _download(update, asset, dir);
+     String quote(String s) => "'${s.replaceAll("'", "''")}'";
+     // The installer replaces files only once this process is gone.
+     await Process.start('powershell', [
+diff --git a/app/packaging/windows/simutil.iss b/app/packaging/windows/simutil.iss
+index 2048f8e..05d6471 100644
+--- a/app/packaging/windows/simutil.iss
++++ b/app/packaging/windows/simutil.iss
+@@ -2,6 +2,7 @@
+ ; Build: flutter build windows --release, then from the repository root:
+ ;   iscc /DAppVersion=0.3.0 app\packaging\windows\simutil.iss
+ ; Output: app\build\installer\SimUtil-windows-x64-setup.exe
++; For an Arm64 build, add /DArch=arm64.
+ 
+ #define AppName "SimUtil"
+ #define AppExe "simutil_app.exe"
+@@ -9,6 +10,10 @@
+ #ifndef AppVersion
+   #define AppVersion "0.0.0"
+ #endif
++#ifndef Arch
++  #define Arch "x64"
++#endif
++#define ArchAllowed Arch == "arm64" ? "arm64" : "x64compatible"
+ 
+ [Setup]
+ ; Never change AppId: upgrades and winget match installs by it.
+@@ -24,10 +29,10 @@ DefaultDirName={autopf}\{#AppName}
+ PrivilegesRequired=lowest
+ PrivilegesRequiredOverridesAllowed=dialog
+ DisableProgramGroupPage=yes
+-ArchitecturesAllowed=x64compatible
+-ArchitecturesInstallIn64BitMode=x64compatible
++ArchitecturesAllowed={#ArchAllowed}
++ArchitecturesInstallIn64BitMode={#ArchAllowed}
+ OutputDir=..\..\build\installer
+-OutputBaseFilename=SimUtil-windows-x64-setup
++OutputBaseFilename=SimUtil-windows-{#Arch}-setup
+ SetupIconFile=..\..\windows\runner\resources\app_icon.ico
+ UninstallDisplayIcon={app}\{#AppExe}
+ WizardStyle=modern
+@@ -41,7 +46,7 @@ Name: "tools"; Description: "Install adb (Android platform-tools) and FFmpeg wit
+ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+ 
+ [Files]
+-Source: "..\..\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
++Source: "..\..\build\windows\{#Arch}\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+ 
+ [Icons]
+ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
+diff --git a/docs/ai/deployment.md b/docs/ai/deployment.md
+index 442f8ea..c655e00 100644
+--- a/docs/ai/deployment.md
++++ b/docs/ai/deployment.md
+@@ -192,7 +192,7 @@ ignore it.
+ 
+ - [release-app.yaml](../../.github/workflows/release-app.yaml): on an
+   `app-v*` tag, fails if the tag differs from `app/pubspec.yaml`, builds the
+-  three installers, smoke-tests each, and drafts a GitHub Release named
++  four installers, smoke-tests each, and drafts a GitHub Release named
+   `SimUtil Desktop X.Y.Z` whose body is that version's section of
+   [app/CHANGELOG.md](../../app/CHANGELOG.md). `workflow_dispatch` builds the
+   installers as workflow artifacts without releasing.
+@@ -206,6 +206,7 @@ ignore it.
+ | -------------- | -------------------------------- | --------- |
+ | `macos-15`     | `SimUtil-macos.dmg` (universal)  | `dmgbuild` with [dmg-settings.py](../../app/packaging/macos/dmg-settings.py); background from `dmg-background.svg` |
+ | `windows-latest` | `SimUtil-windows-x64-setup.exe` | Inno Setup, [simutil.iss](../../app/packaging/windows/simutil.iss); bundles the MSVC runtime DLLs |
++| `windows-11-arm` | `SimUtil-windows-arm64-setup.exe` | As above, built with a Flutter clone (no Arm64 SDK download). A failure doesn't stop the release |
+ | `ubuntu-22.04` | `SimUtil-linux-x86_64.AppImage`  | linuxdeploy + gtk plugin; built on 22.04 for glibc reach, bundles ffmpeg libs |
+ 
+ Prerequisites come with each channel: the cask `depends_on`
