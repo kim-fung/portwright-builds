@@ -121,17 +121,20 @@ jobs:
         # The settings that Preferences writes when the built-in MCP server is switched on
         New-Item -ItemType Directory "$env:APPDATA\EVTV" -Force | Out-Null
         "[Mcp]`nEnabled=true`nPort=8765`nToken=test`nAllowControl=true`nFileFolder=$("$PWD\files".Replace('\', '/'))" | Set-Content "$env:APPDATA\EVTV\SavvyCAN.ini"
-        $app = Start-Process (Get-ChildItem unpacked -Recurse -Filter SavvyCAN.exe).FullName -PassThru
-        Start-Sleep 15
-        $headers = @{ Authorization = 'Bearer test'; Accept = 'application/json, text/event-stream' }
         $n = 0
+        $base = @{ Authorization = 'Bearer test'; Accept = 'application/json, text/event-stream' }
         function Send($method, $params) {
           $script:n++
           $body = @{ jsonrpc = '2.0'; id = $script:n; method = $method; params = $params } | ConvertTo-Json -Depth 10
           Invoke-WebRequest http://127.0.0.1:8765/mcp -Method Post -Headers $headers -ContentType application/json -Body $body -TimeoutSec 120
         }
-        $hello = Send 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'test'; version = '1' } }
-        $headers['Mcp-Session-Id'] = "$($hello.Headers['Mcp-Session-Id'])"
+        function Start-App {
+          $script:headers = $base.Clone()
+          $script:app = Start-Process (Get-ChildItem unpacked -Recurse -Filter SavvyCAN.exe).FullName -PassThru
+          Start-Sleep 15
+          $hello = Send 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'test'; version = '1' } }
+          $script:headers['Mcp-Session-Id'] = "$($hello.Headers['Mcp-Session-Id'])"
+        }
         function Tool($name, $arguments = @{}) {
           $r = ((Send 'tools/call' @{ name = $name; arguments = $arguments }).Content | ConvertFrom-Json)
           if ($r.error) { throw "$name : $($r.error.message)" }
@@ -139,12 +142,17 @@ jobs:
           if ($r.result.isError) { throw "$name : $text" }
           $text
         }
+        Start-App
         Tool get_status
         $logs = [ordered]@{ 'CRTD_Log.txt' = 'crtd'; 'BusMasterLog.log' = 'busmaster'; 'MicrochipLog.log' = 'microchip'; 'SomeIXXAT.csv' = 'ixxat'; 'candump.log' = 'candump'; 'CANWise.log' = 'canwise'; 'CarBusAnalyzer.trc' = 'carbus'; 'CarBusAnalyzer_CANFD.trc' = 'carbus'; 'CarBusAnalyzer_v3.trc' = 'carbus'; 'GenericID_Log.csv' = 'generic_csv'; 'GVRET_Log.csv' = 'gvret' }
         $report = foreach ($log in $logs.Keys) {
           "## $log"
-          try { Tool load_log @{ path = $log; format = $logs[$log] }; Tool get_id_summary @{ source = 'capture' } } catch { "Error: $_" }
+          try { Tool load_log @{ path = $log; format = $logs[$log] }; Tool get_id_summary @{ source = 'capture' } } catch {
+            Start-Sleep 3
+            if ($app.HasExited) { "The app ended while loading $log"; Write-Host "$log : the app ended with code $($app.ExitCode)"; Start-App } else { "Error: $_" }
+          }
         }
+        $report | Set-Content results\report.txt
         $report += Tool load_dbc @{ path = 'LeafPowertrainBus.dbc' }
         $report += Tool load_dbc @{ path = 'bms.dbc' }
         $report += Tool get_signal_values @{ source = 'capture' }
@@ -299,17 +307,20 @@ jobs:
         # The settings that Preferences writes when the built-in MCP server is switched on
         New-Item -ItemType Directory "$env:APPDATA\EVTV" -Force | Out-Null
         "[Mcp]`nEnabled=true`nPort=8765`nToken=test`nAllowControl=true`nFileFolder=$("$PWD\files".Replace('\', '/'))" | Set-Content "$env:APPDATA\EVTV\SavvyCAN.ini"
-        $app = Start-Process (Get-ChildItem unpacked -Recurse -Filter SavvyCAN.exe).FullName -PassThru
-        Start-Sleep 15
-        $headers = @{ Authorization = 'Bearer test'; Accept = 'application/json, text/event-stream' }
         $n = 0
+        $base = @{ Authorization = 'Bearer test'; Accept = 'application/json, text/event-stream' }
         function Send($method, $params) {
           $script:n++
           $body = @{ jsonrpc = '2.0'; id = $script:n; method = $method; params = $params } | ConvertTo-Json -Depth 10
           Invoke-WebRequest http://127.0.0.1:8765/mcp -Method Post -Headers $headers -ContentType application/json -Body $body -TimeoutSec 120
         }
-        $hello = Send 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'test'; version = '1' } }
-        $headers['Mcp-Session-Id'] = "$($hello.Headers['Mcp-Session-Id'])"
+        function Start-App {
+          $script:headers = $base.Clone()
+          $script:app = Start-Process (Get-ChildItem unpacked -Recurse -Filter SavvyCAN.exe).FullName -PassThru
+          Start-Sleep 15
+          $hello = Send 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'test'; version = '1' } }
+          $script:headers['Mcp-Session-Id'] = "$($hello.Headers['Mcp-Session-Id'])"
+        }
         function Tool($name, $arguments = @{}) {
           $r = ((Send 'tools/call' @{ name = $name; arguments = $arguments }).Content | ConvertFrom-Json)
           if ($r.error) { throw "$name : $($r.error.message)" }
@@ -317,12 +328,17 @@ jobs:
           if ($r.result.isError) { throw "$name : $text" }
           $text
         }
+        Start-App
         Tool get_status
         $logs = [ordered]@{ 'CRTD_Log.txt' = 'crtd'; 'BusMasterLog.log' = 'busmaster'; 'MicrochipLog.log' = 'microchip'; 'SomeIXXAT.csv' = 'ixxat'; 'candump.log' = 'candump'; 'CANWise.log' = 'canwise'; 'CarBusAnalyzer.trc' = 'carbus'; 'CarBusAnalyzer_CANFD.trc' = 'carbus'; 'CarBusAnalyzer_v3.trc' = 'carbus'; 'GenericID_Log.csv' = 'generic_csv'; 'GVRET_Log.csv' = 'gvret' }
         $report = foreach ($log in $logs.Keys) {
           "## $log"
-          try { Tool load_log @{ path = $log; format = $logs[$log] }; Tool get_id_summary @{ source = 'capture' } } catch { "Error: $_" }
+          try { Tool load_log @{ path = $log; format = $logs[$log] }; Tool get_id_summary @{ source = 'capture' } } catch {
+            Start-Sleep 3
+            if ($app.HasExited) { "The app ended while loading $log"; Write-Host "$log : the app ended with code $($app.ExitCode)"; Start-App } else { "Error: $_" }
+          }
         }
+        $report | Set-Content results\report.txt
         $report += Tool load_dbc @{ path = 'LeafPowertrainBus.dbc' }
         $report += Tool load_dbc @{ path = 'bms.dbc' }
         $report += Tool get_signal_values @{ source = 'capture' }
