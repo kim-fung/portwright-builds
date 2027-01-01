@@ -111,7 +111,9 @@ jobs:
           & $app -de "C:\board\$board.dsn" -do "$PWD\out\$board.ses" -mp 5 --gui.enabled=false --feature_flags.offline_mode=true 2>&1 | Tee-Object "out\$board.log" | Select-Object -Last 12
           "$board took $([int]((Get-Date) - $t).TotalSeconds) s"
           if (-not (Test-Path "out\$board.ses") -or (Get-Item "out\$board.ses").Length -lt 500) { throw "No routes for $board" }
-          $text = Get-Content "out\$board.ses" -Raw; "${board}: $([regex]::Matches($text, '\(wire').Count) wires, $([regex]::Matches($text, '\(via').Count) vias"
+          $text = Get-Content "out\$board.ses" -Raw
+          $wires = [regex]::Matches($text, '[(]wire').Count; $vias = [regex]::Matches($text, '[(]via').Count
+          "${board}: $wires wires, $vias vias"
         }
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
