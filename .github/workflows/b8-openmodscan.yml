@@ -28,6 +28,7 @@ jobs:
             qt_host: windows
             qt_arch: win64_msvc2022_64
             qt_dir: msvc2022_64
+            qt_modules: qt5compat qtpdf qtserialport qtserialbus
             vcvars: vcvars64.bat
           - arch: arm64
             os: windows-11-vs2026-arm
@@ -35,6 +36,7 @@ jobs:
             qt_host: windows_arm64
             qt_arch: win64_msvc2022_arm64
             qt_dir: msvc2022_arm64
+            qt_modules: qt5compat qtserialport qtserialbus
             vcvars: vcvarsarm64.bat
 
     steps:
@@ -49,6 +51,7 @@ jobs:
           path: pw-tools
       - name: Apply the patch
         run: |
+          git apply --verbose pw-tools/patches/openmodscan-fix.patch
           git apply --verbose pw-tools/patches/openmodscan.patch
           git diff --stat
 
@@ -113,7 +116,7 @@ jobs:
           arch: ${{ matrix.qt_arch }}
           install-dir: C:/Qt
           qt-dir-name: ${{ matrix.qt_dir }}
-          modules: qt5compat qtpdf qtserialport qtserialbus
+          modules: ${{ matrix.qt_modules }}
 
       - name: Set BUILD_DIR
         run: |
@@ -205,7 +208,7 @@ jobs:
           retention-days: 3
 
   before:
-    name: Without the patch (x64), shows where the installer step stops today
+    name: The x64 installer without any change
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
@@ -289,69 +292,19 @@ jobs:
         shell: cmd
 
       - name: Configure CMake
+        id: configure
+        continue-on-error: true
         run: |
           cmake src -B ${{ env.BUILD_DIR }} -G "Visual Studio 17 2022" -A x64 -DCMAKE_PREFIX_PATH="%QT_ROOT_DIR%" -DPRERELEASE_SUFFIX=${{ env.PRERELEASE_SUFFIX }} -DBUILD_TESTING=OFF
         shell: cmd
 
-      - name: Build
-        run: |
-          cmake --build ${{ env.BUILD_DIR }} --config Release --parallel
-        shell: cmd
 
-      - name: Deploy Qt dependencies using windeployqt
+      - name: Both reasons why it can't be built today
         run: |
-          call "${{ env.VS_PATH }}\VC\Auxiliary\Build\vcvars64.bat"
-          "%QT_ROOT_DIR%\bin\windeployqt.exe" ^
-            "%CD%\${{ env.BUILD_DIR }}\Release\omodscan.exe" ^
-            --release ^
-            --no-opengl-sw ^
-            --no-system-d3d-compiler ^
-            --no-system-dxc-compiler ^
-            --plugindir "%CD%\${{ env.BUILD_DIR }}\Release\plugins" ^
-            --skip-plugin-types help,generic,networkinformation,qmltooling ^
-            --exclude-plugins qgif,qjpeg,qpdf,qsqlibase,qsqlmimer,qsqloci,qsqlodbc,qsqlpsql
-        shell: cmd
-
-      - name: Remove qml folder
-        run: |
-          IF EXIST "%CD%\${{ env.BUILD_DIR }}\Release\qml" (
-            dir /a /b "%CD%\${{ env.BUILD_DIR }}\Release\qml" | findstr . >nul
-            IF ERRORLEVEL 1 (
-              rmdir "%CD%\${{ env.BUILD_DIR }}\Release\qml"
-            ) ELSE (
-              echo "qml folder is not empty - keeping it"
-            )
-          ) ELSE (
-            echo "No qml folder found — nothing to remove"
-          )
-          exit /b 0
-        shell: cmd
-
-      - name: Install NSIS
-        run: |
-          choco install nsis -y
-        shell: cmd
-
-      - name: Build NSIS installer
-        id: nsis
-        continue-on-error: true
-        run: |
-          "C:\Program Files (x86)\NSIS\makensis.exe" ^
-           /DVERSION="${{ env.APP_VERSION }}" ^
-           /DVERSION_NUMERIC="${{ env.BASE_VERSION }}" ^
-           /DMIN_WINDOWS_VERSION=10 ^
-           /DBUILD_PATH="%CD%\${{ env.BUILD_DIR }}\Release" ^
-           /DICON_FILE="%CD%\src\res\omodscan.ico" ^
-           /DWELCOMEFINISHPAGE_BITMAP="%CD%\.github\win32\nsis3-omodscan.bmp" ^
-           /DLICENSE_FILE="%CD%\src\res\license.txt" ^
-           /DOUTPUT_FILE="%CD%\${{ env.EXE_PACKAGE_NAME }}-${{ env.APP_VERSION }}_x64.exe" ^
-           %CD%\.github\win32\installer-win64.nsi
-        shell: cmd
-
-      - name: The installer step has failed
-        run: |
-          if ('${{ steps.nsis.outcome }}' -ne 'failure') { throw 'It works without the patch' }
-          'The installer step fails on x64 without the patch'
+          if ('${{ steps.configure.outcome }}' -ne 'failure') { throw 'CMake works without the change' }
+          'CMake fails without the change'
+          foreach ($f in 'omodscan.ico', 'license.txt') { if (Test-Path "src\res\$f") { throw "$f is where the workflow looks for it" } }
+          'The icon and the license are not in src/res'
   tests:
     name: The project's tests (${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
@@ -384,6 +337,7 @@ jobs:
           path: pw-tools
       - name: Apply the patch
         run: |
+          git apply --verbose pw-tools/patches/openmodscan-fix.patch
           git apply --verbose pw-tools/patches/openmodscan.patch
           git diff --stat
 

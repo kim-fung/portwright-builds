@@ -1,0 +1,63 @@
+diff --git a/.github/workflows/build-installer-qt5-win32.yml b/.github/workflows/build-installer-qt5-win32.yml
+index 38abe68..ead3277 100644
+--- a/.github/workflows/build-installer-qt5-win32.yml
++++ b/.github/workflows/build-installer-qt5-win32.yml
+@@ -195,9 +195,9 @@ jobs:
+            /DVERSION_NUMERIC="${{ env.BASE_VERSION }}" ^
+            /DMIN_WINDOWS_VERSION=7 ^
+            /DBUILD_PATH="%CD%\${{ env.BUILD_DIR }}\Release" ^
+-           /DICON_FILE="%CD%\src\res\omodscan.ico" ^
++           /DICON_FILE="%CD%\src\app\res\omodscan.ico" ^
+            /DWELCOMEFINISHPAGE_BITMAP="%CD%\.github\win32\nsis3-omodscan.bmp" ^
+-           /DLICENSE_FILE="%CD%\src\res\license.txt" ^
++           /DLICENSE_FILE="%CD%\src\app\res\license.txt" ^
+            /DOUTPUT_FILE="%CD%\${{ env.EXE_PACKAGE_NAME }}-${{ env.APP_VERSION }}_x86.exe" ^
+            %CD%\.github\win32\installer-win32.nsi
+         shell: cmd
+diff --git a/.github/workflows/build-installer-qt5-win64.yml b/.github/workflows/build-installer-qt5-win64.yml
+index a0f0f96..8b88256 100644
+--- a/.github/workflows/build-installer-qt5-win64.yml
++++ b/.github/workflows/build-installer-qt5-win64.yml
+@@ -195,9 +195,9 @@ jobs:
+            /DVERSION_NUMERIC="${{ env.BASE_VERSION }}" ^
+            /DMIN_WINDOWS_VERSION=7 ^
+            /DBUILD_PATH="%CD%\${{ env.BUILD_DIR }}\Release" ^
+-           /DICON_FILE="%CD%\src\res\omodscan.ico" ^
++           /DICON_FILE="%CD%\src\app\res\omodscan.ico" ^
+            /DWELCOMEFINISHPAGE_BITMAP="%CD%\.github\win32\nsis3-omodscan.bmp" ^
+-           /DLICENSE_FILE="%CD%\src\res\license.txt" ^
++           /DLICENSE_FILE="%CD%\src\app\res\license.txt" ^
+            /DOUTPUT_FILE="%CD%\${{ env.EXE_PACKAGE_NAME }}-${{ env.APP_VERSION }}_x64.exe" ^
+            %CD%\.github\win32\installer-win64.nsi
+         shell: cmd
+diff --git a/.github/workflows/build-installer-qt6-win64.yml b/.github/workflows/build-installer-qt6-win64.yml
+index 5e3d65b..2824b5d 100644
+--- a/.github/workflows/build-installer-qt6-win64.yml
++++ b/.github/workflows/build-installer-qt6-win64.yml
+@@ -192,9 +192,9 @@ jobs:
+            /DVERSION_NUMERIC="${{ env.BASE_VERSION }}" ^
+            /DMIN_WINDOWS_VERSION=10 ^
+            /DBUILD_PATH="%CD%\${{ env.BUILD_DIR }}\Release" ^
+-           /DICON_FILE="%CD%\src\res\omodscan.ico" ^
++           /DICON_FILE="%CD%\src\app\res\omodscan.ico" ^
+            /DWELCOMEFINISHPAGE_BITMAP="%CD%\.github\win32\nsis3-omodscan.bmp" ^
+-           /DLICENSE_FILE="%CD%\src\res\license.txt" ^
++           /DLICENSE_FILE="%CD%\src\app\res\license.txt" ^
+            /DOUTPUT_FILE="%CD%\${{ env.EXE_PACKAGE_NAME }}-${{ env.APP_VERSION }}_x64.exe" ^
+            %CD%\.github\win32\installer-win64.nsi
+         shell: cmd
+diff --git a/src/cmake/translations.cmake b/src/cmake/translations.cmake
+index acadaed..d0c1c5e 100644
+--- a/src/cmake/translations.cmake
++++ b/src/cmake/translations.cmake
+@@ -24,10 +24,6 @@ if(Qt6_FOUND)
+         TS_FILES ${TS_FILES}
+         OPTIONS -no-obsolete -locations none
+     )
+-    if(NOT TARGET update_translations)
+-        add_custom_target(update_translations)
+-    endif()
+-    add_dependencies(update_translations ${PROJECT_NAME}_lupdate)
+ 
+     qt_add_lrelease(${PROJECT_NAME}
+         TS_FILES ${TS_FILES}
