@@ -8,14 +8,17 @@ for($i=0; $i -lt 30; $i++){ if((Ask '1+1') -eq '2'){ break }; Start-Sleep 1 }
 "g:neovide = $(Ask 'get(g:,"neovide",0)'), version $(Ask 'get(g:,"neovide_version","?")')"
 "Attached window: $(Ask 'json_encode(nvim_list_uis())')"
 Add-Type -AssemblyName System.Windows.Forms
-Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h); [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint p);'
+Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h); [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint p); [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, out RECT r); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, System.UIntPtr e); public struct RECT { public int L, T, R, B; }'
 # GitHub's Arm64 machine sometimes opens a window about WSL in front of the app
 Get-CimInstance Win32_Process -Filter "Name='wsl.exe'" | ForEach-Object { $parent=Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue; "Closing $($_.CommandLine), started by $($parent.Name)" }
 Get-Process wsl,WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force
-$shell=New-Object -ComObject WScript.Shell
+Get-Process SearchHost,StartMenuExperienceHost -ErrorAction SilentlyContinue | Stop-Process -Force
+$rect=New-Object W.U+RECT
 for($i=0; $i -lt 10; $i++){
   $p=Get-Process -Id $env:APP_PROCESS_ID
-  [void]$shell.AppActivate($p.Id); [void][W.U]::SetForegroundWindow($p.MainWindowHandle); Start-Sleep 1
+  [void][W.U]::GetWindowRect($p.MainWindowHandle,[ref]$rect)
+  # Windows doesn't let a script bring a window to the front, so click its title bar
+  [void][W.U]::SetCursorPos([int](($rect.L+$rect.R)/2),$rect.T+14); [W.U]::mouse_event(2,0,0,0,[UIntPtr]::Zero); [W.U]::mouse_event(4,0,0,0,[UIntPtr]::Zero); Start-Sleep 1
   $front=[uint32]0; [void][W.U]::GetWindowThreadProcessId([W.U]::GetForegroundWindow(),[ref]$front)
   if($front -eq $p.Id){ break }
 }
