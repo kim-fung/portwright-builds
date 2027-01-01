@@ -7,7 +7,7 @@ assert mine['all-build']['continue-on-error'] == real['build']['continue-on-erro
 assert step(mine['all-build'])['timeout-minutes'] == step(real['build'])['timeout-minutes']
 assert mine['all-android']['if'] == real['build-android']['if']
 assert mine['all-updater']['if'].replace('all-android', 'build-android') == real['create-updater-json']['if']
-assert [s['name'] for s in real['create-updater-json']['steps']][-2:] == [s['name'] for s in mine['all-updater']['steps']][-2:]
+assert [s.get('name') for s in real['create-updater-json']['steps'][-2:]] == [s.get('name') for s in mine['all-updater']['steps'][-2:]]
 
 needs = json.loads(os.environ['NEEDS'])
 expected = {
