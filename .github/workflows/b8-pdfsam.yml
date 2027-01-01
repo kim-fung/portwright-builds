@@ -160,10 +160,11 @@ jobs:
         arguments: --workspace=C:\pdf\merge.json
         script: |-
           $env:APP_PATH > "$env:RUNNER_TEMP\app.txt"
-          . .\pw\scripts\b6-window.ps1
-          Set-Front (Get-Process pdfsam).Id
-          Save-Screen "$env:RESULTS\before.png"
-          Send-Keys '^x'
+          . .\pw\scripts\b6-window.ps1; . .\pw\scripts\b8-button.ps1
+          $id = (Get-Process pdfsam | Where-Object MainWindowHandle -ne 0).Id
+          $null = [Desk]::ShowWindow((Get-Process -Id $id).MainWindowHandle, 3); Start-Sleep 2
+          Push-Button $id '^Run'
+          Start-Sleep 2; Save-Screen "$env:RESULTS\after-2s.png"
           foreach ($i in 1..30) { if (Test-Path C:\pdf\merged.pdf) { break }; Start-Sleep 1 }
           Start-Sleep 3; Save-Screen "$env:RESULTS\merged.png"
           if (-not (Test-Path C:\pdf\merged.pdf)) { throw 'Nothing was merged' }
@@ -172,11 +173,13 @@ jobs:
       run: |-
         $ErrorActionPreference = 'Stop'
         $app = (Get-Content "$env:RUNNER_TEMP\app.txt").Trim(); $app
-        . .\pw\scripts\b6-window.ps1
+        . .\pw\scripts\b6-window.ps1; . .\pw\scripts\b8-button.ps1
         Get-Process pdfsam -ErrorAction Ignore | Stop-Process -Force; Start-Sleep 3
         reg add HKCU\Software\JavaSoft\Prefs\org\pdfsam\user\conf /v startup_module /d split.simple /f
         Start-Process $app '--workspace=C:\pdf\split.json'; Start-Sleep 30
-        Set-Front (Get-Process pdfsam).Id; Send-Keys '^x'; Start-Sleep 15
+        $id = (Get-Process pdfsam | Where-Object MainWindowHandle -ne 0).Id
+        $null = [Desk]::ShowWindow((Get-Process -Id $id).MainWindowHandle, 3); Start-Sleep 2
+        Push-Button $id '^Run'; Start-Sleep 15
         Save-Screen C:\pdf\split.png
         Get-ChildItem C:\pdf\split | Format-Table Name, Length
         if (@(Get-ChildItem C:\pdf\split\*.pdf).Count -ne 3) { throw 'The file was not split' }

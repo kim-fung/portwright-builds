@@ -71,6 +71,8 @@ jobs:
         Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Angry IP Scanner' | Format-List DisplayVersion, InstallLocation
     - name: Start a small web server on this machine
       run: |-
+        # GitHub's x64 machine has IIS on port 80
+        Get-Service W3SVC -ErrorAction Ignore | Stop-Service -Force
         New-Item -ItemType Directory C:\www | Out-Null; '<html><title>Test page</title></html>' > C:\www\index.html
         foreach ($port in 80, 8080) { Start-Process python "-m http.server $port --bind 127.0.0.1 --directory C:\www" -WindowStyle Hidden }
         Start-Sleep 5
@@ -124,6 +126,7 @@ jobs:
         foreach ($f in 'loopback', 'standalone') {
           $rows = @(Import-Csv "C:\out\$f.csv" | Sort-Object IP); if ($rows.Count -ne 5) { throw "$f has $($rows.Count) rows" }
           $ports = ($rows[0].PSObject.Properties | Where-Object Name -like 'Ports*').Value
+          "$($rows[0].IP) | $($rows[0].Ping) | $ports | $($rows[0].'Web detect')"
           if ($rows[0].Ping -notmatch '\d ms' -or $ports -ne '80,8080' -or $rows[0].'Web detect' -notmatch 'SimpleHTTP') { throw "Unexpected result in $f" }
         }
         # The name of the machine and its address are different on every run
