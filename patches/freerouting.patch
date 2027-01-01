@@ -1,0 +1,272 @@
+diff --git a/.github/workflows/create-release.yml b/.github/workflows/create-release.yml
+index 45d2ad1..5af3085 100644
+--- a/.github/workflows/create-release.yml
++++ b/.github/workflows/create-release.yml
+@@ -190,6 +190,41 @@ jobs:
+           path: './scripts/build/freerouting-${{ needs.setup-release.outputs.version }}-windows-x64.msi'
+           retention-days: 1
+ 
++  build-windows-arm64:
++    name: 'Build Windows ARM64 MSI'
++    needs: [ setup-release ]
++    runs-on: [ windows-11-arm ]
++    timeout-minutes: 45
++    # A failed ARM64 build does not block the release.
++    continue-on-error: true
++    permissions:
++      contents: read
++    steps:
++      - uses: actions/checkout@v5
++      - name: Set up JDK
++        uses: actions/setup-java@v5
++        with:
++          distribution: 'temurin'
++          java-version: '25'
++      - name: Setup Gradle
++        uses: gradle/actions/setup-gradle@v5
++        with:
++          build-scan-publish: true
++          build-scan-terms-of-use-url: 'https://gradle.com/help/legal-terms-of-use'
++          build-scan-terms-of-use-agree: 'yes'
++      - name: Build with Gradle
++        timeout-minutes: 20
++        run: .\gradlew.bat dist --no-daemon
++      - name: Create Distribution
++        timeout-minutes: 10
++        run: .\scripts\build\create-distribution-windows-arm64.bat ${{ needs.setup-release.outputs.version }}
++      - name: Upload Windows MSI Artifact
++        uses: actions/upload-artifact@v4
++        with:
++          name: release-dist-windows-arm64
++          path: './scripts/build/freerouting-${{ needs.setup-release.outputs.version }}-windows-arm64.msi'
++          retention-days: 1
++
+   build-macos-arm64:
+     name: 'Build macOS ARM64 DMG'
+     needs: [ setup-release ]
+@@ -528,11 +563,24 @@ jobs:
+       - setup-release
+       - build-jar
+       - build-windows-x64
++      - build-windows-arm64
+       - build-ubuntu-x64
+       - build-macos-arm64
+       - build-macos-x64
+       - build-appimage
+       - build-native-cli
++    # build-windows-arm64 is optional, every other job must have succeeded.
++    if: >-
++      !cancelled() &&
++      needs.test.result == 'success' &&
++      needs.setup-release.result == 'success' &&
++      needs.build-jar.result == 'success' &&
++      needs.build-windows-x64.result == 'success' &&
++      needs.build-ubuntu-x64.result == 'success' &&
++      needs.build-macos-arm64.result == 'success' &&
++      needs.build-macos-x64.result == 'success' &&
++      needs.build-appimage.result == 'success' &&
++      needs.build-native-cli.result == 'success'
+     runs-on: [ ubuntu-latest ]
+     timeout-minutes: 30
+     permissions:
+diff --git a/.github/workflows/create-snapshot.yml b/.github/workflows/create-snapshot.yml
+index cabcf13..c50aaf2 100644
+--- a/.github/workflows/create-snapshot.yml
++++ b/.github/workflows/create-snapshot.yml
+@@ -200,6 +200,43 @@ jobs:
+           path: './scripts/build/freerouting-${{ needs.setup-snapshot.outputs.snapshot_version }}-windows-x64.msi'
+           retention-days: 1
+ 
++  build-windows-arm64:
++    needs: [ setup-snapshot ]
++    runs-on: [ windows-11-arm ]
++    timeout-minutes: 45
++    # A failed ARM64 build does not block the snapshot.
++    continue-on-error: true
++    concurrency:
++      group: ${{ github.workflow }}-build-windows-arm64-${{ github.ref }}
++      cancel-in-progress: true
++    permissions:
++      contents: read
++    steps:
++      - uses: actions/checkout@v5
++      - name: Set up JDK
++        uses: actions/setup-java@v5
++        with:
++          distribution: 'temurin'
++          java-version: '25'
++      - name: Setup Gradle
++        uses: gradle/actions/setup-gradle@v5
++        with:
++          build-scan-publish: true
++          build-scan-terms-of-use-url: 'https://gradle.com/help/legal-terms-of-use'
++          build-scan-terms-of-use-agree: 'yes'
++      - name: Build with Gradle
++        timeout-minutes: 20
++        run: .\gradlew.bat dist --no-daemon
++      - name: Create Distribution
++        timeout-minutes: 10
++        run: .\scripts\build\create-distribution-SNAPSHOT-windows-arm64.bat "${{ needs.setup-snapshot.outputs.snapshot_version }}"
++      - name: Upload Snapshot Windows MSI Artifact
++        uses: actions/upload-artifact@v4
++        with:
++          name: snapshot-dist-windows-arm64
++          path: './scripts/build/freerouting-${{ needs.setup-snapshot.outputs.snapshot_version }}-windows-arm64.msi'
++          retention-days: 1
++
+   build-macos-arm64:
+     needs: [ setup-snapshot ]
+     runs-on: [ macos-15 ]
+@@ -454,11 +491,24 @@ jobs:
+       - setup-snapshot
+       - build-jar
+       - build-windows-x64
++      - build-windows-arm64
+       - build-ubuntu-x64
+       - build-macos-arm64
+       - build-macos-x64
+       - build-appimage
+       - build-native-cli
++    # build-windows-arm64 is optional, every other job must have succeeded.
++    if: >-
++      !cancelled() &&
++      needs.test.result == 'success' &&
++      needs.setup-snapshot.result == 'success' &&
++      needs.build-jar.result == 'success' &&
++      needs.build-windows-x64.result == 'success' &&
++      needs.build-ubuntu-x64.result == 'success' &&
++      needs.build-macos-arm64.result == 'success' &&
++      needs.build-macos-x64.result == 'success' &&
++      needs.build-appimage.result == 'success' &&
++      needs.build-native-cli.result == 'success'
+     runs-on: [ ubuntu-latest ]
+     timeout-minutes: 30
+     concurrency:
+@@ -522,6 +572,14 @@ jobs:
+           release-tag: SNAPSHOT
+           repo-token: ${{ secrets.GITHUB_TOKEN }}
+ 
++      - name: Upload Windows ARM64 MSI
++        if: hashFiles('staging/freerouting-*-windows-arm64.msi') != ''
++        uses: AButler/upload-release-assets@v4.0
++        with:
++          files: './staging/freerouting-${{ needs.setup-snapshot.outputs.snapshot_version }}-windows-arm64.msi'
++          release-tag: SNAPSHOT
++          repo-token: ${{ secrets.GITHUB_TOKEN }}
++
+       - name: Upload Linux ZIP
+         uses: AButler/upload-release-assets@v4.0
+         with:
+diff --git a/.github/workflows/publish-signed-release.yml b/.github/workflows/publish-signed-release.yml
+index 0354c4f..4ca4181 100644
+--- a/.github/workflows/publish-signed-release.yml
++++ b/.github/workflows/publish-signed-release.yml
+@@ -90,6 +90,14 @@ jobs:
+           release-tag: v${{ inputs.version }}
+           repo-token: ${{ secrets.GITHUB_TOKEN }}
+ 
++      - name: Upload Windows ARM64 MSI
++        if: hashFiles('staging/freerouting-*-windows-arm64.msi') != ''
++        uses: AButler/upload-release-assets@v4.0
++        with:
++          files: './staging/freerouting-${{ inputs.version }}-windows-arm64.msi'
++          release-tag: v${{ inputs.version }}
++          repo-token: ${{ secrets.GITHUB_TOKEN }}
++
+       - name: Upload Linux ZIP
+         uses: AButler/upload-release-assets@v4.0
+         with:
+diff --git a/README.md b/README.md
+index 81bb97c..16312cc 100644
+--- a/README.md
++++ b/README.md
+@@ -134,7 +134,7 @@ Freerouting supports two telemetry tiers and a strict offline mode (see the [Pri
+ 
+ ## Running Freerouting using Java JRE
+ 
+-Installers are available for Windows x64, Linux x64, and macOS. For other systems, you can run the platform-independent `.jar` file if you have Java JRE installed.
++Installers are available for Windows x64 and ARM64, Linux x64, and macOS. For other systems, you can run the platform-independent `.jar` file if you have Java JRE installed.
+ 
+ **Steps:**
+ 
+diff --git a/docs/developer.md b/docs/developer.md
+index 172ae18..19e2699 100644
+--- a/docs/developer.md
++++ b/docs/developer.md
+@@ -234,6 +234,7 @@ Let's suppose that the new version is `<version>` (e.g. `2.5.0`). You need to co
+   * You do not need to manually attach artifacts. Publishing the release automatically triggers GitHub Actions (`create-release.yml` and `docker-release.yml`) to build and attach:
+     * Universal executable JAR (`freerouting-<version>.jar`).
+     * Windows x64 installer (`freerouting-<version>-windows-x64.msi`).
++    * Windows ARM64 installer (`freerouting-<version>-windows-arm64.msi`).
+     * Linux x64 distribution package (`freerouting-<version>-linux-x64.zip`).
+     * macOS Apple Silicon ARM64 disk image (`freerouting-<version>-macos-arm64.dmg`).
+     * macOS Intel x86_64 disk image (`freerouting-<version>-macos-x64.dmg`).
+diff --git a/docs/verifying_releases.md b/docs/verifying_releases.md
+index e72fa69..510775f 100644
+--- a/docs/verifying_releases.md
++++ b/docs/verifying_releases.md
+@@ -29,7 +29,7 @@ Look for `jar verified.` in the output and check that the signer certificate bel
+ 
+ ## 3. Windows Installer & Executables (Authenticode)
+ 
+-The Windows installer (`.msi`), desktop launcher (`freerouting.exe`), and `freerouting-cli.exe` are Authenticode-signed via SignPath Foundation.
++The Windows installer (`.msi`), desktop launcher (`freerouting.exe`), and `freerouting-cli.exe` are Authenticode-signed via SignPath Foundation. The Windows ARM64 installer is not signed yet.
+ 
+ In PowerShell:
+ 
+diff --git a/scripts/build/create-distribution-SNAPSHOT-windows-arm64.bat b/scripts/build/create-distribution-SNAPSHOT-windows-arm64.bat
+new file mode 100644
+index 0000000..01056c4
+--- /dev/null
++++ b/scripts/build/create-distribution-SNAPSHOT-windows-arm64.bat
+@@ -0,0 +1,20 @@
++@echo off
++
++SET APP_VERSION=%1
++SET APP_TYPE="msi"
++
++echo "> JAVA_HOME="%JAVA_HOME%
++
++set DIR="%~dp0\"
++echo "> Distribution directory="%DIR%
++cd %DIR%
++
++echo "> Building the Java runtime"
++"%JAVA_HOME%\bin\jlink.exe" -p "%JAVA_HOME%\jmods" --add-modules java.desktop,java.logging,java.management,java.net.http,java.sql,java.xml,jdk.crypto.ec,jdk.crypto.mscapi,jdk.management --strip-debug --no-header-files --no-man-pages --strip-native-commands --vm=server --output "%JAVA_HOME%\runtime"
++
++echo "> Creating the installer package"
++"%JAVA_HOME%\bin\jpackage.exe" --input "..\..\build\dist" --main-jar "freerouting-executable.jar" --name "freerouting" --vendor "Andras Fuchs" --type %APP_TYPE% --runtime-image "%JAVA_HOME%\runtime" --app-version 0.0.0 --win-per-user-install --win-menu --win-menu-group freerouting --license-file "..\..\LICENSE" --icon "..\..\assets\icon\freerouting_icon_256x256_v3.ico" --win-console --java-options "-Dlog4j2.disableJndi=true"
++
++move freerouting-0.0.0.msi freerouting-%APP_VERSION%-windows-arm64.msi
++
++:exit
+diff --git a/scripts/build/create-distribution-windows-arm64.bat b/scripts/build/create-distribution-windows-arm64.bat
+new file mode 100644
+index 0000000..89d2a75
+--- /dev/null
++++ b/scripts/build/create-distribution-windows-arm64.bat
+@@ -0,0 +1,24 @@
++@echo off
++
++echo "Run this script as ADMINISTRATOR"
++echo "Pass the version number as a parameter e.g. create-distribution-windows-arm64.bat 2.3.4"
++
++SET APP_VERSION=%1
++for /f "tokens=1 delims=-" %%a in ("%APP_VERSION%") do set JPACKAGE_VERSION=%%a
++SET APP_TYPE="msi"
++
++echo "> JAVA_HOME="%JAVA_HOME%
++
++set DIR="%~dp0\"
++echo "> Distribution directory="%DIR%
++cd %DIR%
++
++echo "> Building the Java runtime"
++"%JAVA_HOME%\bin\jlink.exe" -p "%JAVA_HOME%\jmods" --add-modules java.desktop,java.logging,java.management,java.net.http,java.sql,java.xml,jdk.crypto.ec,jdk.crypto.mscapi,jdk.management --strip-debug --no-header-files --no-man-pages --strip-native-commands --vm=server --output "%JAVA_HOME%\runtime"
++
++echo "> Creating the installer package"
++"%JAVA_HOME%\bin\jpackage.exe" --input "..\..\build\dist" --main-jar "freerouting-executable.jar" --name "freerouting" --vendor "Andras Fuchs" --type %APP_TYPE% --runtime-image "%JAVA_HOME%\runtime" --app-version %JPACKAGE_VERSION% --win-per-user-install --win-menu --win-menu-group freerouting --license-file "..\..\LICENSE" --icon "..\..\assets\icon\freerouting_icon_256x256_v3.ico" --win-console --java-options "-Dlog4j2.disableJndi=true" || exit /b 1
++
++move freerouting-%JPACKAGE_VERSION%.msi freerouting-%APP_VERSION%-windows-arm64.msi || exit /b 1
++
++:exit

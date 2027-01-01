@@ -1,0 +1,528 @@
+# Checks the `if:` lines in the change for Freerouting, taken from both workflows. Jobs fail or are cancelled on purpose; only the Check jobs must pass. Publishes nothing.
+name: Freerouting release jobs with a failing Arm64 build
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-freerouting-timeout.yml
+permissions:
+  contents: read
+jobs:
+  release-arm-step-limit-test:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  release-arm-step-limit-setup-release:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  release-arm-step-limit-build-windows-x64:
+    needs:
+    - release-arm-step-limit-setup-release
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  release-arm-step-limit-build-windows-arm64:
+    needs:
+    - release-arm-step-limit-setup-release
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+    - timeout-minutes: 1
+      run: sleep 600
+  release-arm-step-limit-build-macos-arm64:
+    needs:
+    - release-arm-step-limit-setup-release
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  release-arm-step-limit-build-native-cli:
+    needs:
+    - release-arm-step-limit-setup-release
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  release-arm-step-limit-submit-signing:
+    needs:
+    - release-arm-step-limit-test
+    - release-arm-step-limit-setup-release
+    - release-arm-step-limit-build-windows-x64
+    - release-arm-step-limit-build-windows-arm64
+    - release-arm-step-limit-build-macos-arm64
+    - release-arm-step-limit-build-native-cli
+    if: '!cancelled() && needs.release-arm-step-limit-test.result == ''success'' && needs.release-arm-step-limit-setup-release.result == ''success'' &&  needs.release-arm-step-limit-build-windows-x64.result == ''success'' &&  needs.release-arm-step-limit-build-macos-arm64.result == ''success'' &&  needs.release-arm-step-limit-build-native-cli.result == ''success'''
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  release-arm-step-limit-check:
+    name: Check release-arm-step-limit
+    if: always()
+    needs:
+    - release-arm-step-limit-build-windows-arm64
+    - release-arm-step-limit-build-windows-x64
+    - release-arm-step-limit-submit-signing
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        WANT: success
+      run: |-
+        echo "$NEEDS"
+        for j in release-arm-step-limit-submit-signing; do
+          got=$(jq -r --arg j "$j" '.[$j].result' <<< "$NEEDS"); echo "$j: $got. Expected: $WANT."
+          if [ "$WANT" = success ]; then [ "$got" = success ]; else [ "$got" != success ]; fi || exit 1
+        done
+  release-arm-cancelled-test:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  release-arm-cancelled-setup-release:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  release-arm-cancelled-build-windows-x64:
+    needs:
+    - release-arm-cancelled-setup-release
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  release-arm-cancelled-build-windows-arm64:
+    needs:
+    - release-arm-cancelled-setup-release
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 1
+    steps:
+    - run: sleep 600
+  release-arm-cancelled-build-macos-arm64:
+    needs:
+    - release-arm-cancelled-setup-release
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  release-arm-cancelled-build-native-cli:
+    needs:
+    - release-arm-cancelled-setup-release
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  release-arm-cancelled-submit-signing:
+    needs:
+    - release-arm-cancelled-test
+    - release-arm-cancelled-setup-release
+    - release-arm-cancelled-build-windows-x64
+    - release-arm-cancelled-build-windows-arm64
+    - release-arm-cancelled-build-macos-arm64
+    - release-arm-cancelled-build-native-cli
+    if: '!cancelled() && needs.release-arm-cancelled-test.result == ''success'' && needs.release-arm-cancelled-setup-release.result == ''success'' &&  needs.release-arm-cancelled-build-windows-x64.result == ''success'' &&  needs.release-arm-cancelled-build-macos-arm64.result == ''success'' &&  needs.release-arm-cancelled-build-native-cli.result == ''success'''
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  release-arm-cancelled-check:
+    name: Check release-arm-cancelled
+    if: always()
+    needs:
+    - release-arm-cancelled-build-windows-arm64
+    - release-arm-cancelled-build-windows-x64
+    - release-arm-cancelled-submit-signing
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        WANT: success
+      run: |-
+        echo "$NEEDS"
+        for j in release-arm-cancelled-submit-signing; do
+          got=$(jq -r --arg j "$j" '.[$j].result' <<< "$NEEDS"); echo "$j: $got. Expected: $WANT."
+          if [ "$WANT" = success ]; then [ "$got" = success ]; else [ "$got" != success ]; fi || exit 1
+        done
+  release-x64-failed-test:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  release-x64-failed-setup-release:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  release-x64-failed-build-windows-x64:
+    needs:
+    - release-x64-failed-setup-release
+    runs-on: ubuntu-24.04
+    steps:
+    - run: exit 1
+  release-x64-failed-build-windows-arm64:
+    needs:
+    - release-x64-failed-setup-release
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+    - run: echo ok
+  release-x64-failed-build-macos-arm64:
+    needs:
+    - release-x64-failed-setup-release
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  release-x64-failed-build-native-cli:
+    needs:
+    - release-x64-failed-setup-release
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  release-x64-failed-submit-signing:
+    needs:
+    - release-x64-failed-test
+    - release-x64-failed-setup-release
+    - release-x64-failed-build-windows-x64
+    - release-x64-failed-build-windows-arm64
+    - release-x64-failed-build-macos-arm64
+    - release-x64-failed-build-native-cli
+    if: '!cancelled() && needs.release-x64-failed-test.result == ''success'' && needs.release-x64-failed-setup-release.result == ''success'' &&  needs.release-x64-failed-build-windows-x64.result == ''success'' &&  needs.release-x64-failed-build-macos-arm64.result == ''success'' &&  needs.release-x64-failed-build-native-cli.result == ''success'''
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  release-x64-failed-check:
+    name: Check release-x64-failed
+    if: always()
+    needs:
+    - release-x64-failed-build-windows-arm64
+    - release-x64-failed-build-windows-x64
+    - release-x64-failed-submit-signing
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        WANT: not success
+      run: |-
+        echo "$NEEDS"
+        for j in release-x64-failed-submit-signing; do
+          got=$(jq -r --arg j "$j" '.[$j].result' <<< "$NEEDS"); echo "$j: $got. Expected: $WANT."
+          if [ "$WANT" = success ]; then [ "$got" = success ]; else [ "$got" != success ]; fi || exit 1
+        done
+  release-x64-cancelled-test:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  release-x64-cancelled-setup-release:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  release-x64-cancelled-build-windows-x64:
+    needs:
+    - release-x64-cancelled-setup-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+    - run: sleep 600
+  release-x64-cancelled-build-windows-arm64:
+    needs:
+    - release-x64-cancelled-setup-release
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+    - run: echo ok
+  release-x64-cancelled-build-macos-arm64:
+    needs:
+    - release-x64-cancelled-setup-release
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  release-x64-cancelled-build-native-cli:
+    needs:
+    - release-x64-cancelled-setup-release
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  release-x64-cancelled-submit-signing:
+    needs:
+    - release-x64-cancelled-test
+    - release-x64-cancelled-setup-release
+    - release-x64-cancelled-build-windows-x64
+    - release-x64-cancelled-build-windows-arm64
+    - release-x64-cancelled-build-macos-arm64
+    - release-x64-cancelled-build-native-cli
+    if: '!cancelled() && needs.release-x64-cancelled-test.result == ''success'' && needs.release-x64-cancelled-setup-release.result == ''success'' &&  needs.release-x64-cancelled-build-windows-x64.result == ''success'' &&  needs.release-x64-cancelled-build-macos-arm64.result == ''success'' &&  needs.release-x64-cancelled-build-native-cli.result == ''success'''
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  release-x64-cancelled-check:
+    name: Check release-x64-cancelled
+    if: always()
+    needs:
+    - release-x64-cancelled-build-windows-arm64
+    - release-x64-cancelled-build-windows-x64
+    - release-x64-cancelled-submit-signing
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        WANT: not success
+      run: |-
+        echo "$NEEDS"
+        for j in release-x64-cancelled-submit-signing; do
+          got=$(jq -r --arg j "$j" '.[$j].result' <<< "$NEEDS"); echo "$j: $got. Expected: $WANT."
+          if [ "$WANT" = success ]; then [ "$got" = success ]; else [ "$got" != success ]; fi || exit 1
+        done
+  snapshot-arm-step-limit-test:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  snapshot-arm-step-limit-setup-snapshot:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  snapshot-arm-step-limit-build-windows-x64:
+    needs:
+    - snapshot-arm-step-limit-setup-snapshot
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  snapshot-arm-step-limit-build-windows-arm64:
+    needs:
+    - snapshot-arm-step-limit-setup-snapshot
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+    - timeout-minutes: 1
+      run: sleep 600
+  snapshot-arm-step-limit-build-macos-arm64:
+    needs:
+    - snapshot-arm-step-limit-setup-snapshot
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  snapshot-arm-step-limit-build-native-cli:
+    needs:
+    - snapshot-arm-step-limit-setup-snapshot
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  snapshot-arm-step-limit-publish-snapshot:
+    needs:
+    - snapshot-arm-step-limit-test
+    - snapshot-arm-step-limit-setup-snapshot
+    - snapshot-arm-step-limit-build-windows-x64
+    - snapshot-arm-step-limit-build-windows-arm64
+    - snapshot-arm-step-limit-build-macos-arm64
+    - snapshot-arm-step-limit-build-native-cli
+    if: '!cancelled() && needs.snapshot-arm-step-limit-test.result == ''success'' && needs.snapshot-arm-step-limit-setup-snapshot.result == ''success'' &&  needs.snapshot-arm-step-limit-build-windows-x64.result == ''success'' &&  needs.snapshot-arm-step-limit-build-macos-arm64.result == ''success'' &&  needs.snapshot-arm-step-limit-build-native-cli.result == ''success'''
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  snapshot-arm-step-limit-check:
+    name: Check snapshot-arm-step-limit
+    if: always()
+    needs:
+    - snapshot-arm-step-limit-build-windows-arm64
+    - snapshot-arm-step-limit-build-windows-x64
+    - snapshot-arm-step-limit-publish-snapshot
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        WANT: success
+      run: |-
+        echo "$NEEDS"
+        for j in snapshot-arm-step-limit-publish-snapshot; do
+          got=$(jq -r --arg j "$j" '.[$j].result' <<< "$NEEDS"); echo "$j: $got. Expected: $WANT."
+          if [ "$WANT" = success ]; then [ "$got" = success ]; else [ "$got" != success ]; fi || exit 1
+        done
+  snapshot-arm-cancelled-test:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  snapshot-arm-cancelled-setup-snapshot:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  snapshot-arm-cancelled-build-windows-x64:
+    needs:
+    - snapshot-arm-cancelled-setup-snapshot
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  snapshot-arm-cancelled-build-windows-arm64:
+    needs:
+    - snapshot-arm-cancelled-setup-snapshot
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 1
+    steps:
+    - run: sleep 600
+  snapshot-arm-cancelled-build-macos-arm64:
+    needs:
+    - snapshot-arm-cancelled-setup-snapshot
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  snapshot-arm-cancelled-build-native-cli:
+    needs:
+    - snapshot-arm-cancelled-setup-snapshot
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  snapshot-arm-cancelled-publish-snapshot:
+    needs:
+    - snapshot-arm-cancelled-test
+    - snapshot-arm-cancelled-setup-snapshot
+    - snapshot-arm-cancelled-build-windows-x64
+    - snapshot-arm-cancelled-build-windows-arm64
+    - snapshot-arm-cancelled-build-macos-arm64
+    - snapshot-arm-cancelled-build-native-cli
+    if: '!cancelled() && needs.snapshot-arm-cancelled-test.result == ''success'' && needs.snapshot-arm-cancelled-setup-snapshot.result == ''success'' &&  needs.snapshot-arm-cancelled-build-windows-x64.result == ''success'' &&  needs.snapshot-arm-cancelled-build-macos-arm64.result == ''success'' &&  needs.snapshot-arm-cancelled-build-native-cli.result == ''success'''
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  snapshot-arm-cancelled-check:
+    name: Check snapshot-arm-cancelled
+    if: always()
+    needs:
+    - snapshot-arm-cancelled-build-windows-arm64
+    - snapshot-arm-cancelled-build-windows-x64
+    - snapshot-arm-cancelled-publish-snapshot
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        WANT: success
+      run: |-
+        echo "$NEEDS"
+        for j in snapshot-arm-cancelled-publish-snapshot; do
+          got=$(jq -r --arg j "$j" '.[$j].result' <<< "$NEEDS"); echo "$j: $got. Expected: $WANT."
+          if [ "$WANT" = success ]; then [ "$got" = success ]; else [ "$got" != success ]; fi || exit 1
+        done
+  snapshot-x64-failed-test:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  snapshot-x64-failed-setup-snapshot:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  snapshot-x64-failed-build-windows-x64:
+    needs:
+    - snapshot-x64-failed-setup-snapshot
+    runs-on: ubuntu-24.04
+    steps:
+    - run: exit 1
+  snapshot-x64-failed-build-windows-arm64:
+    needs:
+    - snapshot-x64-failed-setup-snapshot
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+    - run: echo ok
+  snapshot-x64-failed-build-macos-arm64:
+    needs:
+    - snapshot-x64-failed-setup-snapshot
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  snapshot-x64-failed-build-native-cli:
+    needs:
+    - snapshot-x64-failed-setup-snapshot
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  snapshot-x64-failed-publish-snapshot:
+    needs:
+    - snapshot-x64-failed-test
+    - snapshot-x64-failed-setup-snapshot
+    - snapshot-x64-failed-build-windows-x64
+    - snapshot-x64-failed-build-windows-arm64
+    - snapshot-x64-failed-build-macos-arm64
+    - snapshot-x64-failed-build-native-cli
+    if: '!cancelled() && needs.snapshot-x64-failed-test.result == ''success'' && needs.snapshot-x64-failed-setup-snapshot.result == ''success'' &&  needs.snapshot-x64-failed-build-windows-x64.result == ''success'' &&  needs.snapshot-x64-failed-build-macos-arm64.result == ''success'' &&  needs.snapshot-x64-failed-build-native-cli.result == ''success'''
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  snapshot-x64-failed-check:
+    name: Check snapshot-x64-failed
+    if: always()
+    needs:
+    - snapshot-x64-failed-build-windows-arm64
+    - snapshot-x64-failed-build-windows-x64
+    - snapshot-x64-failed-publish-snapshot
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        WANT: not success
+      run: |-
+        echo "$NEEDS"
+        for j in snapshot-x64-failed-publish-snapshot; do
+          got=$(jq -r --arg j "$j" '.[$j].result' <<< "$NEEDS"); echo "$j: $got. Expected: $WANT."
+          if [ "$WANT" = success ]; then [ "$got" = success ]; else [ "$got" != success ]; fi || exit 1
+        done
+  snapshot-x64-cancelled-test:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  snapshot-x64-cancelled-setup-snapshot:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  snapshot-x64-cancelled-build-windows-x64:
+    needs:
+    - snapshot-x64-cancelled-setup-snapshot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+    - run: sleep 600
+  snapshot-x64-cancelled-build-windows-arm64:
+    needs:
+    - snapshot-x64-cancelled-setup-snapshot
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+    - run: echo ok
+  snapshot-x64-cancelled-build-macos-arm64:
+    needs:
+    - snapshot-x64-cancelled-setup-snapshot
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  snapshot-x64-cancelled-build-native-cli:
+    needs:
+    - snapshot-x64-cancelled-setup-snapshot
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  snapshot-x64-cancelled-publish-snapshot:
+    needs:
+    - snapshot-x64-cancelled-test
+    - snapshot-x64-cancelled-setup-snapshot
+    - snapshot-x64-cancelled-build-windows-x64
+    - snapshot-x64-cancelled-build-windows-arm64
+    - snapshot-x64-cancelled-build-macos-arm64
+    - snapshot-x64-cancelled-build-native-cli
+    if: '!cancelled() && needs.snapshot-x64-cancelled-test.result == ''success'' && needs.snapshot-x64-cancelled-setup-snapshot.result == ''success'' &&  needs.snapshot-x64-cancelled-build-windows-x64.result == ''success'' &&  needs.snapshot-x64-cancelled-build-macos-arm64.result == ''success'' &&  needs.snapshot-x64-cancelled-build-native-cli.result == ''success'''
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  snapshot-x64-cancelled-check:
+    name: Check snapshot-x64-cancelled
+    if: always()
+    needs:
+    - snapshot-x64-cancelled-build-windows-arm64
+    - snapshot-x64-cancelled-build-windows-x64
+    - snapshot-x64-cancelled-publish-snapshot
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        WANT: not success
+      run: |-
+        echo "$NEEDS"
+        for j in snapshot-x64-cancelled-publish-snapshot; do
+          got=$(jq -r --arg j "$j" '.[$j].result' <<< "$NEEDS"); echo "$j: $got. Expected: $WANT."
+          if [ "$WANT" = success ]; then [ "$got" = success ]; else [ "$got" != success ]; fi || exit 1
+        done

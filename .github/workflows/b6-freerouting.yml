@@ -1,0 +1,126 @@
+# Builds Freerouting from a pinned commit with the change in patches/, with the steps of its release and snapshot workflows. Installs the released x64 version, then the new MSI over it, routes a board from the command line and opens it in the window. Publishes nothing.
+name: Freerouting on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-freerouting.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    name: build (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - {arch: arm64, runner: windows-11-arm, machine: aarch64}
+        - {arch: x64, runner: windows-latest, machine: amd64}
+    defaults:
+      run:
+        shell: pwsh
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    env:
+      VERSION: 2.7.0
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: freerouting/freerouting
+        ref: 2e71fb2dff238be407acc616f888ea54f118d3ca
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/freerouting.patch
+        git diff --stat
+    - name: Set up JDK
+      uses: actions/setup-java@v5
+      with:
+        distribution: 'temurin'
+        java-version: '25'
+    - name: Build with Gradle
+      timeout-minutes: 20
+      run: .\gradlew.bat dist --no-daemon
+    - name: Create Distribution
+      timeout-minutes: 10
+      run: .\scripts\build\create-distribution-windows-${{ matrix.arch }}.bat $env:VERSION
+    - name: Create the snapshot distribution
+      timeout-minutes: 10
+      run: |-
+        Remove-Item "$env:JAVA_HOME\runtime" -Recurse -Force
+        .\scripts\build\create-distribution-SNAPSHOT-windows-${{ matrix.arch }}.bat SNAPSHOT-20270101_000000
+        Get-ChildItem scripts\build\*.msi | Format-Table Name, Length
+        foreach ($v in $env:VERSION, 'SNAPSHOT-20270101_000000') { if (-not (Test-Path "scripts\build\freerouting-$v-windows-${{ matrix.arch }}.msi")) { throw "No MSI for $v" } }
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect "scripts/build/freerouting-$env:VERSION-windows-${{ matrix.arch }}.msi"
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: freerouting-${{ matrix.arch }}
+        path: scripts/build/*.msi
+        retention-days: 3
+    - name: Install the released x64 version first
+      run: |-
+        $msi = "$env:RUNNER_TEMP\released.msi"
+        Invoke-WebRequest https://github.com/freerouting/freerouting/releases/download/v2.6.0/freerouting-2.6.0-windows-x64.msi -OutFile $msi
+        $p = Start-Process msiexec -ArgumentList /i, $msi, /qn, /norestart -Wait -PassThru; "Exit code $($p.ExitCode)"
+        Get-ChildItem "$env:LOCALAPPDATA\freerouting", "$env:ProgramFiles\freerouting" -Filter *.exe -ErrorAction Ignore | Format-List FullName, Length
+        New-Item -ItemType Directory C:\board | Out-Null
+        Copy-Item fixtures\Issue508-DAC2020_bm01.dsn, fixtures\Issue957-smoke-ldo-led.dsn C:\board
+    - uses: ./pw/start-test
+      with:
+        path: scripts/build/freerouting-2.7.0-windows-${{ matrix.arch }}.msi
+        main: freerouting.exe
+        window: 'true'
+        seconds: '40'
+        expect: ${{ matrix.arch }}
+        arguments: -de C:\board\Issue508-DAC2020_bm01.dsn --feature_flags.offline_mode=true
+        script: |-
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Get-Process | Where-Object MainWindowTitle | Format-Table Id, ProcessName, MainWindowTitle
+          $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $pic = [Drawing.Bitmap]::new($b.Width, $b.Height); $g = [Drawing.Graphics]::FromImage($pic)
+          $g.CopyFromScreen(0, 0, 0, 0, $pic.Size); $pic.Save("$env:RESULTS\board.png")
+          $env:APP_PATH
+          $env:APP_PATH > "$env:RUNNER_TEMP\app.txt"
+        artifact: freerouting-start-${{ matrix.arch }}
+    - name: Route two boards with the installed app
+      timeout-minutes: 15
+      run: |-
+        Get-Process freerouting -ErrorAction Ignore | Stop-Process -Force
+        $app = (Get-Content "$env:RUNNER_TEMP\app.txt").Trim(); $app
+        (Get-ChildItem "$env:LOCALAPPDATA\freerouting", "$env:ProgramFiles\freerouting" -Filter freerouting.exe -Recurse -ErrorAction Ignore).FullName
+        New-Item -ItemType Directory out | Out-Null
+        foreach ($board in 'Issue508-DAC2020_bm01', 'Issue957-smoke-ldo-led') {
+          $t = Get-Date
+          & $app -de "C:\board\$board.dsn" -do "$PWD\out\$board.ses" -mp 5 --gui.enabled=false --feature_flags.offline_mode=true 2>&1 | Tee-Object "out\$board.log" | Select-Object -Last 12
+          "$board took $([int]((Get-Date) - $t).TotalSeconds) s"
+          if (-not (Test-Path "out\$board.ses") -or (Get-Item "out\$board.ses").Length -lt 500) { throw "No routes for $board" }
+          "$board : $(@(Select-String -Path "out\$board.ses" -Pattern '\(wire').Count) wires, $(@(Select-String -Path "out\$board.ses" -Pattern '\(via').Count) vias"
+        }
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: freerouting-routes-${{ matrix.arch }}
+        path: out
+        retention-days: 3
+  compare:
+    name: Compare the routes of x64 and Arm64
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: freerouting-routes-*
+    - run: |-
+        sha256sum */*.ses
+        for f in Issue508-DAC2020_bm01 Issue957-smoke-ldo-led; do
+          if cmp freerouting-routes-x64/$f.ses freerouting-routes-arm64/$f.ses; then echo "$f: the same routes"; else diff freerouting-routes-x64/$f.ses freerouting-routes-arm64/$f.ses | head -20; exit 1; fi
+        done
