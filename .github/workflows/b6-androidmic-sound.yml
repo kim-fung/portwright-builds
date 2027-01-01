@@ -52,9 +52,11 @@ jobs:
         'Start-Sleep 5; Get-NetTCPConnection -LocalPort 54345 -State Listen | Format-Table LocalAddress, LocalPort, OwningProcess' | Set-Content "$env:RUNNER_TEMP\wait.ps1"
     # GitHub's Arm64 machine has a desktop Windows, which sets up OneDrive for its new user in the middle of the test
     - name: Remove OneDrive
+      timeout-minutes: 5
       shell: pwsh
       run: |-
-        New-Item HKLM:\SOFTWARE\Policies\Microsoft\Windows\OneDrive -Force | Set-ItemProperty -Name DisableFileSyncNGSC -Value 1 -Type DWord
+        $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OneDrive'
+        New-Item $key -Force | Out-Null; New-ItemProperty $key -Name DisableFileSyncNGSC -Value 1 -PropertyType DWord -Force | Out-Null
         Get-Process OneDrive* -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore
         Get-ScheduledTask OneDrive* -ErrorAction Ignore | Unregister-ScheduledTask -Confirm:$false
         foreach ($file in "$env:SystemRoot\System32\OneDriveSetup.exe", "$env:SystemRoot\SysWOW64\OneDriveSetup.exe") { if (Test-Path $file) { $file; Start-Process $file /uninstall -Wait } }
