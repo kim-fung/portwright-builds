@@ -1,0 +1,159 @@
+# Builds the gh-gei tools from a pinned commit with the change in patches/, with the project's own publish.ps1, and uses them against a stand-in server. Migrates and publishes nothing.
+name: gh-gei on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-gh-gei.yml
+permissions:
+  contents: read
+env:
+  COMMIT: e0e6ff7e08d5548a885857812cf7ad8457d69160
+jobs:
+  build:
+    name: publish.ps1, all systems, as in the release job
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        repository: github/gh-gei
+        ref: ${{ env.COMMIT }}
+        persist-credentials: false
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      run: |-
+        git apply --verbose pw/patches/gh-gei.patch
+        git diff --stat
+    - uses: actions/setup-dotnet@v6
+      with:
+        global-json-file: global.json
+    - name: Build Artifacts
+      run: ./publish.ps1
+      shell: pwsh
+    - name: Every file of the release steps exists
+      run: |-
+        python3 - <<'EOF'
+        import glob, yaml
+        job = yaml.safe_load(open('.github/workflows/CI.yml'))['jobs']['publish']
+        n = 0
+        for step in job['steps']:
+            files = (step.get('with') or {}).get('files', '').split()
+            if files:
+                print(step['name'])
+            for f in files:
+                got = glob.glob(f)
+                print('  ', f, '->', got)
+                assert len(got) == 1
+                n += 1
+        print(n, 'files')
+        EOF
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.13'
+    - name: Inspect
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        for f in dist/win-arm64/*-windows-arm64.exe; do python -m portwright inspect "$f" || true; done
+        ls -l dist/win-*/*-windows-* dist/*.zip
+    - uses: actions/upload-artifact@v7
+      with:
+        name: gh-gei-windows
+        path: dist/win-*/*-windows-*.exe
+        retention-days: 3
+        if-no-files-found: error
+  use:
+    name: Use the tools (${{ matrix.arch }} on ${{ matrix.os }})
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { os: windows-11-arm, arch: arm64 }
+        - { os: windows-latest, arch: amd64 }
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/download-artifact@v8
+      with:
+        name: gh-gei-windows
+        path: dist
+    - name: The four tools start
+      shell: pwsh
+      run: |-
+        foreach ($t in 'gei', 'ado2gh', 'bbs2gh', 'gl2gh') {
+          $exe = (Get-ChildItem dist -Recurse -Filter "$t-windows-${{ matrix.arch }}.exe").FullName
+          $b = [IO.File]::ReadAllBytes($exe); $m = [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4)
+          "{0} machine {1:x}" -f $exe, $m
+          & $exe --help | Select-Object -First 12
+          if ($LASTEXITCODE) { exit 1 }
+        }
+        New-Item -ItemType Directory flat | Out-Null
+        Get-ChildItem dist -Recurse -Filter *.exe | Copy-Item -Destination flat
+    - name: Scripts, reports and a migration against the stand-in server
+      shell: pwsh
+      run: python pw/scripts/b8-gei.py flat ${{ matrix.arch }} results
+    - uses: actions/upload-artifact@v7
+      if: ${{ !cancelled() }}
+      with:
+        name: results-${{ matrix.arch }}
+        path: results
+        retention-days: 3
+    - name: gh picks the Arm64 file
+      if: matrix.arch == 'arm64'
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        gh --version
+        "--- the released version, without this change"
+        gh extension install github/gh-gei
+        "exit $LASTEXITCODE"
+        gh extension list
+        Get-ChildItem "$env:LOCALAPPDATA\GitHub CLI\extensions" -Recurse -File -ErrorAction SilentlyContinue | Select-Object FullName, Length
+        gh extension remove gei
+        "--- the new build as a local extension"
+        $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+        New-Item -ItemType Directory gh-gei | Out-Null
+        Copy-Item flat/gei-windows-arm64.exe gh-gei/gh-gei.exe
+        Push-Location gh-gei; gh extension install .; Pop-Location
+        gh gei --version
+  compare:
+    name: Arm64 and x64 give the same results
+    needs: use
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/download-artifact@v8
+      with:
+        pattern: results-*
+        path: r
+    - run: |-
+        (cd r/results-arm64 && find . -type f | sort | xargs wc -c)
+        diff -r r/results-amd64 r/results-arm64
+        echo 'No difference'
+  tests:
+    name: Unit tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-latest]
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        repository: github/gh-gei
+        ref: ${{ env.COMMIT }}
+        persist-credentials: false
+    - uses: actions/setup-dotnet@v6
+      with:
+        global-json-file: global.json
+    - run: dotnet --info
+    - run: dotnet test src/OctoshiftCLI.Tests/OctoshiftCLI.Tests.csproj

@@ -1,0 +1,136 @@
+diff --git a/.github/workflows/CI.yml b/.github/workflows/CI.yml
+index f1b287ff..988c92a8 100644
+--- a/.github/workflows/CI.yml
++++ b/.github/workflows/CI.yml
+@@ -364,12 +364,14 @@ jobs:
+           files: |
+             ./dist/ado2gh.*.win-x64.zip
+             ./dist/ado2gh.*.win-x86.zip
++            ./dist/ado2gh.*.win-arm64.zip
+             ./dist/ado2gh.*.linux-x64.tar.gz
+             ./dist/ado2gh.*.linux-arm64.tar.gz
+             ./dist/ado2gh.*.osx-x64.tar.gz
+             ./dist/ado2gh.*.osx-arm64.tar.gz
+             ./dist/win-x64/gei-windows-amd64.exe
+             ./dist/win-x86/gei-windows-386.exe
++            ./dist/win-arm64/gei-windows-arm64.exe
+             ./dist/linux-x64/gei-linux-amd64
+             ./dist/linux-arm64/gei-linux-arm64
+             ./dist/osx-x64/gei-darwin-amd64
+@@ -385,6 +387,7 @@ jobs:
+           files: |
+             ./dist/win-x86/ado2gh-windows-386.exe
+             ./dist/win-x64/ado2gh-windows-amd64.exe
++            ./dist/win-arm64/ado2gh-windows-arm64.exe
+             ./dist/linux-x64/ado2gh-linux-amd64
+             ./dist/linux-arm64/ado2gh-linux-arm64
+             ./dist/osx-x64/ado2gh-darwin-amd64
+@@ -400,6 +403,7 @@ jobs:
+           files: |
+             ./dist/win-x86/bbs2gh-windows-386.exe
+             ./dist/win-x64/bbs2gh-windows-amd64.exe
++            ./dist/win-arm64/bbs2gh-windows-arm64.exe
+             ./dist/linux-x64/bbs2gh-linux-amd64
+             ./dist/linux-arm64/bbs2gh-linux-arm64
+             ./dist/osx-x64/bbs2gh-darwin-amd64
+@@ -415,6 +419,7 @@ jobs:
+           files: |
+             ./dist/win-x86/gl2gh-windows-386.exe
+             ./dist/win-x64/gl2gh-windows-amd64.exe
++            ./dist/win-arm64/gl2gh-windows-arm64.exe
+             ./dist/linux-x64/gl2gh-linux-amd64
+             ./dist/linux-arm64/gl2gh-linux-arm64
+             ./dist/osx-x64/gl2gh-darwin-amd64
+diff --git a/RELEASENOTES.md b/RELEASENOTES.md
+index 8b137891..865021b5 100644
+--- a/RELEASENOTES.md
++++ b/RELEASENOTES.md
+@@ -1 +1 @@
+-
++- Added support for windows-arm64 architecture for all CLI binaries (gei, ado2gh, bbs2gh, gl2gh)
+diff --git a/publish.ps1 b/publish.ps1
+index eb55bc77..2e2a86de 100755
+--- a/publish.ps1
++++ b/publish.ps1
+@@ -40,6 +40,21 @@ else {
+     }
+ 
+     Copy-Item ./dist/win-x86/ado2gh.exe ./dist/win-x86/ado2gh-windows-386.exe
++
++    # win-arm64 build
++    dotnet publish src/ado2gh/ado2gh.csproj -c Release -o dist/win-arm64/ -r win-arm64 -p:PublishSingleFile=true -p:PublishTrimmed=true -p:TrimMode=partial --self-contained true /p:DebugType=None /p:IncludeNativeLibrariesForSelfExtract=true /p:VersionPrefix=$AssemblyVersion
++
++    if ($LASTEXITCODE -ne 0) {
++        exit $LASTEXITCODE
++    }
++
++    Compress-Archive -Path ./dist/win-arm64/ado2gh.exe -DestinationPath ./dist/ado2gh.$AssemblyVersion.win-arm64.zip -Force
++
++    if (Test-Path -Path ./dist/win-arm64/ado2gh-windows-arm64.exe) {
++        Remove-Item ./dist/win-arm64/ado2gh-windows-arm64.exe
++    }
++
++    Copy-Item ./dist/win-arm64/ado2gh.exe ./dist/win-arm64/ado2gh-windows-arm64.exe
+ }
+ 
+ if ((Test-Path env:SKIP_LINUX) -And $env:SKIP_LINUX.ToUpper() -eq "TRUE") {
+@@ -139,6 +154,19 @@ else {
+     }
+ 
+     Rename-Item ./dist/win-x86/gei.exe gei-windows-386.exe
++
++    # win-arm64 build
++    dotnet publish src/gei/gei.csproj -c Release -o dist/win-arm64/ -r win-arm64 -p:PublishSingleFile=true -p:PublishTrimmed=true -p:TrimMode=partial --self-contained true /p:DebugType=None /p:IncludeNativeLibrariesForSelfExtract=true /p:VersionPrefix=$AssemblyVersion
++
++    if ($LASTEXITCODE -ne 0) {
++        exit $LASTEXITCODE
++    }
++
++    if (Test-Path -Path ./dist/win-arm64/gei-windows-arm64.exe) {
++        Remove-Item ./dist/win-arm64/gei-windows-arm64.exe
++    }
++
++    Rename-Item ./dist/win-arm64/gei.exe gei-windows-arm64.exe
+ }
+ 
+ if ((Test-Path env:SKIP_LINUX) -And $env:SKIP_LINUX.ToUpper() -eq "TRUE") {
+@@ -229,6 +257,19 @@ else {
+     }
+ 
+     Rename-Item ./dist/win-x86/bbs2gh.exe bbs2gh-windows-386.exe
++
++    # win-arm64 build
++    dotnet publish src/bbs2gh/bbs2gh.csproj -c Release -o dist/win-arm64/ -r win-arm64 -p:PublishSingleFile=true -p:PublishTrimmed=true -p:TrimMode=partial --self-contained true /p:DebugType=None /p:IncludeNativeLibrariesForSelfExtract=true /p:VersionPrefix=$AssemblyVersion
++
++    if ($LASTEXITCODE -ne 0) {
++        exit $LASTEXITCODE
++    }
++
++    if (Test-Path -Path ./dist/win-arm64/bbs2gh-windows-arm64.exe) {
++        Remove-Item ./dist/win-arm64/bbs2gh-windows-arm64.exe
++    }
++
++    Rename-Item ./dist/win-arm64/bbs2gh.exe bbs2gh-windows-arm64.exe
+ }
+ 
+ if ((Test-Path env:SKIP_LINUX) -And $env:SKIP_LINUX.ToUpper() -eq "TRUE") {
+@@ -319,6 +360,19 @@ else {
+     }
+ 
+     Rename-Item ./dist/win-x86/gl2gh.exe gl2gh-windows-386.exe
++
++    # win-arm64 build
++    dotnet publish src/gl2gh/gl2gh.csproj -c Release -o dist/win-arm64/ -r win-arm64 -p:PublishSingleFile=true -p:PublishTrimmed=true -p:TrimMode=partial --self-contained true /p:DebugType=None /p:IncludeNativeLibrariesForSelfExtract=true /p:VersionPrefix=$AssemblyVersion
++
++    if ($LASTEXITCODE -ne 0) {
++        exit $LASTEXITCODE
++    }
++
++    if (Test-Path -Path ./dist/win-arm64/gl2gh-windows-arm64.exe) {
++        Remove-Item ./dist/win-arm64/gl2gh-windows-arm64.exe
++    }
++
++    Rename-Item ./dist/win-arm64/gl2gh.exe gl2gh-windows-arm64.exe
+ }
+ 
+ if ((Test-Path env:SKIP_LINUX) -And $env:SKIP_LINUX.ToUpper() -eq "TRUE") {
