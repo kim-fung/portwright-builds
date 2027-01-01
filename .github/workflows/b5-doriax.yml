@@ -154,27 +154,15 @@ jobs:
         foreach ($f in Get-Item Doriax-windows-arm64.zip) { python -m portwright inspect $f.FullName }
         exit 0
       if: ${{ !cancelled() }}
-    - name: Software OpenGL
+    - name: Put a software OpenGL next to a copy of the app
       if: ${{ !cancelled() }}
-      uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e
-      with:
-        msystem: CLANGARM64
-        install: mingw-w64-clang-aarch64-mesa mingw-w64-clang-aarch64-binutils
-    - name: Put the software OpenGL next to a copy of the app
-      if: ${{ !cancelled() }}
-      shell: msys2 {0}
+      shell: pwsh
       run: |-
-        set -euo pipefail
-        cp -r instdir/bin gl
-        cp /clangarm64/bin/opengl32.dll gl/
-        while :; do
-          n=0
-          for d in $(objdump -p gl/*.dll 2>/dev/null | awk '/DLL Name:/ {print $3}' | sort -fu); do
-            if [ ! -e "gl/$d" ] && [ -e "/clangarm64/bin/$d" ]; then cp "/clangarm64/bin/$d" gl/; n=1; fi
-          done
-          [ $n = 1 ] || break
-        done
-        ls -la gl | head -60
+        Invoke-WebRequest https://github.com/mmozeiko/build-mesa/releases/download/26.3.3/mesa-llvmpipe-arm64-26.3.3.7z -OutFile mesa.7z
+        if ((Get-FileHash mesa.7z).Hash -ne '90145336fa754b454938318b8f2d9f58cc121ec7f27eed25eb4da387bad26ca8') { throw 'Wrong checksum' }
+        7z x mesa.7z -omesa | Out-Null
+        Copy-Item instdir/bin gl -Recurse
+        Get-ChildItem mesa -Recurse -File -Filter *.dll | ForEach-Object { $_.Name; Copy-Item $_ gl }
     - if: ${{ !cancelled() }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -228,27 +216,15 @@ jobs:
       run: |-
         gh release download v0.9 -R doriaxengine/doriax -p "*windows-x64.zip"
         Expand-Archive Doriax-v0.9-windows-x64.zip x64
-    - name: Software OpenGL
+    - name: Put a software OpenGL next to a copy of the app
       if: ${{ !cancelled() }}
-      uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e
-      with:
-        msystem: UCRT64
-        install: mingw-w64-ucrt-x86_64-mesa mingw-w64-ucrt-x86_64-binutils
-    - name: Put the software OpenGL next to a copy of the app
-      if: ${{ !cancelled() }}
-      shell: msys2 {0}
+      shell: pwsh
       run: |-
-        set -euo pipefail
-        cp -r x64 gl
-        cp /ucrt64/bin/opengl32.dll gl/
-        while :; do
-          n=0
-          for d in $(objdump -p gl/*.dll 2>/dev/null | awk '/DLL Name:/ {print $3}' | sort -fu); do
-            if [ ! -e "gl/$d" ] && [ -e "/ucrt64/bin/$d" ]; then cp "/ucrt64/bin/$d" gl/; n=1; fi
-          done
-          [ $n = 1 ] || break
-        done
-        ls -la gl | head -60
+        Invoke-WebRequest https://github.com/mmozeiko/build-mesa/releases/download/26.3.3/mesa-llvmpipe-x64-26.3.3.7z -OutFile mesa.7z
+        if ((Get-FileHash mesa.7z).Hash -ne '4c4480b7378bc82658dcc7c78a8e0a2cff74490f7738e06771678b3f897fae47') { throw 'Wrong checksum' }
+        7z x mesa.7z -omesa | Out-Null
+        Copy-Item x64 gl -Recurse
+        Get-ChildItem mesa -Recurse -File -Filter *.dll | ForEach-Object { $_.Name; Copy-Item $_ gl }
     - if: ${{ !cancelled() }}
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
