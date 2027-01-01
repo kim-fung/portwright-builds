@@ -256,10 +256,18 @@ jobs:
     - name: Uninstall
       run: |-
         $app = "$env:LOCALAPPDATA\Programs\Prism Desktop"
-        Start-Process "$app\unins000.exe" -ArgumentList /VERYSILENT, /SUPPRESSMSGBOXES, /NORESTART -Wait
-        for ($i = 0; $i -lt 30 -and (Test-Path $app); $i++) { Start-Sleep 1 }
-        "Files left in the app's folder: $(@(Get-ChildItem $app -Recurse -File -ErrorAction Ignore).Count)"
+        Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$app*" } | ForEach-Object { "Still open: $($_.ProcessId) $($_.CommandLine), started $($_.CreationDate)" }
+        Start-Process "$app\unins000.exe" -ArgumentList /VERYSILENT, /SUPPRESSMSGBOXES, /NORESTART, "/LOG=$env:RUNNER_TEMP\uninstall.log" -Wait
+        for ($i = 0; $i -lt 60 -and (Test-Path $app); $i++) { Start-Sleep 1 }
+        $files = @(Get-ChildItem $app -Recurse -File -ErrorAction Ignore)
+        "Files left in the app's folder: $($files.Count)"
         "Settings still there: $(Test-Path "$env:APPDATA\PrismDesktop\config.json")"
+        if ($files) {
+          $files | ForEach-Object { "  $($_.FullName), $($_.CreationTime)" }
+          Get-Process | ForEach-Object { $p = $_; try { $m = @($p.Modules | Where-Object FileName -Like "$app*"); if ($m) { "Held by $($p.ProcessName) $($p.Id), started $($p.StartTime): $($m.Count) files" } } catch { } }
+          Get-Content "$env:RUNNER_TEMP\uninstall.log" | Select-String 'fail|in use|succeeded' | Select-Object -Last 60 | ForEach-Object Line
+          throw 'Files stay after uninstalling'
+        }
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
