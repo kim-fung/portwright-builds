@@ -82,8 +82,11 @@ def publish(topic, payload):
     sent = 0
     for s, topics in list(sockets.values()):
         if topic in topics:
-            s.sendall(packet(0x30, struct.pack('>H', len(topic)) + topic.encode() + payload.encode()))
-            sent += 1
+            try:
+                s.sendall(packet(0x30, struct.pack('>H', len(topic)) + topic.encode() + payload.encode()))
+                sent += 1
+            except OSError:  # a connection from before a restart
+                pass
     print(f'sent to {sent} client(s): {topic} {payload}')
     return sent
 
@@ -183,7 +186,7 @@ def configure():
 
 def use(name):
     """Starts both, sends the commands, waits for the sensors. Returns what is missing."""
-    messages.clear(), pages.clear()
+    messages.clear(), pages.clear(), sockets.clear()
     for m in marks.values():
         m.unlink(missing_ok=True)
     for folder in (client, service):
@@ -199,12 +202,12 @@ def use(name):
                 c = {k.lower(): v for k, v in json.loads(m[-1]).items()}
                 topic = c.get('command_topic')
                 if topic and topic not in sent and any(topic in topics for _, topics in sockets.values()):
-                    sent.add(topic)
-                    publish(topic, 'ON')
+                    if publish(topic, 'ON'):
+                        sent.add(topic)
         note = 'hass.agent/notifications/test-pc'
         if note not in sent and any(note in topics for _, topics in list(sockets.values())) and time.time() > end - 380:
-            sent.add(note)
-            publish(note, json.dumps({'title': 'Title of the test', 'message': 'Gärten und 庭'}))
+            if publish(note, json.dumps({'title': 'Title of the test', 'message': 'Gärten und 庭'})):
+                sent.add(note)
         seen = ' '.join(states).lower()
         missing = [f'c_{k}' for k in sensors if f'c_{k}'.lower() not in seen] + [f's_{k}' for k in in_service if f's_{k}'.lower() not in seen]
         missing += [k for k, m in marks.items() if not m.exists() or not m.stat().st_size] + ([] if '/script-ran' in pages else ['web view'])
@@ -238,26 +241,6 @@ for n, installer in enumerate(installers):
         configure()
     results = use(f'{n + 1}-{pathlib.Path(installer).stem}')
 missing, logs, last = results
-
-# The steps above run with administrator rights, and Windows shows no notifications for such an app. Try one without.
-shutil.rmtree(client / 'logs', ignore_errors=True)
-messages.clear()
-quiet('icacls', str(client), '/grant', 'Users:(OI)(CI)M', '/t', '/q')
-quiet('runas', '/trustlevel:0x20000', str(client / 'HASS.Agent.exe'))
-note = 'hass.agent/notifications/test-pc'
-for _ in range(24):
-    time.sleep(5)
-    if 'homeassistant/sensor/test-pc/availability' in messages and any(note in topics for _, topics in list(sockets.values())):
-        break
-time.sleep(20)
-publish(note, json.dumps({'title': 'Title of the test', 'message': 'Gärten und 庭'}))
-time.sleep(4)
-picture('notification.png')
-time.sleep(4)
-print('Without administrator rights:')
-for log in (client / 'logs').glob('*.log'):
-    print('\n'.join(l for l in log.read_text(encoding='utf-8', errors='replace').splitlines() if 'NOTIFIER' in l or '[MAIN]' in l or '[FTL]' in l))
-stop()
 
 assert machine(client / 'HASS.Agent.exe') == machine(service / 'HASS.Agent.Satellite.Service.exe') == arch
 seen = [v for t, v in last.items() if 'powershellsensor' in t.lower() and t.endswith('/state')]

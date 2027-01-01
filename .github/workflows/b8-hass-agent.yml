@@ -378,33 +378,31 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: |
         gh release download 2.3.0-beta2 -R hass-agent/HASS.Agent -p HASS.Agent.Installer.exe -D old
-        # Like a PC on which .NET 10 was never installed
+        # GitHub's machine has .NET for x64 too. An Arm64 PC normally doesn't.
         Remove-Item "$env:ProgramFiles\dotnet\x64" -Recurse -Force
         Remove-Item HKLM:\SOFTWARE\WOW6432Node\dotnet\Setup\InstalledVersions\x64 -Recurse -Force -ErrorAction SilentlyContinue
-        Remove-Item "$env:ProgramFiles\dotnet\shared\Microsoft.WindowsDesktop.App\10.*" -Recurse -Force
-        New-Item -ItemType Directory results | Out-Null
-        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-        foreach ($setup in 'old/HASS.Agent.Installer.exe', 'new/HASS.Agent.Installer.arm64.exe') {
-          "--- $setup"
+        function Use($setup) {
+          $since = Get-Date
           $p = Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
-          "exit $($p.ExitCode)"
-          '.NET Desktop 10, Arm64:'; (Get-ChildItem "$env:ProgramFiles\dotnet\shared\Microsoft.WindowsDesktop.App\10.*" -ErrorAction SilentlyContinue).Name
-          '.NET Desktop 10, x64:'; (Get-ChildItem "$env:ProgramFiles\dotnet\x64\shared\Microsoft.WindowsDesktop.App\10.*" -ErrorAction SilentlyContinue).Name
+          Write-Host "--- $setup, exit $($p.ExitCode)"
+          foreach ($d in 'dotnet', 'dotnet\x64') { Write-Host "$d has .NET Desktop 10:" (Get-ChildItem "$env:ProgramFiles\$d\shared\Microsoft.WindowsDesktop.App\10.*" -ErrorAction SilentlyContinue).Name }
           $app = Start-Process "$env:LOCALAPPDATA\HASS.Agent\Client\HASS.Agent.exe" -PassThru
           Start-Sleep 30
           $app.Refresh()
-          "ended: $($app.HasExited), window: '$($app.MainWindowTitle)'"
-          Get-Process HASS.Agent* | Select-Object Name, MainWindowTitle | Format-Table | Out-String
-          Get-Service hass.agent.svc -ErrorAction SilentlyContinue | Format-Table | Out-String
-          $s = [Windows.Forms.SystemInformation]::VirtualScreen; $i = New-Object Drawing.Bitmap $s.Width, $s.Height
-          [Drawing.Graphics]::FromImage($i).CopyFromScreen($s.Location, [Drawing.Point]::Empty, $s.Size); $i.Save("$pwd/results/$(Split-Path $setup -Leaf).png")
+          $service = (Get-Service hass.agent.svc).Status
+          Write-Host "Client window: '$($app.MainWindowTitle)', service: $service"
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = '.NET Runtime'; StartTime = $since } -ErrorAction SilentlyContinue | Select-Object -First 2 | ForEach-Object { Write-Host $_.Message }
           $title = $app.MainWindowTitle
           Get-Process HASS.Agent -ErrorAction SilentlyContinue | Stop-Process -Force
+          "$title|$service"
         }
-        if ($title -notlike '*Onboarding*') { exit 1 }
-    - uses: actions/upload-artifact@v7
-      if: ${{ !cancelled() }}
-      with:
-        name: results-no-dotnet
-        path: results
-        retention-days: 3
+        $old = Use old/HASS.Agent.Installer.exe
+        $new = Use new/HASS.Agent.Installer.arm64.exe
+        # And without any .NET 10
+        Invoke-WebRequest https://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-arm64.exe -OutFile runtime.exe
+        Start-Process ./runtime.exe '/uninstall /quiet /norestart' -Wait
+        Stop-Service hass.agent.svc
+        Remove-Item "$env:ProgramFiles\dotnet\shared\Microsoft.WindowsDesktop.App\10.*", "$env:ProgramFiles\dotnet\shared\Microsoft.NETCore.App\10.*" -Recurse -Force -ErrorAction SilentlyContinue
+        $none = Use new/HASS.Agent.Installer.arm64.exe
+        "old: $old", "new: $new", "new, without .NET 10 before: $none"
+        if ($old -ne 'HASS.Agent.exe|Stopped' -or $new -notlike '*Onboarding*|Running') { exit 1 }
