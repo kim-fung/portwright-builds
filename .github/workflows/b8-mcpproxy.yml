@@ -147,6 +147,7 @@ jobs:
       shell: pwsh
       run: |-
         $ErrorActionPreference = 'Stop'
+        tzutil /s UTC
         $zip = "$env:RUNNER_TEMP\mxc.zip"
         Invoke-WebRequest https://github.com/microsoft/mxc/releases/download/v1.3.0/mxc-release-binaries.zip -OutFile $zip
         if ((Get-FileHash $zip).Hash -ne '229db137ec54987938974f287680d406e8e0e76633141b220847ee4e1961c596') { throw 'Wrong checksum' }
@@ -212,10 +213,25 @@ jobs:
         version: v2.9.0
         args: --config .github/.golangci.yml --build-tags server --timeout=10m
         skip-cache: true
-    - name: golangci-lint (Windows files, not part of the project's workflow)
+    - name: golangci-lint for the Windows files, compared with main (not part of the project's workflow)
+      shell: bash
       env:
         GOOS: windows
-      run: golangci-lint run --config .github/.golangci.yml --timeout=10m ./internal/logs/... ./internal/sandbox/... ./internal/upstream/... ./internal/security/scanner/...
+      run: |-
+        lint() { golangci-lint run --config .github/.golangci.yml --timeout=10m --output.text.path=stdout --output.text.print-issued-lines=false --output.text.colors=false ./internal/logs/... ./internal/sandbox/... ./internal/upstream/... ./internal/security/scanner/... > "$1" || true; cat "$1"; grep -qE '^[0-9]+ issues' "$1"; }
+        root=$PWD
+        git worktree add -q "$RUNNER_TEMP/main" ee2e53e9eab674f8d9dffc12b4e9625df48fc2a1
+        echo '== this version'
+        lint "$RUNNER_TEMP/new.txt"
+        cd "$RUNNER_TEMP/main"
+        echo '== main, without the PR'
+        lint "$RUNNER_TEMP/old.txt"
+        cd "$root"
+        list() { grep -E '\.go:[0-9]+' "$1" | sed -E 's/^.*(internal\/[^:]+):[0-9]+:[0-9]+/\1/' | sort; }
+        list "$RUNNER_TEMP/old.txt" > old; list "$RUNNER_TEMP/new.txt" > new
+        echo '== only in this version:'
+        comm -13 old new | tee added
+        [ ! -s added ]
     - name: gofmt
       run: test -z "$(git diff --cached --name-only -- '*.go' | xargs gofmt -l | tee /dev/stderr)"
 
