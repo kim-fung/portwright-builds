@@ -1,0 +1,163 @@
+# Builds Angry IP Scanner from a pinned commit with the change in patches/, with the steps of its CI. Installs the new Arm64 version over the released x64 one, and scans only the machine itself. Publishes nothing.
+name: Angry IP Scanner on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-ipscan.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    name: build and scan (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - {arch: arm64, os: windows-11-arm, java: aarch64, suffix: -winArm64, exe: winArm64, machine: AA64}
+        - {arch: x64, os: windows-2022, java: x64, suffix: '', exe: win, machine: '8664'}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      APP: ${{ github.workspace }}\..\installed.txt
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: angryip/ipscan
+        ref: e704cdb13d032261a3f9df1371ee8e00b6d8ef42
+        fetch-depth: 0
+        submodules: recursive
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/ipscan.patch
+        git diff --stat
+    - name: Set up JDK
+      uses: actions/setup-java@v6
+      with:
+        java-version: '25'
+        distribution: liberica
+        architecture: ${{ matrix.java }}
+    - name: Test and build
+      timeout-minutes: 20
+      run: ./gradlew test win-installer --info
+    - name: Look at the files
+      run: |-
+        $ErrorActionPreference = 'Stop'
+        Get-ChildItem build\libs | Format-Table Name, Length
+        $version = git describe --tags; "Version: $version"
+        foreach ($f in "ipscan-$version${{ matrix.suffix }}-setup.exe", "ipscan-$version-${{ matrix.exe }}.exe") { if (-not (Test-Path "build\libs\$f")) { throw "$f is missing" } }
+        "DLLs in the jar:"; tar -tf ext\win-installer\AppFiles\ipscan.jar | Select-String '\.dll$'
+        Get-ChildItem build\test-results\test\*.xml | ForEach-Object { ([xml](Get-Content $_)).testsuite } | Measure-Object tests, failures, errors, skipped -Sum | Format-Table Property, Sum
+        # For the next steps, with names that don't depend on the version
+        Copy-Item "build\libs\ipscan-$version${{ matrix.suffix }}-setup.exe" C:\new-setup.exe
+        Copy-Item "build\libs\ipscan-$version-${{ matrix.exe }}.exe" C:\standalone.exe
+        New-Item -ItemType Directory C:\out | Out-Null
+    - name: Install the released x64 version first
+      run: |-
+        $ErrorActionPreference = 'Stop'
+        Invoke-WebRequest https://github.com/angryip/ipscan/releases/download/3.12.3/ipscan-3.12.3-setup.exe -OutFile C:\old-setup.exe
+        $p = Start-Process C:\old-setup.exe /S -Wait -PassThru; "Exit code $($p.ExitCode)"
+        Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Angry IP Scanner' | Format-List DisplayVersion, InstallLocation
+    - name: Start a small web server on this machine
+      run: |-
+        New-Item -ItemType Directory C:\www | Out-Null; '<html><title>Test page</title></html>' > C:\www\index.html
+        foreach ($port in 80, 8080) { Start-Process python "-m http.server $port --bind 127.0.0.1 --directory C:\www" -WindowStyle Hidden }
+        Start-Sleep 5
+        foreach ($port in 80, 8080) { (Invoke-WebRequest http://127.0.0.1:$port/).StatusCode }
+        # More columns than by default: TTL and web server
+        $key = 'HKCU:\Software\JavaSoft\Prefs\ipscan'; New-Item $key -Force | Out-Null
+        [Microsoft.Win32.Registry]::SetValue('HKEY_CURRENT_USER\Software\JavaSoft\Prefs\ipscan', 'selected/Fetchers', 'fetcher.ip###fetcher.ping###fetcher.ping.ttl###fetcher.hostname###fetcher.ports###fetcher.webDetect###fetcher.mac###fetcher.mac.vendor')
+    - name: Install the new version over it, start it and scan
+      uses: ./pw/start-test
+      with:
+        path: C:\new-setup.exe
+        main: javaw.exe
+        window: 'true'
+        seconds: '40'
+        expect: ${{ matrix.arch }}
+        arguments: -jar ..\..\ipscan.jar -f:range 127.0.0.1 127.0.0.5 -s
+        script: |-
+          Get-Process | Where-Object MainWindowTitle | Format-Table Id, ProcessName, MainWindowTitle
+          Split-Path (Split-Path (Split-Path $env:APP_PATH)) > $env:APP
+        artifact: ipscan-start-${{ matrix.arch }}
+    - name: Check every program file of the installed app
+      run: |-
+        $ErrorActionPreference = 'Stop'
+        $app = (Get-Content $env:APP).Trim(); $app
+        Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Angry IP Scanner' | Format-List DisplayVersion, InstallLocation
+        $all = Get-ChildItem $app -Recurse -Include *.exe, *.dll | ForEach-Object { $b = [IO.File]::ReadAllBytes($_); [pscustomobject]@{ Machine = '{0:X4}' -f [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4); File = $_.FullName.Substring($app.Length) } }
+        $all | Format-Table -AutoSize
+        $all | Group-Object Machine | Format-Table Count, Name
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect $app
+        exit 0
+    - name: Scan through the launcher, save the results and quit
+      run: |-
+        $ErrorActionPreference = 'Stop'
+        $app = (Get-Content $env:APP).Trim()
+        $own = (Get-NetIPConfiguration | Where-Object IPv4DefaultGateway | Select-Object -First 1).IPv4Address.IPAddress
+        function Scan($exe, $from, $to, $csv) {
+          Remove-Item $csv -ErrorAction Ignore
+          $t = Get-Date
+          $p = Start-Process $exe "-f:range $from $to -o $csv -q" -PassThru
+          Start-Sleep 2
+          $java = Get-Process javaw -ErrorAction Ignore | Select-Object -First 1
+          if ($java) { $b = [IO.File]::ReadAllBytes($java.Path); "$(Split-Path $exe -Leaf) started $($java.Path), machine type {0:X4}" -f [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4) }
+          if (-not $p.WaitForExit(120000)) { throw 'The scan did not end' }
+          "Exit code $($p.ExitCode), $([int]((Get-Date) - $t).TotalSeconds) s"
+          Get-Content $csv
+        }
+        "## The installed app"; Scan "$app\ipscan.exe" 127.0.0.1 127.0.0.5 C:\out\loopback.csv
+        "## This machine's own address"; Scan "$app\ipscan.exe" $own $own C:\out\own.csv
+        "## The stand-alone version, with the JDK in JAVA_HOME"; Scan C:\standalone.exe 127.0.0.1 127.0.0.5 C:\out\standalone.csv
+        foreach ($f in 'loopback', 'standalone') {
+          $rows = @(Import-Csv "C:\out\$f.csv"); if ($rows.Count -ne 5) { throw "$f has $($rows.Count) rows" }
+          $ports = ($rows[0].PSObject.Properties | Where-Object Name -like 'Ports*').Value
+          if ($rows[0].Ping -notmatch '\d ms' -or $ports -ne '80,8080' -or $rows[0].'Web detect' -notmatch 'SimpleHTTP') { throw "Unexpected result in $f" }
+        }
+        # The name of the machine and its address are different on every run
+        (Get-Content C:\out\own.csv -Raw).Replace($own, 'OWN') -replace '(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}', 'MAC' > C:\out\own-clean.csv; Get-Content C:\out\own-clean.csv
+    - uses: actions/upload-artifact@v7
+      with:
+        name: ipscan-scans-${{ matrix.arch }}
+        path: C:\out
+        retention-days: 3
+    - name: Uninstall
+      run: |-
+        $app = (Get-Content $env:APP).Trim()
+        Start-Process "$app\uninstall.exe" '/S' -Wait; Start-Sleep 10
+        if (Test-Path "$app\ipscan.exe") { throw 'The app is still there' } else { 'Removed' }
+  compare:
+    name: Compare the scans of x64 and Arm64
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - uses: actions/download-artifact@v8
+      with:
+        pattern: ipscan-scans-*
+    - name: Compare everything except times and names of the machine
+      shell: python
+      run: |-
+        import csv, re
+        def read(arch, name):
+            rows = list(csv.DictReader(open(f'ipscan-scans-{arch}/{name}.csv', encoding='utf-8', errors='replace')))
+            for row in rows:
+                row['Ping'] = re.sub(r'\d+ ms', 'N ms', row['Ping'])
+                row['Web detect'] = re.sub(r'Python/[\d.]+', 'Python', row['Web detect'])
+                row.pop('Hostname')
+            return rows
+        for name in 'loopback', 'standalone':
+            x64, arm64 = read('x64', name), read('arm64', name)
+            print(name, *arm64, sep='\n')
+            assert x64 == arm64, x64
+            print('The same on x64 and Arm64')

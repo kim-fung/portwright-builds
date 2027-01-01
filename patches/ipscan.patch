@@ -1,0 +1,144 @@
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index 3825bd32..b5ec417e 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -105,3 +105,33 @@ jobs:
+       with:
+         draft: true
+         files: build/libs/*.exe
++
++  windows-arm64:
++    runs-on: windows-11-arm
++    needs: linux
++    timeout-minutes: 30
++
++    steps:
++    - uses: actions/checkout@v7
++      with:
++        fetch-depth: 0
++        submodules: recursive
++    - uses: actions/setup-java@v6
++      with:
++        java-version: '25'
++        distribution: 'liberica'
++        architecture: aarch64
++        cache: 'gradle'
++    - run: ./gradlew test win-installer --info
++
++    - uses: actions/upload-artifact@v7
++      with:
++        name: Windows ARM64 binaries
++        path: build/libs
++
++    - name: Add to release (if tag)
++      uses: softprops/action-gh-release@v3
++      if: startsWith(github.ref, 'refs/tags/')
++      with:
++        draft: true
++        files: build/libs/*.exe
+diff --git a/AGENTS.md b/AGENTS.md
+index 4ccff4d6..82f48dea 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -27,7 +27,7 @@ Gradle 9.5 wrapper (`./gradlew`). Java 21 source/target. CI uses Java 25 (Liberi
+ ./gradlew clean            # clean build dir
+ ```
+ 
+-Platform-specific targets: `linux64`, `any` (platform-neutral), `win64`, `macX86`, `macArm64`, `mac`, `linux`, `win-installer`.
++Platform-specific targets: `linux64`, `any` (platform-neutral), `win64`, `winArm64`, `macX86`, `macArm64`, `mac`, `linux`, `win-installer`.
+ 
+ Output goes to `build/libs/`. Run with `java -jar <jar-file>`.
+ 
+@@ -135,4 +135,4 @@ User preferences stored via `java.util.prefs.Preferences` under node `ipscan`. N
+ 
+ - `gradle.properties` adds `--add-opens java.base/java.net=ALL-UNNAMED` (required for JNA/reflection)
+ - SWT dependency is excluded transitively (`all*.exclude module: 'org.eclipse.swt'`) — platform-specific SWT is selected via Gradle configurations
+-- Platform configurations (`linux64`, `win64`, `macX86`, `macArm64`, `jna`) control which native libs get bundled
++- Platform configurations (`linux64`, `win64`, `winArm64`, `macX86`, `macArm64`, `jna`) control which native libs get bundled
+diff --git a/build.gradle b/build.gradle
+index 668ae131..22c9db2c 100644
+--- a/build.gradle
++++ b/build.gradle
+@@ -15,7 +15,7 @@ def osName = System.getProperty("os.name")
+ def is64 = System.getProperty("os.arch").contains("64")
+ def isArm = System.getProperty("os.arch").equals("aarch64")
+ def platform = osName.contains("Linux") ? 'linux' + (is64 ? '64' : '32') :
+-               osName.contains("Windows") ? 'win' + (is64 ? '64' : '32') :
++               osName.contains("Windows") ? 'win' + (isArm ? 'Arm64' : is64 ? '64' : '32') :
+                osName.contains("OS X") ? 'mac' + (isArm ? "Arm64" : "X86") : 'unknown'
+ 
+ String exec(def line, String dir = ".", boolean failOnError = true) {
+@@ -54,6 +54,7 @@ configurations {
+     any
+     linux64
+     win64.extendsFrom(jna)
++    winArm64.extendsFrom(jna)
+     macX86
+     macArm64
+ 
+@@ -68,6 +69,7 @@ dependencies {
+     def swtVersion = '3.136.0'
+     linux64 "org.eclipse.platform:org.eclipse.swt.gtk.linux.x86_64:${swtVersion}"
+     win64 "org.eclipse.platform:org.eclipse.swt.win32.win32.x86_64:${swtVersion}"
++    winArm64 "org.eclipse.platform:org.eclipse.swt.win32.win32.aarch64:${swtVersion}"
+     macX86 "org.eclipse.platform:org.eclipse.swt.cocoa.macosx.x86_64:${swtVersion}"
+     macArm64 "org.eclipse.platform:org.eclipse.swt.cocoa.macosx.aarch64:${swtVersion}"
+     jna 'net.java.dev.jna:jna:5.9.0'
+@@ -156,7 +158,7 @@ def packageTask(String platform, Closure doMore) {
+             'com/sun/jna/*/*.a',
+             'com/sun/jna/*/*.so',
+             'com/sun/jna/*/*.jnilib',
+-            "com/sun/jna/win32-${platform == 'win32' ? 'x86-64' : platform == 'win64' ? 'x86' : '*'}/*.dll",
++            "com/sun/jna/win32-${platform == 'win32' ? 'x86-64' : platform == 'win64' ? 'x86' : platform == 'winArm64' ? 'x86*' : '*'}/*.dll",
+             // Win-specific stuff
+             !platform.startsWith('win') ? 'net/azib/ipscan/core/net/Win*' : '',
+             !platform.startsWith('win') ? 'net/azib/ipscan/fetchers/Win*' : ''
+@@ -335,6 +337,10 @@ packageTask('win64') {
+     winLauncher('win64')
+ }
+ 
++packageTask('winArm64') {
++    winLauncher('winArm64')
++}
++
+ packageTask('macX86') {
+     macLauncher("macX86")
+ }
+@@ -352,8 +358,9 @@ def jlink(String target, String jrePath, String extraOpts = System.getenv("JLINK
+     }
+ }
+ 
+-task 'win-installer'(dependsOn: 'win64') {
++task 'win-installer'(dependsOn: platform == 'winArm64' ? 'winArm64' : 'win64') {
+     doLast {
++        def suffix = platform == 'winArm64' ? 'winArm64' : 'win'
+         def nsisVersion = "3.13"
+         def nsis = "nsis-$nsisVersion"
+         def installerDir = 'ext/win-installer'
+@@ -371,7 +378,7 @@ task 'win-installer'(dependsOn: 'win64') {
+         ant.copy(file: "LICENSE", tofile: "${installerDir}/AppFiles/license.txt")
+         // ship the launcher and the jar as separate files, unlike the portable self-extracting exe
+         ant.copy(file: launcherExePath(), tofile: "${installerDir}/AppFiles/ipscan.exe")
+-        ant.copy(file: "build/installer/win/${project.name}.jar", tofile: "${installerDir}/AppFiles/ipscan.jar")
++        ant.copy(file: "build/installer/${suffix}/${project.name}.jar", tofile: "${installerDir}/AppFiles/ipscan.jar")
+         if (platform.startsWith('win')) {
+             exec("cmd /c $nsis\\makensis.exe /INPUTCHARSET UTF8 Installer\\Installer.nsi", installerDir)
+         }
+@@ -379,7 +386,8 @@ task 'win-installer'(dependsOn: 'win64') {
+             println("Building of Windows Installer is not supported on other platforms")
+             exec("wine $nsis/makensis.exe /INPUTCHARSET UTF8 Installer/Installer.nsi", installerDir)
+         }
+-        ant.move(file: "${installerDir}/ipscan-$version-setup.exe", todir: "build/libs")
++        def setupName = suffix == 'win' ? "ipscan-$version-setup.exe" : "ipscan-$version-$suffix-setup.exe"
++        ant.move(file: "${installerDir}/ipscan-$version-setup.exe", tofile: "build/libs/$setupName")
+         exec("git checkout ${installerDir}/InstallerConfig.nsh")
+     }
+ }
+@@ -400,6 +408,7 @@ task info {
+         println "  macX86        - builds only MacX86 binary"
+         println "  macArm64      - builds only MacArm64 binary"
+         println "  win64         - builds only Windows 64-bit binary"
++        println "  winArm64      - builds only Windows ARM64 binary"
+         println "  win-installer - packages a Windows installer (with included JRE)"
+     }
+ }
