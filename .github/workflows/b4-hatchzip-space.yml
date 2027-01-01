@@ -1,0 +1,74 @@
+# Finds out why two HatchZip tests about free disk space fail on GitHub's Arm64 machine: runs them as Arm64 and x64, on each drive, without any change to HatchZip. Publishes nothing.
+name: b4-hatchzip-space
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b4-hatchzip-space.yml
+permissions:
+  contents: read
+jobs:
+  space:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: windows-11-arm
+          target: aarch64-pc-windows-msvc
+        - os: windows-11-arm
+          target: x86_64-pc-windows-msvc
+        - os: windows-2025
+          target: x86_64-pc-windows-msvc
+    name: ${{ matrix.os }} ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: xevrion/hatchzip
+        ref: b65cdd0eb7158d1df283706685deeb9839f897e0
+        persist-credentials: false
+    - name: Drives
+      shell: pwsh
+      run: |-
+        "TEMP: $env:TEMP, RUNNER_TEMP: $env:RUNNER_TEMP"
+        [Environment]::OSVersion.VersionString
+        Get-Volume | Format-Table DriveLetter, FileSystemType, FileSystemLabel, Size, SizeRemaining, AllocationUnitSize -AutoSize | Out-String -Width 200
+        foreach ($d in 'C:', 'D:') { if (Test-Path "$d\") { "== $d"; fsutil fsinfo volumeinfo "$d\"; fsutil fsinfo ntfsinfo $d; fsutil storagereserve query $d; fsutil quota query $d } }
+        exit 0
+    - name: Free space by hand
+      shell: pwsh
+      run: |-
+        foreach ($d in 'C:', 'D:') {
+          if (!(Test-Path "$d\")) { continue }
+          New-Item -ItemType Directory -Force "$d\space" | Out-Null
+          $free = { ([IO.DriveInfo]$d).AvailableFreeSpace }
+          $a = & $free
+          $s = [IO.File]::Create("$d\space\a.bin"); $s.Write([byte[]]::new(64MB)); $s.Flush($true)
+          $b = & $free
+          $s.SetLength(0); $s.Flush($true); $c = & $free
+          $s.Dispose(); $e = & $free
+          $late = foreach ($i in 1..10) { Start-Sleep 1; & $free }
+          "$d 64 MB written: $(($b - $a) / 1MB), cut: $(($c - $b) / 1MB), closed: $(($e - $c) / 1MB), each second after: $(($late | ForEach-Object { [math]::Round(($_ - $e) / 1MB, 1) }) -join ', ')"
+        }
+    - name: Tests
+      shell: pwsh
+      env:
+        TARGET: ${{ matrix.target }}
+      run: |-
+        rustup target add $env:TARGET
+        cargo test --locked --target $env:TARGET -p hatchzip-core --lib --no-run
+        cargo test --locked --target $env:TARGET -p hatchzip --test sevenz_stream --no-run
+        foreach ($d in 'C:', 'D:') {
+          if (!(Test-Path "$d\")) { continue }
+          New-Item -ItemType Directory -Force "$d\space" | Out-Null
+          $env:TEMP = $env:TMP = "$d\space"
+          foreach ($i in 1..3) {
+            "== $d, try $i"
+            cargo test -q --locked --target $env:TARGET -p hatchzip-core --lib truncating_returns_space 2>&1 | Select-String 'test result|free space stayed'
+            cargo test -q --locked --target $env:TARGET -p hatchzip --test sevenz_stream a_sparse_tail 2>&1 | Select-String 'test result|counted as free'
+          }
+        }
+        exit 0
