@@ -29,12 +29,15 @@ try {
   // A new simulator asks for the kind of aircraft first.
   const keep = await page.js(`(() => { const e = [...document.querySelectorAll('a, button')].find((e) => e.offsetParent && /Keep current settings/i.test(e.textContent)); e?.click(); return !!e; })()`);
   console.log('Asked for default settings:', keep);
+  const profiles = () => page.js(`[...document.querySelectorAll('select')].filter((s) => /profile/i.test(s.id)).map((s) => s.id + '=' + s.value).join(' ')`);
+  console.log('Profiles:', await profiles());
   await wait(4000);
   for (const [tab, selector] of [['setup', '.tab-setup'], ['ports', '.tab-ports'], ['receiver', '.tab-receiver'], ['sensors', '.tab-sensors'], ['cli', '.tab-cli']]) {
     await page.click(`#tabs ul.mode-connected .tab_${tab} a`);
     await until(`tab ${tab}`, () => page.js(`!!document.querySelector('#content ${selector}')?.offsetParent`), 30);
     await wait(2500);
     await page.picture('3-' + tab);
+    if (tab === 'setup') console.log('3D view:', (await page.text()).includes('3D view unavailable') ? 'not available on this machine' : 'shown', '| profiles:', await profiles());
   }
   await page.js(`document.querySelector('.tab-cli textarea[name=commands]').focus()`);
   await page.ask('Input.insertText', { text: 'version' });

@@ -82,14 +82,16 @@ jobs:
         if-no-files-found: error
         retention-days: 5
   use:
-    name: Use the ZIP (${{ matrix.arch }})
+    name: Use the ZIP (${{ matrix.name }})
     needs: build
     strategy:
       fail-fast: false
       matrix:
         include:
-        - { arch: arm64, os: windows-11-arm }
-        - { arch: x64, os: windows-latest }
+        - { name: arm64, arch: arm64, os: windows-11-arm }
+        - { name: arm64 with software 3D, arch: arm64, os: windows-11-arm, options: --enable-unsafe-swiftshader }
+        - { name: x64, arch: x64, os: windows-latest }
+        - { name: x64 on the Arm64 machine, arch: x64, os: windows-11-arm }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -110,10 +112,10 @@ jobs:
         main: inav-configurator.exe
         expect: ${{ matrix.arch }}
         seconds: '20'
-        arguments: --remote-debugging-port=9222
+        arguments: --remote-debugging-port=9222 ${{ matrix.options }}
         script: |-
           node "$env:GITHUB_WORKSPACE\pw\scripts\b8-inav.mjs"
           $code = $LASTEXITCODE
           Get-Process inav* | Group-Object Path | ForEach-Object { "$($_.Count) x $($_.Name)" }
           if ($code) { throw 'The test failed' }
-        artifact: inav-start-${{ matrix.arch }}
+        artifact: inav-start-${{ matrix.name }}
