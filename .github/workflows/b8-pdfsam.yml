@@ -137,6 +137,8 @@ jobs:
     - name: Install the new MSI over it
       run: |-
         $ErrorActionPreference = 'Stop'
+        # Windows Installer doesn't replace the files of Java 25.0.5 in 6.0.11 with the older ones of 25.0.4, so the update leaves files out. Without the old version it works.
+        if ('${{ matrix.arch }}' -eq 'arm64') { $p = Start-Process msiexec "/x $env:RUNNER_TEMP\old.msi /qn /norestart" -Wait -PassThru; "Old version removed, exit code $($p.ExitCode)" }
         $msi = (Get-Item pdfsam-basic\target\pdfsam-basic-*-windows-${{ matrix.arch }}.msi).FullName; $msi
         $p = Start-Process msiexec "/i `"$msi`" /qn /norestart /l*v $env:RUNNER_TEMP\install.log SKIPTHANKSPAGE=Yes CHECK_FOR_UPDATES=false CHECK_FOR_NEWS=false PREMIUM_MODULES=false DONATE_NOTIFICATION=false PLAY_SOUNDS=false" -Wait -PassThru; if ($p.ExitCode) { throw "Exit code $($p.ExitCode)" }
         $found = @(Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -like 'PDFsam*'); $found | Format-List DisplayName, DisplayVersion
