@@ -1,0 +1,331 @@
+# Builds the GDevelop editor for Arm64 and x64 from a pinned commit with the change in patches/, then installs and uses it. Publishes nothing.
+name: b5-gdevelop
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b5-gdevelop.yml
+permissions:
+  contents: read
+env:
+  COMMIT: 7cbb3b054d91275f994d23f8804fefacb68a1193
+  VERSION: 5.7.290
+jobs:
+  # CircleCI job build-app-for-desktop, and the checks of the files that the patch changes
+  editor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: 4ian/GDevelop
+        ref: ${{ env.COMMIT }}
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      working-directory: app
+      run: |-
+        git apply --verbose ../tools/patches/gdevelop.patch
+        git diff --stat
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 24.13.0
+    - name: Install GDevelop IDE dependencies
+      working-directory: app/newIDE/app
+      env:
+        REQUIRES_EXACT_LIBGD_JS_VERSION: 'true'
+        SEMAPHORE_GIT_BRANCH: master
+      run: npm install --no-audit --no-fund
+    - name: Build GDevelop IDE
+      working-directory: app/newIDE/app
+      env:
+        GENERATE_SOURCEMAP: 'false'
+        DISABLE_ESLINT_PLUGIN: 'true'
+        NODE_OPTIONS: --max-old-space-size=7168
+      run: npm run build
+    - name: Script types and format
+      working-directory: app/newIDE
+      run: |-
+        (cd app && npm run check-script-types)
+        npx --yes prettier@1.15.3 --list-different electron-app/electron-builder-config.js
+    # The script gets its files from a local folder here, first with and then without the Arm64 ones.
+    - name: Download script for a release
+      working-directory: app/newIDE/app/scripts
+      run: |-
+        mkdir -p /tmp/s3/master/latest && cd /tmp/s3/master/latest
+        v=$VERSION
+        for f in "GDevelop 5 Setup $v.exe" "GDevelop 5 Setup $v.exe.blockmap" "GDevelop 5 $v.appx" "GDevelop 5-$v-win.zip" latest.yml "GDevelop 5-$v-universal-mac.zip" "GDevelop 5-$v-universal.dmg" "GDevelop 5-$v-universal.dmg.blockmap" latest-mac.yml "GDevelop 5-$v.AppImage" "GDevelop 5-$v-arm64.AppImage" "gdevelop-$v.zip" latest-linux.yml latest-linux-arm64.yml "GDevelop 5 Setup $v-arm64.exe" "GDevelop 5 Setup $v-arm64.exe.blockmap" latest-arm64.yml; do echo "$f" > "$f"; done
+        (cd /tmp/s3 && python3 -m http.server 8123 > /dev/null 2>&1 &) ; sleep 2
+        cd - > /dev/null
+        sed 's#https://gdevelop-releases.s3.amazonaws.com#http://127.0.0.1:8123#' download-all-build-artifacts.js > local-copy.js
+        node local-copy.js --branch=master --version=$v --outputPath=/tmp/with
+        ls /tmp/with; test "$(ls /tmp/with | wc -l)" = 17
+        test "$(cat /tmp/with/GDevelop-5-Setup-$v.exe)" = "GDevelop 5 Setup $v.exe"
+        test "$(cat /tmp/with/GDevelop-5-Setup-$v-arm64.exe)" = "GDevelop 5 Setup $v-arm64.exe"
+        rm "/tmp/s3/master/latest/GDevelop 5 Setup $v-arm64.exe" "/tmp/s3/master/latest/GDevelop 5 Setup $v-arm64.exe.blockmap" /tmp/s3/master/latest/latest-arm64.yml
+        node local-copy.js --branch=master --version=$v --outputPath=/tmp/without
+        rm /tmp/s3/master/latest/latest.yml
+        if node local-copy.js --branch=master --version=$v --outputPath=/tmp/broken; then echo 'A missing x64 file must still be an error'; exit 1; fi
+        rm local-copy.js
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: gdevelop-editor
+        path: |
+          app/newIDE/app/build
+          app/newIDE/app/resources/GDJS
+          app/newIDE/app/public/libGD.js
+          app/newIDE/app/public/libGD.wasm
+        retention-days: 1
+        if-no-files-found: error
+  # CircleCI job build-windows: its own steps, read from the patched file, without the company certificate and the upload
+  windows:
+    needs: editor
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: 4ian/GDevelop
+        ref: ${{ env.COMMIT }}
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      shell: bash
+      working-directory: app
+      run: git apply --verbose ../tools/patches/gdevelop.patch
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 24.13.0
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: gdevelop-editor
+        path: app/newIDE/app
+    - name: Read the steps and make a test certificate
+      shell: pwsh
+      working-directory: app
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        python -m pip install -q pyyaml
+        @'
+        import yaml
+        steps = yaml.safe_load(open('.circleci/config.yml', encoding='utf-8'))['jobs']['build-windows']['steps']
+        names = {'Install dependencies': 'install', 'Build NSIS executable (with code signing)': 'nsis', 'Build AppX (without code signing)': 'appx', 'Build portable zip (without code signing)': 'zip', 'Clean binaries': 'clean', 'Build NSIS executable for arm64 (with code signing)': 'arm64'}
+        order = []
+        for s in steps:
+            s = s.get('run') if isinstance(s, dict) else None
+            if s and s.get('name') in names:
+                n = names[s['name']]; order.append(n)
+                open(f'../{n}.' + ('cmd' if n == 'clean' else 'ps1'), 'w', encoding='utf-8-sig' if n != 'clean' else 'ascii').write(s['command'])
+        assert order == ['install', 'nsis', 'appx', 'zip', 'clean', 'arm64'], order
+        '@ | python -
+        $null = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Test only, O=Test only' -CertStoreLocation Cert:\CurrentUser\My
+        Test-Path 'C:\Program Files (x86)\Windows Kits\10\App Certification Kit\signtool.exe'
+    - name: Install dependencies
+      shell: cmd
+      working-directory: app
+      run: powershell -NoProfile -ExecutionPolicy Bypass -File ..\install.ps1
+    - name: Build x64
+      shell: cmd
+      working-directory: app
+      run: |-
+        powershell -NoProfile -ExecutionPolicy Bypass -File ..\nsis.ps1 || exit /b 1
+        powershell -NoProfile -ExecutionPolicy Bypass -File ..\appx.ps1
+        powershell -NoProfile -ExecutionPolicy Bypass -File ..\zip.ps1 || exit /b 1
+        call ..\clean.cmd
+    - name: Files before the Arm64 build
+      shell: pwsh
+      working-directory: app/newIDE/electron-app/dist
+      run: |-
+        Get-ChildItem -File | ForEach-Object { '{0}  {1:N1} MB' -f $_.Name, ($_.Length / 1MB) }
+        Get-Content latest.yml
+        Get-ChildItem -File | Where-Object Name -NotLike 'builder-*' | Get-FileHash | Select-Object Hash, Path | Export-Csv ../../../../before.csv
+    - name: Build Arm64
+      shell: cmd
+      working-directory: app
+      run: powershell -NoProfile -ExecutionPolicy Bypass -File ..\arm64.ps1
+    - name: Files after the Arm64 build
+      shell: pwsh
+      working-directory: app/newIDE/electron-app/dist
+      run: |-
+        $ErrorActionPreference='Stop'
+        foreach ($old in Import-Csv ../../../../before.csv) { if ((Get-FileHash -LiteralPath $old.Path).Hash -ne $old.Hash) { throw "$($old.Path) changed" } }
+        'The x64 files are unchanged.'
+        Get-ChildItem | ForEach-Object { '{0}  {1:N1} MB' -f $_.Name, ($_.Length / 1MB) }
+        Get-Content latest-arm64.yml
+        $v = $env:VERSION
+        if ((Get-Content latest.yml -Raw) -match 'arm64' -or (Get-Content latest.yml -Raw) -notmatch "url: GDevelop-5-Setup-$v\.exe") { throw 'latest.yml is wrong' }
+        if ((Get-Content latest-arm64.yml -Raw) -notmatch "url: GDevelop-5-Setup-$v-arm64\.exe") { throw 'latest-arm64.yml is wrong' }
+        # The same filter as the two new upload steps
+        $sent = aws s3 cp . s3://example/ --recursive --dryrun --no-sign-request --exclude '*' --include '*arm64*'
+        $sent
+        if (@($sent).Count -ne 3) { throw 'Other files than expected would be uploaded' }
+        Get-ChildItem *.exe | ForEach-Object { $s = Get-AuthenticodeSignature -LiteralPath $_.FullName; "$($_.Name): $($s.SignerCertificate.Subject), $($s.Status)" }
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        Get-ChildItem app/newIDE/electron-app/dist/*.exe | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: gdevelop-build
+        path: |
+          app/newIDE/electron-app/dist/*.exe
+          app/newIDE/electron-app/dist/latest*.yml
+        retention-days: 2
+        if-no-files-found: error
+  start:
+    needs: windows
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: windows-11-arm
+          arch: arm64
+          suffix: -arm64
+        - os: windows-latest
+          arch: x64
+          suffix: ''
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      ARCH: ${{ matrix.arch }}
+      SUFFIX: ${{ matrix.suffix }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 24
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: gdevelop-build
+        path: build
+    - name: Test script and an example game
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        npm init -y | Out-Null
+        npm install --silent --no-audit --no-fund puppeteer-core@24.15.0 electron-updater@6.3.9 js-yaml@4.1.0
+        git clone -q --depth 1 --filter=blob:none --sparse https://github.com/GDevelopApp/GDevelop-examples examples
+        git -C examples sparse-checkout set examples/platformer
+        # Drives the installed editor: "empty" makes an empty project, "example" opens a game. Both start a preview.
+        @'
+        const fs = require('fs'), path = require('path'), { spawn } = require('child_process')
+        const puppeteer = require('puppeteer-core')
+        const [mode, out] = process.argv.slice(2)
+        const wait = ms => new Promise(r => setTimeout(r, ms))
+        const until = async (what, test, ms = 120000) => { const end = Date.now() + ms; for (;;) { const value = await Promise.resolve().then(test).catch(() => null); if (value) return value; if (Date.now() > end) throw new Error('Not found in time: ' + what); await wait(500) } }
+        let editor
+        const shot = async (page, name) => { await page.screenshot({ path: path.join(out, `${mode}-${name}.png`) }).catch(e => console.log('No picture:', e.message)) }
+        const press = async (page, selector) => { await until(selector, () => page.evaluate(s => { const e = document.querySelector(s); return !!e && !e.disabled }, selector)); await page.evaluate(s => document.querySelector(s).click(), selector); console.log('Pressed', selector) }
+        ;(async () => {
+          fs.mkdirSync(out, { recursive: true })
+          if (mode === 'example') spawn(process.env.APP, ['--remote-debugging-port=9222', '--disable-update-check', path.resolve('examples/examples/platformer/platformer.json')], { stdio: 'ignore', detached: true }).unref()
+          const browser = await until('the editor', () => puppeteer.connect({ browserURL: 'http://127.0.0.1:9222', defaultViewport: null }))
+          editor = await until('its window', async () => (await browser.pages()).find(p => /index\.html/.test(p.url())))
+          const errors = []; editor.on('pageerror', e => errors.push(e.message))
+          console.log('Editor:', editor.url(), await editor.evaluate(() => `${process.arch}, Electron ${process.versions.electron}`))
+          if (mode === 'empty') {
+            await until('the home page', () => editor.$('#home-create-tab, #home-create-project-button')); await wait(5000); await shot(editor, '1-home')
+            if (await editor.$('#home-create-tab')) await press(editor, '#home-create-tab')
+            await press(editor, '#home-create-project-button'); await wait(3000); await shot(editor, '2-new')
+            await press(editor, '#empty-project-tile'); await wait(1500)
+            await press(editor, '#create-project-button')
+          } else await until('the objects of the game', () => editor.$('[data-object-name]'), 180000)
+          await until('the preview button', () => editor.$('#toolbar-preview-button')); await wait(8000); await shot(editor, '3-scene')
+          await press(editor, '#toolbar-preview-button')
+          const preview = await until('the preview window', async () => (await browser.pages()).find(p => p !== editor && p.url() !== editor.url() && /preview.*index\.html/i.test(p.url())))
+          preview.on('pageerror', e => errors.push('preview: ' + e.message))
+          await until('the game', () => preview.evaluate(() => typeof gdjs !== 'undefined' && !!document.querySelector('canvas'))); await wait(12000)
+          const frames = await preview.evaluate(() => new Promise(r => { let n = 0; const end = performance.now() + 5000; const tick = () => { n++; performance.now() < end ? requestAnimationFrame(tick) : r(n) }; tick() }))
+          const info = await preview.evaluate(() => { const c = document.querySelector('canvas'), gl = document.createElement('canvas').getContext('webgl2'), x = gl && gl.getExtension('WEBGL_debug_renderer_info'); return { title: document.title, arch: process.arch, canvas: `${c.width}x${c.height}`, renderer: x ? gl.getParameter(x.UNMASKED_RENDERER_WEBGL) : 'no WebGL' } })
+          console.log('Preview:', preview.url(), JSON.stringify(info), `${frames} frames in 5 s`)
+          await shot(preview, '4-preview'); await shot(editor, '5-editor')
+          console.log('Errors:', errors.length ? errors.join('\n') : 'none')
+          if (mode === 'example') await browser.close().catch(() => {})
+          process.exit(info.arch === process.env.ARCH && frames > 5 && !errors.length ? 0 : 1)
+        })().catch(async e => { console.error(e); if (editor) await shot(editor, 'failure'); process.exit(1) })
+        '@ | Set-Content use.js
+        @'
+        node use.js empty $env:RESULTS
+        if ($LASTEXITCODE) { throw 'The empty project or its preview failed' }
+        '@ | Set-Content use.ps1
+    - uses: ./tools/start-test
+      id: start
+      with:
+        path: build/GDevelop 5 Setup 5.7.290${{ matrix.suffix }}.exe
+        main: GDevelop.exe
+        arguments: --remote-debugging-port=9222
+        window: 'true'
+        expect: ${{ matrix.arch }}
+        seconds: '45'
+        script: ./use.ps1
+        artifact: gdevelop-start-${{ matrix.arch }}
+    - name: Preview of an example game
+      if: ${{ !cancelled() && steps.start.outputs.app }}
+      shell: pwsh
+      env:
+        APP: ${{ steps.start.outputs.app }}
+      run: |-
+        Get-Process GDevelop -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
+        node use.js example more
+        exit $LASTEXITCODE
+    - name: Export of the example game with the command line
+      if: ${{ !cancelled() && steps.start.outputs.app }}
+      shell: pwsh
+      env:
+        APP: ${{ steps.start.outputs.app }}
+      run: |-
+        Get-Process GDevelop -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
+        $game = (Resolve-Path examples/examples/platformer/platformer.json).Path
+        $p = Start-Process $env:APP -ArgumentList '--disable-update-check', '--run-command', 'EXPORT_HTML5_EXTERNAL', "`"$game`"" -PassThru -RedirectStandardOutput export.txt -RedirectStandardError export-errors.txt
+        $null = $p.Handle
+        if (!$p.WaitForExit(300000)) { $p.Kill($true); throw 'The export did not finish' }
+        Get-Content export.txt, export-errors.txt | Select-Object -Last 25
+        $files = @(Get-ChildItem examples/examples/platformer/build -Recurse -File)
+        "Exit code $($p.ExitCode), $($files.Count) files"
+        if ($p.ExitCode -or !(Test-Path examples/examples/platformer/build/index.html)) { exit 1 }
+    # What this app asks for today, and what it would take from a release that has both update files
+    - name: Updates
+      if: ${{ !cancelled() && steps.start.outputs.app }}
+      shell: pwsh
+      env:
+        APP: ${{ steps.start.outputs.app }}
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        Get-ChildItem "$env:APPDATA" -Filter *.log -Recurse -ErrorAction SilentlyContinue | Where-Object FullName -Match 'GDevelop' | ForEach-Object { $_.FullName; Get-Content $_.FullName | Select-String 'update|latest' | Select-Object -First 12 | ForEach-Object { $_.Line.Substring(0, [Math]::Min(300, $_.Line.Length)) } }
+        @'
+        const fs = require('fs'), path = require('path'), assert = require('assert'), yaml = require('js-yaml')
+        const { GitHubProvider } = require('electron-updater/out/providers/GitHubProvider')
+        const config = yaml.load(fs.readFileSync(path.join(path.dirname(process.env.APP), 'resources/app-update.yml'), 'utf8'))
+        console.log('app-update.yml:', JSON.stringify(config))
+        const v = process.env.VERSION, asked = []
+        const feed = `<feed><entry><link href="https://github.com/4ian/GDevelop/releases/tag/v${v}"/><title>${v}</title><content>x</content></entry></feed>`
+        const executor = { request: async o => { asked.push(o.path); if (o.path.endsWith('.atom')) return feed; if (o.path.endsWith('/latest')) return JSON.stringify({ tag_name: `v${v}` }); return fs.readFileSync(path.join('build', path.basename(o.path)), 'utf8') } }
+        ;(async () => {
+          const provider = new GitHubProvider(config, { channel: null, allowPrerelease: false, currentVersion: '5.0.0', fullChangelog: false }, { platform: 'win32', executor })
+          const info = await provider.getLatestVersion()
+          const urls = provider.resolveFiles(info).map(f => decodeURIComponent(f.url.pathname))
+          console.log('Asked for:', asked.join(', ')); console.log('Takes:', urls.join(', '))
+          assert.deepEqual(urls, [`/4ian/GDevelop/releases/download/v${v}/GDevelop-5-Setup-${v}${process.env.SUFFIX}.exe`])
+        })().catch(e => { console.error(e); process.exit(1) })
+        '@ | Set-Content updates.js
+        node updates.js
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: gdevelop-more-${{ matrix.arch }}
+        path: more
+        retention-days: 5
+        if-no-files-found: ignore

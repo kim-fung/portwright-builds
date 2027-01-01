@@ -1,0 +1,103 @@
+diff --git a/.circleci/config.yml b/.circleci/config.yml
+index 0b08f9b..2a80a27 100644
+--- a/.circleci/config.yml
++++ b/.circleci/config.yml
+@@ -828,6 +828,35 @@ jobs:
+       - store_artifacts:
+           path: newIDE/electron-app/dist
+ 
++      # Built last, when the x64 files are already uploaded, so that a failure can't block them.
++      - run:
++          name: Build NSIS executable for arm64 (with code signing)
++          command: |
++            cd newIDE\electron-app
++
++            $CodeSigningCert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Select-Object -First 1
++
++            $Env:SIGNTOOL_PATH = "C:\Program Files (x86)\Windows Kits\10\App Certification Kit\signtool.exe"
++
++            $Env:GD_SIGNTOOL_THUMBPRINT = $CodeSigningCert.Thumbprint
++
++            $Env:GD_SIGNTOOL_SUBJECT_NAME = ($CodeSigningCert.Subject -replace ", ?", "`n" | ConvertFrom-StringData).CN
++
++            node scripts/build.js --skip-app-build --win nsis --arm64 --publish=never
++            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++
++            Remove-Item -Recurse -Force dist\win-arm64-unpacked
++
++      - run:
++          name: Deploy arm64 to S3 (specific commit)
++          command: |
++            aws s3 sync newIDE\electron-app\dist "s3://gdevelop-releases/$Env:CIRCLE_BRANCH/commit/$Env:CIRCLE_SHA1/" --exclude "*" --include "*arm64*"
++
++      - run:
++          name: Deploy arm64 to S3 (latest)
++          command: |
++            aws s3 sync newIDE\electron-app\dist "s3://gdevelop-releases/$Env:CIRCLE_BRANCH/latest/" --exclude "*" --include "*arm64*"
++
+   # End-to-end test that runs the GDevelop CLI to export an example game
+   # to HTML5, using either the portable Linux build just produced by
+   # build-linux (use-local-build=true) or the latest one downloaded from S3.
+diff --git a/newIDE/app/scripts/download-all-build-artifacts.js b/newIDE/app/scripts/download-all-build-artifacts.js
+index a2753a0..3faaec7 100644
+--- a/newIDE/app/scripts/download-all-build-artifacts.js
++++ b/newIDE/app/scripts/download-all-build-artifacts.js
+@@ -76,6 +76,22 @@ const artifactsToDownload = {
+     url: `${pathToArtifacts}/latest.yml`,
+     outputFilename: 'latest.yml',
+   },
++  // Windows (arm64), built after everything else and not required for a release:
++  'Windows exe (arm64)': {
++    url: `${pathToArtifacts}/GDevelop 5 Setup ${version}-arm64.exe`,
++    outputFilename: `GDevelop-5-Setup-${version}-arm64.exe`,
++    optional: true,
++  },
++  'Windows exe blockmap (arm64)': {
++    url: `${pathToArtifacts}/GDevelop 5 Setup ${version}-arm64.exe.blockmap`,
++    outputFilename: `GDevelop-5-Setup-${version}-arm64.exe.blockmap`,
++    optional: true,
++  },
++  'Windows auto-update file (arm64)': {
++    url: `${pathToArtifacts}/latest-arm64.yml`,
++    outputFilename: 'latest-arm64.yml',
++    optional: true,
++  },
+   // macOS (Universal):
+   'macOS zip': {
+     url: `${pathToArtifacts}/GDevelop 5-${version}-universal-mac.zip`,
+@@ -152,7 +168,7 @@ const describeDownloadError = error => {
+ 
+   await Promise.all(
+     Object.keys(artifactsToDownload).map(async key => {
+-      const { url, outputFilename } = artifactsToDownload[key];
++      const { url, outputFilename, optional } = artifactsToDownload[key];
+ 
+       shell.echo(
+         `ℹ️ Downloading ${key} artifact (${url}) to ${outputFilename}...`
+@@ -165,7 +181,7 @@ const describeDownloadError = error => {
+       } catch (error) {
+         const reason = describeDownloadError(error);
+         shell.echo(`❌ Error while downloading ${key} artifact: ${reason}`);
+-        failures.push({ key, url, reason });
++        if (!optional) failures.push({ key, url, reason });
+       }
+     })
+   );
+diff --git a/newIDE/electron-app/electron-builder-config.js b/newIDE/electron-app/electron-builder-config.js
+index 782ecd7..979f211 100644
+--- a/newIDE/electron-app/electron-builder-config.js
++++ b/newIDE/electron-app/electron-builder-config.js
+@@ -87,6 +87,13 @@ const config = {
+   ],
+ };
+ 
++// On Windows, all architectures would share the same installer name and latest.yml.
++// Give arm64 its own, so that auto-updates never mix x64 and arm64.
++if (process.argv.includes('--arm64')) {
++  config.nsis.buildUniversalInstaller = false;
++  config.win.publish = [{ provider: 'github', channel: 'latest-arm64' }];
++}
++
+ if (process.env.GD_PORTABLE_BUILD === 'true') {
+   config.mac.identity = null;
+   config.mac.hardenedRuntime = false;

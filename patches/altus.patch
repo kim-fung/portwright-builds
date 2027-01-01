@@ -1,0 +1,84 @@
+diff --git a/.github/workflows/continuous.yml b/.github/workflows/continuous.yml
+index ff42fd4..81dfe11 100644
+--- a/.github/workflows/continuous.yml
++++ b/.github/workflows/continuous.yml
+@@ -98,6 +98,12 @@ jobs:
+           yarn install
+           yarn run make -p win32
+ 
++      # A failure here must not hold back the release
++      - name: Build Altus for Arm64
++        continue-on-error: true
++        timeout-minutes: 15
++        run: yarn run make -p win32 --arch arm64
++
+       - name: Upload EXE
+         uses: actions/upload-artifact@v4.4.0
+         with:
+diff --git a/.github/workflows/verify.yml b/.github/workflows/verify.yml
+index 32364f2..b93689d 100644
+--- a/.github/workflows/verify.yml
++++ b/.github/workflows/verify.yml
+@@ -47,6 +47,9 @@ jobs:
+           - os: windows-latest
+             platform: win32
+             arch: x64
++          - os: windows-11-arm
++            platform: win32
++            arch: arm64
+           - os: macos-15-intel
+             platform: darwin
+             arch: x64
+diff --git a/README.md b/README.md
+index 0659ad3..2b43ea8 100644
+--- a/README.md
++++ b/README.md
+@@ -6,7 +6,9 @@
+ 
+ ### Windows
+ 
+-- Download the `.exe` file from the [latest release](https://github.com/amanharwara/altus/releases/latest)
++- Download one of the `.exe` files from the [latest release](https://github.com/amanharwara/altus/releases/latest)
++  - For most PCs, download the regular `.exe` file
++  - If your PC has an Arm processor (e.g. Snapdragon), download the `-arm64.exe` file
+ - Run the file and follow the setup wizard
+ 
+ If you see a "Windows protected your PC" error, it's because Altus is not signed. If you have doubts you can verify the file is safe using something like VirusTotal or any other antivirus software.
+diff --git a/docs/testing.md b/docs/testing.md
+index f7eeee3..e1222ed 100644
+--- a/docs/testing.md
++++ b/docs/testing.md
+@@ -26,8 +26,9 @@ need no display server, Electron process, network or WhatsApp account.
+ The Verify workflow runs type checking, lint and coverage for pushes and pull
+ requests. Separate platform jobs run `yarn make` to build AppImage, NSIS and DMG
+ artifacts, then launch the packaged application on Linux x64, Windows x64,
+-macOS Intel and macOS Apple Silicon. Linux uses Xvfb for its display. Platform
+-jobs run independently so a failure on one platform does not cancel the others.
++Windows Arm64, macOS Intel and macOS Apple Silicon. Linux uses Xvfb for its
++display. Platform jobs run independently so a failure on one platform does not
++cancel the others.
+ Coverage is uploaded even on failure; each platform also uploads startup logs
+ and a screenshot from the smoke check under `out/smoke/`.
+ 
+diff --git a/makers/MakerNSIS.ts b/makers/MakerNSIS.ts
+index 81bded3..1b5a6c5 100644
+--- a/makers/MakerNSIS.ts
++++ b/makers/MakerNSIS.ts
+@@ -21,6 +21,7 @@ export default class MakerNSIS extends MakerBase<MakerOptions> {
+     const outPath = path.resolve(makeDir, `nsis`);
+     const tmpPath = path.resolve(makeDir, `nsis/${targetArch}-tmp`);
+     const result: Array<string> = [];
++    const archSuffix = targetArch === "arm64" ? "-arm64" : "";
+ 
+     log(`Emptying directories: ${tmpPath}, ${outPath}`);
+     await fs.emptyDir(tmpPath);
+@@ -52,7 +53,8 @@ export default class MakerNSIS extends MakerBase<MakerOptions> {
+               "assets",
+               "installerSidebar.bmp"
+             ),
+-            artifactName: "${productName}-Setup-${version}.${ext}",
++            artifactName:
++              "${productName}-Setup-${version}" + archSuffix + ".${ext}",
+             allowToChangeInstallationDirectory: true,
+           },
+           publish: null,
