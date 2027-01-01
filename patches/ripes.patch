@@ -1,0 +1,89 @@
+diff --git a/.github/workflows/windows-release.yml b/.github/workflows/windows-release.yml
+index db5532d..2891dc7 100644
+--- a/.github/workflows/windows-release.yml
++++ b/.github/workflows/windows-release.yml
+@@ -10,15 +10,31 @@ on:
+ 
+ jobs:
+   buildWindows:
+-    runs-on: windows-latest
++    runs-on: ${{ matrix.os }}
++    # A failing Arm64 build doesn't stop the x86_64 ones
++    continue-on-error: ${{ matrix.arch == 'arm64' }}
+ 
+     strategy:
+       matrix:
+         build-type: [Release, Debug]
++        arch: [x86_64]
++        include:
++          - arch: x86_64
++            os: windows-latest
++            qt-host: windows
++            qt-arch: win64_msvc2022_64
++          - arch: arm64
++            build-type: Release
++            os: windows-11-arm
++            qt-host: windows_arm64
++            qt-arch: win64_msvc2022_arm64
++            suffix: _arm64
+ 
+     steps:
+     - name: get container ready for build
+       uses: ilammy/msvc-dev-cmd@v1
++      with:
++        arch: ${{ matrix.arch }}
+     - uses: seanmiddleditch/gha-setup-ninja@master
+ 
+     - name: Install Qt
+@@ -26,9 +42,9 @@ jobs:
+       with:
+         py7zrversion: '>=0.20.2'
+         version: '6.10.3'
+-        host: 'windows'
++        host: ${{ matrix.qt-host }}
+         target: 'desktop'
+-        arch: 'win64_msvc2022_64'
++        arch: ${{ matrix.qt-arch }}
+         modules: 'qtcharts'
+ 
+     - name: checkout sources
+@@ -40,7 +56,7 @@ jobs:
+     - name: ccache
+       uses: hendrikmuhs/ccache-action@v1.2
+       with:
+-        key: ${{ github.job }}-${{ matrix.build-type }}
++        key: ${{ github.job }}-${{ matrix.build-type }}${{ matrix.suffix }}
+         variant: sccache
+ 
+     - name: build Ripes
+@@ -60,7 +76,7 @@ jobs:
+       shell: bash
+       run: |
+         source .github/workflows/scripts/set_version.sh
+-        APPNAME=Ripes-${RIPES_VERSION}-win-x86_64.zip
++        APPNAME=Ripes-${RIPES_VERSION}-win-${{ matrix.arch }}.zip
+         echo "APPNAME=${APPNAME}" >> $GITHUB_ENV
+         mkdir packageDir
+         pushd packageDir
+@@ -72,7 +88,7 @@ jobs:
+ 
+     - uses: actions/upload-artifact@v4
+       with:
+-        name: ${{ matrix.build-type }}_executable
++        name: ${{ matrix.build-type }}_executable${{ matrix.suffix }}
+         path: ${{ env.APPNAME }}
+ 
+     - name: continuous release
+diff --git a/README.md b/README.md
+index 83c8562..1655dde 100644
+--- a/README.md
++++ b/README.md
+@@ -39,6 +39,8 @@ The AppImage for Linux should be compatible with most Linux distributions.
+ ### Windows
+ For Windows, the C++ runtime library must be available (if not, a msvcp140.dll error will be produced). You most likely already have this installed, but if this is not the case, you download it [here](https://www.microsoft.com/en-us/download/details.aspx?id=48145).
+ 
++For Windows PCs with an Arm processor, use the `win-arm64` file and the [Arm64 version](https://aka.ms/vc14/vc_redist.arm64.exe) of the C++ runtime library.
++
+ ## Building
+ Initially, the following dependencies must be made available:
+ - A recent (>=6.5.0) version of [Qt](https://www.qt.io/download) + Qt Charts (**not** bundled with Qt by default, but can be selected during Qt installation)

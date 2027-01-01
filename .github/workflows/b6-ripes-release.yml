@@ -1,0 +1,46 @@
+# Shows what happens to the x64 builds of Ripes when the Arm64 build of the same matrix fails, hangs or is cancelled. Cheap stand-in jobs, publishes nothing.
+name: 'Ripes on Windows Arm64: release stand-in'
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-ripes-release.yml
+permissions:
+  contents: read
+jobs:
+  buildWindows:
+    name: ${{ matrix.case }} (${{ matrix.build-type }}, ${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.arch == 'arm64' }}
+    strategy:
+      matrix:
+        case: [Arm64 fails]
+        build-type: [Release, Debug]
+        arch: [x86_64]
+        include:
+        - case: Arm64 fails
+          arch: arm64
+          build-type: Release
+    steps:
+    - name: Build
+      env:
+        ARCH: ${{ matrix.arch }}
+      run: |
+        if [ "$ARCH" = arm64 ]; then echo "The Arm64 build fails"; exit 1; fi
+        sleep 60
+    - name: Publish
+      if: matrix.build-type == 'Release'
+      run: echo "Ripes-win-${{ matrix.arch }}.zip would be published"
+  result:
+    name: Both x86_64 jobs finished
+    needs: buildWindows
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+    - env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[] | "\(.name): \(.conclusion)"' | tee jobs.txt
+        test "$(grep -c 'x86_64): success' jobs.txt)" -eq 2
+        grep -q 'arm64): failure' jobs.txt

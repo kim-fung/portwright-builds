@@ -1,0 +1,179 @@
+# Builds Ripes for Arm64 and x64 from a pinned commit with the change in patches/, with the build steps of its own workflow, runs its tests and starts it. Publishes nothing.
+name: Ripes on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-ripes.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build and test (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        build-type: [Release]
+        arch: [x86_64]
+        include:
+        - arch: x86_64
+          os: windows-latest
+          qt-host: windows
+          qt-arch: win64_msvc2022_64
+        - arch: arm64
+          build-type: Release
+          os: windows-11-arm
+          qt-host: windows_arm64
+          qt-arch: win64_msvc2022_arm64
+          suffix: _arm64
+    steps:
+    - name: get container ready for build
+      uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+      with:
+        arch: ${{ matrix.arch }}
+    - uses: seanmiddleditch/gha-setup-ninja@7e868db0f3406270dd46e1dac26c65f621456723
+    - name: Install Qt
+      uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06
+      with:
+        py7zrversion: '>=0.20.2'
+        version: '6.10.3'
+        host: ${{ matrix.qt-host }}
+        target: 'desktop'
+        arch: ${{ matrix.qt-arch }}
+        modules: 'qtcharts'
+    - name: checkout sources
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: mortbopet/Ripes
+        ref: 8df88a94713c56ca918d2d75a1bca4a7933ddd28
+        submodules: recursive
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - name: Apply the patch
+      shell: bash
+      run: |
+        git apply --verbose pw-tools/patches/ripes.patch
+        git diff --stat
+    - name: ccache
+      uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af
+      with:
+        key: ripes-${{ matrix.build-type }}${{ matrix.suffix }}
+        variant: sccache
+    - name: build Ripes
+      shell: bash
+      run: |
+        cmake -GNinja \
+        -DCMAKE_BUILD_TYPE=${{ matrix.build-type }} \
+        -DCMAKE_C_COMPILER=cl \
+        -DCMAKE_CXX_COMPILER=cl \
+        -DCMAKE_C_COMPILER_LAUNCHER=sccache \
+        -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
+        -DCMAKE_POLICY_DEFAULT_CMP0141=NEW \
+        -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
+        cmake --build .
+    - name: package artifacts
+      shell: bash
+      run: |
+        source .github/workflows/scripts/set_version.sh
+        APPNAME=Ripes-${RIPES_VERSION}-win-${{ matrix.arch }}.zip
+        echo "APPNAME=${APPNAME}" >> $GITHUB_ENV
+        mkdir packageDir
+        pushd packageDir
+        mv ../Ripes.exe .
+        # Translate ie. "Release" -> "release"
+        windeployqt.exe -svg --$(echo "${{ matrix.build-type }}" | tr '[:upper:]' '[:lower:]') \
+          --no-compiler-runtime --no-opengl-sw --no-translations Ripes.exe
+        7z a -r ../${APPNAME} *
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ${{ matrix.build-type }}_executable${{ matrix.suffix }}
+        path: ${{ env.APPNAME }}
+        retention-days: 5
+        if-no-files-found: error
+    - name: Inspect
+      if: matrix.arch == 'arm64'
+      shell: pwsh
+      run: |
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        python -m portwright inspect $env:APPNAME
+        if ($LASTEXITCODE) { exit 1 }
+    - name: Start the packaged app
+      uses: ./pw-tools/start-test
+      with:
+        path: Ripes-*-win-${{ matrix.arch }}.zip
+        main: Ripes.exe
+        window: 'true'
+        seconds: '30'
+        expect: ${{ matrix.arch == 'arm64' && 'arm64' || 'x64' }}
+        artifact: ripes-${{ matrix.arch }}-start
+    - name: Run programs on the simulated processors
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        Expand-Archive $env:APPNAME unpacked
+        New-Item -ItemType Directory reports | Out-Null
+        $programs = @(
+          @('examples/assembly/factorial.s', 'asm', '32'),
+          @('examples/assembly/complexMul.s', 'asm', '32'),
+          @('examples/assembly/consolePrinting.s', 'asm', '32'),
+          @('examples/ELF/RanPi-RV32', 'elf', '32'),
+          @('examples/ELF/RanPi-RV64', 'elf', '64')
+        )
+        foreach ($p in $programs) {
+          foreach ($model in 'ISS', 'SS', '5MC_1M', '5S', '6S_DUAL') {
+            $name = "$(Split-Path $p[0] -Leaf)-$model"
+            $arguments = '--mode', 'cli', '--src', $p[0], '-t', $p[1], '--proc', "RV$($p[2])_$model", '--isaexts', 'M', '--timeout', '60000',
+              '--cycles', '--iret', '--cpi', '--regs', '--cache-preset', '32-entry 4-word 2-way set associative', '--cache', '--json', '--output', "reports/$name.json"
+            $quoted = $arguments | ForEach-Object { if ($_ -match ' ') { "`"$_`"" } else { $_ } }
+            $run = Start-Process unpacked/Ripes.exe -ArgumentList $quoted -PassThru -RedirectStandardOutput "reports/$name.txt" -RedirectStandardError "reports/$name.err"
+            if (!$run.WaitForExit(120000)) { $run.Kill(); "$name hangs"; continue }
+            "$name : exit code $($run.ExitCode), $((Get-Content "reports/$name.txt" -Raw) -replace '\s+', ' ')$((Get-Content "reports/$name.err" -Raw) -replace '\s+', ' ')"
+          }
+        }
+        Get-Content reports/factorial.s-5S.json
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: reports-${{ matrix.arch }}
+        path: reports
+        retention-days: 5
+        if-no-files-found: error
+    - name: Build the unit tests
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |
+        cmake -S . -B build-tests -GNinja -DRIPES_BUILD_TESTS=ON -DVSRTL_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+        cmake --build build-tests
+    - name: Run the unit tests
+      if: ${{ !cancelled() }}
+      shell: bash
+      working-directory: build-tests
+      run: |
+        set -o pipefail
+        bash ../.github/workflows/scripts/run_tests.sh 2>&1 | tee tests.log | grep -E "Running|tst_|^Totals|^FAIL|Config"
+        test "$(grep -c '^Totals' tests.log)" -ge 6
+  compare:
+    name: Compare Arm64 with x64
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: reports-x86_64
+        path: x64
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: reports-arm64
+        path: arm64
+    - name: Compare registers, cycles and cache statistics
+      run: |
+        ls -l x64
+        test "$(find x64 -name '*.json' -size +0 | wc -l)" -eq 25
+        diff -r x64 arm64 && echo "All reports are the same"
