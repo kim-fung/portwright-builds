@@ -108,7 +108,6 @@ jobs:
         $p = Start-Process $setup -ArgumentList '--silent' -Wait -PassThru
         "exit code $($p.ExitCode)"
         Start-Sleep 15
-        Get-Process AlterSend | Select-Object Id, Path
         Get-Process AlterSend, bare -ErrorAction SilentlyContinue | Stop-Process -Force
         exit $p.ExitCode
     - uses: ./tools/start-test
