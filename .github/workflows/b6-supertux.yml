@@ -177,12 +177,13 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
-          foreach ($file in Get-ChildItem packages -Recurse -File) {
+          foreach ($file in Get-ChildItem packages -Recurse -Filter *.zip) {
             $file.Name
             python -m portwright inspect $file.FullName
             if ($LASTEXITCODE) { exit 1 }
           }
       - name: Play a level
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
