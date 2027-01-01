@@ -21,6 +21,7 @@ def machine(file):
     data = open(file, 'rb').read(4096); pe = struct.unpack_from('<I', data, 60)[0]
     return {0x8664: 'x64', 0xAA64: 'arm64'}[struct.unpack_from('<H', data, pe + 4)[0]]
 
+def clear(): subprocess.run(['powershell', '-Command', 'Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost*, wsl, WindowsTerminal -ErrorAction Ignore | Stop-Process -Force'], capture_output=True)  # windows of a new machine that cover the screen
 def log(): return log_file.read_text('utf-8', 'replace') if log_file.exists() else ''
 def stop(): subprocess.run('taskkill /f /im "Blender Launcher.exe" & taskkill /f /im "Blender Launcher Updater.exe" & taskkill /f /im blender.exe', shell=True, capture_output=True)
 def wait(seconds, test):
@@ -37,6 +38,7 @@ def window():
         except Exception as e: print('Window not ready:', repr(e)[:120], flush=True)
 
 def picture(w, name):
+    clear()
     try:
         h = w.handle; ctypes.windll.user32.SetWindowPos(h, -1, 40, 40, 1000, 640, 0x40); time.sleep(2); ImageGrab.grab().save(out / f'{name}.png')
     except Exception as e: print('No picture:', repr(e)[:120])
@@ -70,7 +72,7 @@ blender_startup_arguments=--background --python {probe.as_posix()}
 show_tray_icon=false
 ''', 'utf-8')
 print('Blender Launcher.exe is', machine(exe))
-stop(); subprocess.Popen([str(exe), '-debug'], cwd=home)
+stop(); clear(); subprocess.Popen([str(exe), '-debug'], cwd=home)
 w = wait(90, window)
 check('The window opens', bool(w))
 if not w: picture(w, 'no-window'); print(log()[-3000:]); sys.exit(1)
@@ -81,7 +83,7 @@ time.sleep(5); w = window()
 skipped = re.findall(r'Skipping (\S+) as', log())
 print('Left out:', len(skipped), 'with arm64 in the name:', sum('arm64' in s for s in skipped), '| examples:', [s.rsplit('/', 1)[-1] for s in skipped[:3] + skipped[-3:]])
 picture(w, '1-downloads')
-offers = green_buttons(w)
+offers = wait(90, lambda: green_buttons(w)) or []
 print('Download buttons in sight:', len(offers))
 check('Builds are offered', len(offers) > 0)
 if offers:
@@ -95,7 +97,7 @@ if offers:
         blender = ready[0].parent / 'blender.exe'
         check(f'blender.exe is {wanted}', machine(blender) == wanted, machine(blender))
         time.sleep(4); w = window(); tab(w, 'Library'); picture(w, '2-library')
-        launch = green_buttons(w)
+        launch = wait(60, lambda: green_buttons(w))
         check('The library has a Launch button', bool(launch))
         if launch: mouse.click(coords=launch[0])
         check('Blender starts from the app and renders', bool(wait(240, result.exists)), result.read_text() if result.exists() else '')
@@ -105,7 +107,7 @@ if (home / 'Blender Launcher.exe').exists() and update_suffix != 'none':
     subprocess.Popen([str(exe), '-debug', 'update'], cwd=home)
     wait(150, lambda: hashlib.sha256(exe.read_bytes()).hexdigest() != before if exe.exists() else False) or print('The EXE did not change')
     time.sleep(10)
-    ImageGrab.grab().save(out / '3-update.png')
+    clear(); time.sleep(2); ImageGrab.grab().save(out / '3-update.png')
     new = log()[mark:] if len(log()) >= mark else log()
     for line in new.splitlines(): print('   update log:', line[:300])
     print('EXE after the update:', machine(exe) if exe.exists() else 'missing', 'changed' if exe.exists() and hashlib.sha256(exe.read_bytes()).hexdigest() != before else 'unchanged')
