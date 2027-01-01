@@ -134,17 +134,29 @@ jobs:
         Invoke-WebRequest https://github.com/torakiki/pdfsam/releases/download/v6.0.11/pdfsam-basic-6.0.11-windows-x64.msi -OutFile "$env:RUNNER_TEMP\old.msi"
         $p = Start-Process msiexec "/i $env:RUNNER_TEMP\old.msi /qn /norestart SKIPTHANKSPAGE=Yes" -Wait -PassThru; if ($p.ExitCode) { throw "Exit code $($p.ExitCode)" }
         Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -like 'PDFsam*' | Format-List DisplayName, DisplayVersion
+    - name: Install the new MSI over it
+      run: |-
+        $ErrorActionPreference = 'Stop'
+        $msi = (Get-Item pdfsam-basic\target\pdfsam-basic-*-windows-${{ matrix.arch }}.msi).FullName; $msi
+        $p = Start-Process msiexec "/i `"$msi`" /qn /norestart /l*v $env:RUNNER_TEMP\install.log SKIPTHANKSPAGE=Yes CHECK_FOR_UPDATES=false CHECK_FOR_NEWS=false PREMIUM_MODULES=false DONATE_NOTIFICATION=false PLAY_SOUNDS=false" -Wait -PassThru; if ($p.ExitCode) { throw "Exit code $($p.ExitCode)" }
+        $found = @(Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -like 'PDFsam*'); $found | Format-List DisplayName, DisplayVersion
+        if ($found.Count -ne 1) { throw 'Two versions are installed' }
+        $app = "$env:ProgramFiles\PDFsam Basic"
+        'Settings from the installer:'; Get-Content "$app\app\pdfsam.cfg" | Select-String 'org.pdfsam'
+        $unzipped = (Get-ChildItem C:\unzipped -Recurse -Filter pdfsam.exe | Select-Object -First 1).DirectoryName
+        # pdfsam.cfg is changed by the installer
+        $missing = Get-ChildItem $unzipped -Recurse -File | Where-Object { $f = Join-Path $app $_.FullName.Substring($unzipped.Length); -not (Test-Path $f) -or ($_.Extension -in '.exe', '.dll', '.jar' -and (Get-FileHash $f).Hash -ne (Get-FileHash $_).Hash) }
+        if ($missing) { $missing.FullName; throw 'These files are missing or old' } else { 'All files of the ZIP are there' }
         # Opens the merge tool at the start
         reg add HKCU\Software\JavaSoft\Prefs\org\pdfsam\user\conf /v startup_module /d merge /f
-    - name: Install the new MSI over it, start it and merge two files
+    - name: Start the installed app and merge two files
       uses: ./pw/start-test
       with:
-        path: pdfsam-basic/target/pdfsam-basic-*-windows-${{ matrix.arch }}.msi
+        path: C:\Program Files\PDFsam Basic
         main: pdfsam.exe
         window: 'true'
         seconds: '40'
         expect: ${{ matrix.arch }}
-        install-arguments: SKIPTHANKSPAGE=Yes CHECK_FOR_UPDATES=false CHECK_FOR_NEWS=false PREMIUM_MODULES=false DONATE_NOTIFICATION=false PLAY_SOUNDS=false
         arguments: --workspace=C:\pdf\merge.json
         script: |-
           $env:APP_PATH > "$env:RUNNER_TEMP\app.txt"
@@ -160,8 +172,6 @@ jobs:
       run: |-
         $ErrorActionPreference = 'Stop'
         $app = (Get-Content "$env:RUNNER_TEMP\app.txt").Trim(); $app
-        Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -like 'PDFsam*' | Format-List DisplayName, DisplayVersion
-        'Settings from the installer:'; Get-Content "$(Split-Path $app)\app\pdfsam.cfg" | Select-String 'org.pdfsam'
         . .\pw\scripts\b6-window.ps1
         Get-Process pdfsam -ErrorAction Ignore | Stop-Process -Force; Start-Sleep 3
         reg add HKCU\Software\JavaSoft\Prefs\org\pdfsam\user\conf /v startup_module /d split.simple /f
