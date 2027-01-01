@@ -19,7 +19,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: davy7125/polyphone
-        ref: 0f3d1482a6f98e9101508e347e7897694255a0d4
+        ref: f2d7e8797dc65b54f8ed7c00f7e78ec5869922f8
         persist-credentials: false
     - name: Build the AppImage of the project
       run: bash packaging/linux/build_appimage.sh 2.8.0
@@ -129,15 +129,128 @@ jobs:
           renders/first
           hashes
         retention-days: 1
+  arm64-without-option:
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: davy7125/polyphone
+        ref: f2d7e8797dc65b54f8ed7c00f7e78ec5869922f8
+        persist-credentials: false
+    - name: Set up Python
+      uses: actions/setup-python@v7
+      with:
+        python-version: 3.x
+    - name: Set the version
+      run: python packaging/set_version.py "2.8.0"
+    - name: Install MSYS2 and required libraries
+      uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e
+      timeout-minutes: 30
+      with:
+        msystem: CLANGARM64
+        install: |
+          mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-ninja mingw-w64-clang-aarch64-pkgconf mingw-w64-clang-aarch64-zlib mingw-w64-clang-aarch64-libogg mingw-w64-clang-aarch64-libvorbis mingw-w64-clang-aarch64-openssl mingw-w64-clang-aarch64-flac mingw-w64-clang-aarch64-libsndfile mingw-w64-clang-aarch64-qt6-base mingw-w64-clang-aarch64-qt6-svg mingw-w64-clang-aarch64-qt6-tools
+    - name: Configure with CMake
+      shell: msys2 {0}
+      run: |
+        cmake -S sources -B build -G Ninja \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DPOLYPHONE_OFFICIAL_BUILD=ON
+    - name: Build Polyphone
+      timeout-minutes: 60
+      shell: msys2 {0}
+      run: |
+        cmake --build build --parallel $(nproc)
+    - name: Fused instructions
+      shell: msys2 {0}
+      run: |-
+        if grep -q -- '-ffp-contract' build/build.ninja; then echo "the option is there"; exit 1; fi
+        echo "fused instructions in polyphone.exe: $(objdump -d build/bin/polyphone.exe | grep -cE '\s(fn?m(add|sub)|fml[as])\s')"
+    - name: Soundfonts of the tests
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |-
+        set -eu
+        py=$(command -v python || command -v python3)
+        mkdir -p sf
+        "$py" - <<'EOF'
+        import hashlib, io, lzma, tarfile, urllib.request
+        base = 'http://deb.debian.org/debian/pool/main/'
+        for path, sha256 in (
+                ('f/fluid-soundfont/fluid-soundfont-gm_3.1-5.3_all.deb', '6f531493ac4e4d9772fd96b2488ea1790af81c196135fbdd25997da0781fc60e'),
+                ('t/timgm6mb-soundfont/timgm6mb-soundfont_1.3-5_all.deb', '034abdfb296d9353433513dad5dbdcab46425ee6008fc02fe7039b46e75edc54')):
+            data = urllib.request.urlopen(base + path).read()
+            assert hashlib.sha256(data).hexdigest() == sha256, path
+            i = 8
+            while i < len(data):
+                size = int(data[i + 48:i + 58])
+                if data[i:i + 8] == b'data.tar':
+                    with tarfile.open(fileobj=io.BytesIO(lzma.decompress(data[i + 60:i + 60 + size]))) as tar:
+                        for member in tar:
+                            if member.isfile() and member.name.endswith('.sf2'):
+                                name = member.name.split('/')[-1]
+                                open('sf/' + name, 'wb').write(tar.extractfile(member).read())
+                i += 60 + size + (size & 1)
+        EOF
+        "$py" tests/render/make_test_soundfont.py sf/polyphone-test.sf2
+        "$py" tests/render/make_test_soundfont.py sf/polyphone-test-dmod.sf2 dmod
+        for f in VintageDreamsWaves-v2.sf2 VintageDreamsWaves-v2.sf3; do curl -sSfL --retry 3 -o sf/$f https://raw.githubusercontent.com/FluidSynth/fluidsynth/v2.3.4/sf2/$f; done
+        echo "52132b2b83994f0067d3a66b93b4f1b67d53ff8c0d3be90d39f23f92b4585cdd *sf/VintageDreamsWaves-v2.sf2
+        bbb921fa98a3705d304f05904f06952b75e1cfe1ada086590d36cbd6efec1a40 *sf/VintageDreamsWaves-v2.sf3" | sha256sum -c -
+        ls -l sf
+        cat > helpers.sh <<'END'
+        set +e -u
+        py=$(command -v python || command -v python3)
+        p='timeout 300 deploy/polyphone.exe'
+        mkdir -p hashes
+        bad=0
+        render() { # <output directory> [mode]
+          mkdir -p "$1"
+          for c in tests/render/cases/*.txt; do
+            s=$(sed -n 's/^# soundfont: *//p' "$c" | head -n 1 | tr -d '\r'); n=$(basename "$c" .txt)
+            $p -5 -i "sf/$s" -c "$c${2:+|$2}" -d "$1" -o "$n" > log.txt 2>&1; r=$?
+            if [ $r != 0 ] || [ ! -s "$1/$n.wav" ]; then echo "FAILED $n ${2:-}: exit $r"; cat log.txt; bad=1; fi
+          done
+          echo "$1: $(ls "$1" | wc -l) of $(ls tests/render/cases/*.txt | wc -l) cases"
+        }
+        hash() { # <list> <sf2 files>: whole file, then the samples alone
+          list=$1; shift
+          "$py" - "$@" <<'EOF' | tee -a "hashes/$list"
+        import hashlib, sys
+        sys.stdout.reconfigure(newline=chr(10))
+        for path in sys.argv[1:]:
+            data = open(path, 'rb').read()
+            i = data.index(b'smpl')
+            size = int.from_bytes(data[i + 4:i + 8], 'little')
+            print(path.replace(chr(92), '/').split('/')[-1], len(data), hashlib.sha256(data).hexdigest(), 'samples', hashlib.sha256(data[i + 8:i + 8 + size]).hexdigest())
+        EOF
+        }
+        END
+    - name: Render
+      shell: msys2 {0}
+      run: |-
+        source ./helpers.sh
+        p='timeout 300 build/bin/polyphone.exe'
+        render renders/first
+        exit $bad
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: polyphone-arm64-without-option-renders
+        path: renders/first
+        retention-days: 1
   compare:
-    needs: linux-arm64
+    needs:
+    - linux-arm64
+    - arm64-without-option
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: davy7125/polyphone
-        ref: 0f3d1482a6f98e9101508e347e7897694255a0d4
+        ref: f2d7e8797dc65b54f8ed7c00f7e78ec5869922f8
         persist-credentials: false
     - name: Renderings
       env:
@@ -152,3 +265,11 @@ jobs:
       run: |-
         diff --strip-trailing-cr x64/hashes/sfark.txt linux/hashes/sfark.txt && echo "sfArk files identical"
         diff --strip-trailing-cr x64/hashes/formats.txt linux/hashes/formats.txt || echo "formats differ"
+    - name: 'Without -ffp-contract=off: Windows Arm64 with Windows x64, then with Linux Arm64'
+      if: ${{ !cancelled() }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n polyphone-arm64-without-option-renders -D fused
+        python3 tests/render/compare.py x64/renders/first fused || echo "some cases are over the limit"
+        python3 tests/render/compare.py linux/renders/first fused || echo "some cases are over the limit"
