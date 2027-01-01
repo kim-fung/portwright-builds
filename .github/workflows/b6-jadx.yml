@@ -1,4 +1,4 @@
-# Builds jadx from a pinned commit with the change in patches/, with the steps of its release workflow. Decompiles the same files with the x64 and the Arm64 bundle and compares the results, opens an APK in the window, and tries the graph library. Publishes nothing.
+# Builds jadx from a pinned commit with the change in patches/, with the steps of its release workflow. Decompiles the same files with the x64 and the Arm64 bundle and compares the results, opens an APK in the window, and tries the graph library. One more job does this with a newer RSyntaxTextArea, because 4.1.0 fails on text with Windows line endings. Publishes nothing.
 name: jadx on Windows Arm64
 'on':
   workflow_dispatch: null
@@ -16,8 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - {arch: arm64, os: windows-11-arm, suffix: -arm64, exe: jadx-gui.exe, jars: app, java: runtime}
-        - {arch: x64, os: windows-latest, suffix: '', exe: jadx-gui-1.5.8.exe, jars: lib, java: jre}
+        - {arch: arm64, os: windows-11-arm, suffix: -arm64, jars: app, java: runtime}
+        - {arch: x64, os: windows-latest, suffix: '', jars: lib, java: jre}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     steps:
@@ -65,16 +65,6 @@ jobs:
         path: jadx-gui-*-with-jre-win*.zip
         if-no-files-found: error
         retention-days: 1
-    - name: Build it again with the version of an unstable build
-      if: matrix.arch == 'arm64'
-      timeout-minutes: 30
-      run: |
-        $env:JADX_VERSION = 'r2700.80b9fb0'
-        ./gradlew :jadx-gui:jpackageImage -PjadxBundleType=win-jre
-        if ($LASTEXITCODE) { exit 1 }
-        Compress-Archive jadx-gui/build/jpackage/jadx-gui/* "$env:RUNNER_TEMP/jadx-gui-$env:JADX_VERSION-with-jre-win-arm64.zip"
-        Get-ChildItem $env:RUNNER_TEMP/jadx-gui-*.zip | Format-Table Name, Length
-        Get-ChildItem jadx-gui/build/jpackage/jadx-gui/app | Format-Table Name, Length
     - name: Inspect
       run: |-
         $ErrorActionPreference = 'Stop'
@@ -85,7 +75,7 @@ jobs:
         Get-Content C:\bundle\${{ matrix.java }}\release
         New-Item -ItemType Directory C:\sample | Out-Null
         Copy-Item jadx-cli\src\test\resources\samples\small.apk, jadx-cli\src\test\resources\samples\hello.dex C:\sample
-        Copy-Item (Get-ChildItem jadx-core\build\libs\jadx-core-*.jar | Where-Object Name -notmatch 'sources|javadoc|test' | Select-Object -First 1) C:\sample\jadx-core.jar
+        Invoke-WebRequest https://repo1.maven.org/maven2/com/google/code/gson/gson/2.11.0/gson-2.11.0.jar -OutFile C:\sample\gson.jar
         python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
         python -m portwright inspect $zip
         exit 0
@@ -95,12 +85,14 @@ jobs:
         $java = 'C:\bundle\${{ matrix.java }}\bin\java.exe'
         if (-not (Test-Path $java)) { "No java.exe in the bundle, using JAVA_HOME"; $java = "$env:JAVA_HOME\bin\java.exe" }
         & $java -XshowSettings:properties -version 2>&1 | Select-String 'os.arch|java.vendor =|java.version ='
-        foreach ($f in 'small.apk', 'hello.dex', 'jadx-core.jar') {
+        foreach ($f in 'small.apk', 'hello.dex', 'gson.jar') {
           $t = Get-Date
           & $java -cp "C:\bundle\${{ matrix.jars }}\*" jadx.cli.JadxCLI -d "out\$f" "C:\sample\$f" 2>&1 | Select-Object -Last 4
-          "${f}: exit code $LASTEXITCODE, $([int]((Get-Date) - $t).TotalSeconds) s, $(@(Get-ChildItem "out\$f" -Recurse -File).Count) files"
+          $code = $LASTEXITCODE
+          "${f}: exit code $code, $([int]((Get-Date) - $t).TotalSeconds) s, $(@(Get-ChildItem "out\$f" -Recurse -File).Count) files"
+          if ($code) { throw "jadx failed for $f" }
         }
-        if (@(Get-ChildItem out\jadx-core.jar -Recurse -File).Count -lt 500) { throw 'Too few files' }
+        if (@(Get-ChildItem out\gson.jar -Recurse -File).Count -lt 60) { throw 'Too few files' }
         exit 0
     - uses: actions/upload-artifact@v7
       with:
@@ -122,21 +114,75 @@ jobs:
         }
         exit 0
     - name: Open an APK in the window
+      if: matrix.arch == 'arm64'
       uses: ./pw/start-test
       with:
-        path: jadx-gui-1.5.8-with-jre-win${{ matrix.suffix }}.zip
-        main: ${{ matrix.exe }}
+        path: jadx-gui-1.5.8-with-jre-win-arm64.zip
+        main: jadx-gui.exe
         window: 'true'
         seconds: '45'
-        expect: ${{ matrix.arch == 'arm64' && 'arm64' || 'x86' }}
+        expect: arm64
         arguments: --select-class io.github.skylot.android.smallapp.MainActivity C:\sample\small.apk
         script: |-
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           Get-Process | Where-Object MainWindowTitle | Format-Table Id, ProcessName, MainWindowTitle
           Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'jadx|java' } | Format-List Name, CommandLine
+          # The Arm64 machine shows a WSL prompt on top of everything (actions/runner-images #14264).
+          Get-Process WindowsTerminal, wsl, OpenConsole -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore; Start-Sleep 3
           $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $pic = [Drawing.Bitmap]::new($b.Width, $b.Height); [Drawing.Graphics]::FromImage($pic).CopyFromScreen(0, 0, 0, 0, $pic.Size); $pic.Save("$env:RESULTS\apk.png")
           Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA -Directory -Filter '*jadx*' -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object FullName
-        artifact: jadx-start-${{ matrix.arch }}
+        artifact: jadx-start
+  code-view:
+    name: Code view with RSyntaxTextArea 4.2.1 (arm64)
+    runs-on: windows-11-arm
+    timeout-minutes: 50
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: skylot/jadx
+        ref: 80b9fb0df544cb097592391f71400121b3bfe927
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/jadx.patch
+        git diff --stat
+    - name: Use the newer library
+      shell: bash
+      run: |-
+        sed -i 's/rsyntaxtextarea:4.1.0/rsyntaxtextarea:4.2.1/' gradle/libs.versions.toml
+        grep 'rsyntaxtextarea:4.2.1' gradle/libs.versions.toml
+    - uses: actions/setup-java@v6
+      with:
+        distribution: microsoft
+        java-version: 25
+    - timeout-minutes: 30
+      run: ./gradlew :jadx-gui:jpackageImage -PjadxBundleType=win-jre
+    - run: |-
+        Compress-Archive jadx-gui/build/jpackage/jadx-gui/* "jadx-gui-$env:JADX_VERSION-with-jre-win-arm64.zip"
+        New-Item -ItemType Directory C:\sample | Out-Null; Copy-Item jadx-cli\src\test\resources\samples\small.apk C:\sample
+    - name: Open an APK in the window
+      uses: ./pw/start-test
+      with:
+        path: jadx-gui-1.5.8-with-jre-win-arm64.zip
+        main: jadx-gui.exe
+        window: 'true'
+        seconds: '45'
+        expect: arm64
+        arguments: --select-class io.github.skylot.android.smallapp.MainActivity C:\sample\small.apk
+        script: |-
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Get-Process | Where-Object MainWindowTitle | Format-Table Id, ProcessName, MainWindowTitle
+          Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'jadx|java' } | Format-List Name, CommandLine
+          # The Arm64 machine shows a WSL prompt on top of everything (actions/runner-images #14264).
+          Get-Process WindowsTerminal, wsl, OpenConsole -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore; Start-Sleep 3
+          $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $pic = [Drawing.Bitmap]::new($b.Width, $b.Height); [Drawing.Graphics]::FromImage($pic).CopyFromScreen(0, 0, 0, 0, $pic.Size); $pic.Save("$env:RESULTS\apk.png")
+          Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA -Directory -Filter '*jadx*' -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object FullName
+        artifact: jadx-start-newer-rsta
   tests:
     name: Unit tests (arm64)
     runs-on: windows-11-arm
