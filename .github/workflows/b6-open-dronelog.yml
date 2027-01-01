@@ -34,22 +34,12 @@ jobs:
       working-directory: open-dronelog
       continue-on-error: true
       run: npm run tauri
-    - name: npm run tauri dev with his unchanged source (fails)
+    - name: npm run tauri build with his unchanged source (fails)
+      id: unchanged
       working-directory: open-dronelog
       continue-on-error: true
       timeout-minutes: 60
-      run: |-
-        $t = [Diagnostics.Stopwatch]::StartNew()
-        $p = Start-Process cmd '/c npm run tauri dev > dev.log 2>&1' -PassThru -WindowStyle Hidden
-        while (!$p.HasExited -and $t.Elapsed.TotalMinutes -lt 55) {
-          $tabs = try { Invoke-RestMethod http://127.0.0.1:9222/json -TimeoutSec 2 } catch { $null }
-          if ($tabs | Where-Object url -match 'localhost:1420') { "The window opened after $([math]::Round($t.Elapsed.TotalMinutes, 1)) minutes"; $ok = $true; break }
-          Start-Sleep 3
-        }
-        Get-Content dev.log | Select-Object -Last 40
-        taskkill /T /F /PID $p.Id; Stop-Process -Name open-dronelog -Force -ErrorAction SilentlyContinue
-        if (!$ok) { throw 'No window' }
-        exit 0
+      run: npm run tauri build
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         persist-credentials: false
@@ -59,35 +49,18 @@ jobs:
       run: |-
         Remove-Item -Recurse -Force src-tauri\target
         git apply --verbose --include=src-tauri/Cargo.lock ../pw/patches/open-dronelog.patch; git diff
-    - name: npm run tauri dev with the newer crate, until the window shows its page
-      working-directory: open-dronelog
-      timeout-minutes: 60
-      run: |-
-        $t = [Diagnostics.Stopwatch]::StartNew()
-        $p = Start-Process cmd '/c npm run tauri dev > dev.log 2>&1' -PassThru -WindowStyle Hidden
-        while (!$p.HasExited -and $t.Elapsed.TotalMinutes -lt 55) {
-          $tabs = try { Invoke-RestMethod http://127.0.0.1:9222/json -TimeoutSec 2 } catch { $null }
-          if ($tabs | Where-Object url -match 'localhost:1420') { "The window opened after $([math]::Round($t.Elapsed.TotalMinutes, 1)) minutes"; $ok = $true; break }
-          Start-Sleep 3
-        }
-        Get-Content dev.log | Select-Object -Last 40
-        taskkill /T /F /PID $p.Id; Stop-Process -Name open-dronelog -Force -ErrorAction SilentlyContinue
-        if (!$ok) { throw 'No window' }
-        exit 0
-    - name: Size on disk after the development build
-      run: |-
-        function Size($p) { if (Test-Path $p) { '{0:n1} GB  {1}' -f ((Get-ChildItem $p -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1GB), $p } }
-        Size open-dronelog\node_modules; Size open-dronelog\src-tauri\target; Size $HOME\.cargo; Size $HOME\.rustup
-        Remove-Item -Recurse -Force open-dronelog\src-tauri\target
-    - name: npm run tauri build, without extra settings
-      id: plain
+    - name: npm run tauri build with the newer crate, without extra settings
       working-directory: open-dronelog
       timeout-minutes: 60
       run: npm run tauri build
+    - name: Size on disk
+      run: |-
+        function Size($p) { if (Test-Path $p) { '{0:n1} GB  {1}' -f ((Get-ChildItem $p -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1GB), $p } }
+        Size open-dronelog\node_modules; Size open-dronelog\src-tauri\target; Size $HOME\.cargo; Size $HOME\.rustup
     - name: What it made
       if: always()
       run: |-
-        'Result of the build without extra settings: ${{ steps.plain.outcome }}'
+        'Result with his unchanged source: ${{ steps.unchanged.outcome }}'
         Get-ChildItem open-dronelog\src-tauri\target\release\bundle -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Length) $($_.Name)" }
         exit 0
   clang:

@@ -117,8 +117,10 @@ async function use(exe, logs) {
     const flights = await need(page, 'get_flights');
     for (const f of flights) console.log(JSON.stringify(f));
     const big = flights.sort((a, b) => (b.pointCount ?? b.point_count) - (a.pointCount ?? a.point_count))[0];
+    await page.js(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Flights').click()`);
+    await wait(1000);
     await page.js(`document.querySelector('[data-flight-id="${big.id}"]').click()`);
-    await until('charts of the flight', async () => (await page.js(`document.querySelectorAll('canvas').length`)) >= 2);
+    await until('map and charts of the flight, not the overview', async () => { const t = await page.text(); return !t.includes('Total Flights') && /altitude/i.test(t) && (await page.js(`document.querySelectorAll('canvas').length`)) >= 2; });
     await wait(6000);
     await page.picture('3-flight');
     console.log('Page:', (await page.text()).slice(0, 1500));
