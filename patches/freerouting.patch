@@ -1,8 +1,8 @@
 diff --git a/.github/workflows/create-release.yml b/.github/workflows/create-release.yml
-index 45d2ad1..5af3085 100644
+index 45d2ad1..d01201c 100644
 --- a/.github/workflows/create-release.yml
 +++ b/.github/workflows/create-release.yml
-@@ -190,6 +190,41 @@ jobs:
+@@ -190,6 +190,42 @@ jobs:
            path: './scripts/build/freerouting-${{ needs.setup-release.outputs.version }}-windows-x64.msi'
            retention-days: 1
  
@@ -20,7 +20,8 @@ index 45d2ad1..5af3085 100644
 +      - name: Set up JDK
 +        uses: actions/setup-java@v5
 +        with:
-+          distribution: 'temurin'
++          # Temurin 25 is not available for Windows ARM64.
++          distribution: 'microsoft'
 +          java-version: '25'
 +      - name: Setup Gradle
 +        uses: gradle/actions/setup-gradle@v5
@@ -44,7 +45,7 @@ index 45d2ad1..5af3085 100644
    build-macos-arm64:
      name: 'Build macOS ARM64 DMG'
      needs: [ setup-release ]
-@@ -528,11 +563,24 @@ jobs:
+@@ -528,11 +564,24 @@ jobs:
        - setup-release
        - build-jar
        - build-windows-x64
@@ -70,10 +71,10 @@ index 45d2ad1..5af3085 100644
      timeout-minutes: 30
      permissions:
 diff --git a/.github/workflows/create-snapshot.yml b/.github/workflows/create-snapshot.yml
-index cabcf13..c50aaf2 100644
+index cabcf13..891c0e7 100644
 --- a/.github/workflows/create-snapshot.yml
 +++ b/.github/workflows/create-snapshot.yml
-@@ -200,6 +200,43 @@ jobs:
+@@ -200,6 +200,44 @@ jobs:
            path: './scripts/build/freerouting-${{ needs.setup-snapshot.outputs.snapshot_version }}-windows-x64.msi'
            retention-days: 1
  
@@ -93,7 +94,8 @@ index cabcf13..c50aaf2 100644
 +      - name: Set up JDK
 +        uses: actions/setup-java@v5
 +        with:
-+          distribution: 'temurin'
++          # Temurin 25 is not available for Windows ARM64.
++          distribution: 'microsoft'
 +          java-version: '25'
 +      - name: Setup Gradle
 +        uses: gradle/actions/setup-gradle@v5
@@ -117,7 +119,7 @@ index cabcf13..c50aaf2 100644
    build-macos-arm64:
      needs: [ setup-snapshot ]
      runs-on: [ macos-15 ]
-@@ -454,11 +491,24 @@ jobs:
+@@ -454,11 +492,24 @@ jobs:
        - setup-snapshot
        - build-jar
        - build-windows-x64
@@ -142,7 +144,7 @@ index cabcf13..c50aaf2 100644
      runs-on: [ ubuntu-latest ]
      timeout-minutes: 30
      concurrency:
-@@ -522,6 +572,14 @@ jobs:
+@@ -522,6 +573,14 @@ jobs:
            release-tag: SNAPSHOT
            repo-token: ${{ secrets.GITHUB_TOKEN }}
  

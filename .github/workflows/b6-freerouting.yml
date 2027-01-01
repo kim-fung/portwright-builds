@@ -14,8 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - {arch: arm64, runner: windows-11-arm, machine: aarch64}
-        - {arch: x64, runner: windows-latest, machine: amd64}
+        - {arch: arm64, runner: windows-11-arm, machine: aarch64, jdk: microsoft}
+        - {arch: x64, runner: windows-latest, machine: amd64, jdk: temurin}
     defaults:
       run:
         shell: pwsh
@@ -41,7 +41,7 @@ jobs:
     - name: Set up JDK
       uses: actions/setup-java@v5
       with:
-        distribution: 'temurin'
+        distribution: ${{ matrix.jdk }}
         java-version: '25'
     - name: Build with Gradle
       timeout-minutes: 20
@@ -56,12 +56,6 @@ jobs:
         .\scripts\build\create-distribution-SNAPSHOT-windows-${{ matrix.arch }}.bat SNAPSHOT-20270101_000000
         Get-ChildItem scripts\build\*.msi | Format-Table Name, Length
         foreach ($v in $env:VERSION, 'SNAPSHOT-20270101_000000') { if (-not (Test-Path "scripts\build\freerouting-$v-windows-${{ matrix.arch }}.msi")) { throw "No MSI for $v" } }
-    - name: Inspect
-      if: ${{ !cancelled() }}
-      run: |-
-        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
-        python -m portwright inspect "scripts/build/freerouting-$env:VERSION-windows-${{ matrix.arch }}.msi"
-        exit 0
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: freerouting-${{ matrix.arch }}
@@ -91,6 +85,11 @@ jobs:
           $env:APP_PATH
           $env:APP_PATH > "$env:RUNNER_TEMP\app.txt"
         artifact: freerouting-start-${{ matrix.arch }}
+    - name: Inspect the installed app
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect (Split-Path (Get-Content "$env:RUNNER_TEMP\app.txt").Trim())
+        exit 0
     - name: Route two boards with the installed app
       timeout-minutes: 15
       run: |-
