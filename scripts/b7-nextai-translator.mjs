@@ -33,7 +33,7 @@ try {
   console.log(seen.join('\n'));
   if (!seen.some((s) => s.startsWith('POST /v1/chat/completions Bearer test-key') && s.includes('Hello world from Windows'))) throw new Error('The request looks wrong');
   for (const [lang, text] of [['en', 'Hello world. This is a test of the local voice on Windows.'], ['zh-Hans', '\u4f60\u597d\uff0c\u4e16\u754c\u3002\u8fd9\u662f\u4e00\u4e2a\u8bed\u97f3\u6d4b\u8bd5\u3002']]) {
-    for (const round of ['first time, with the model download', 'again']) {
+    for (const round of [lang === 'en' ? 'first time, with the download of the voice' : 'first time', 'again']) {
       const start = Date.now();
       const r = await page.invoke('synthesize_local_tts', { text, lang, rate: 1 });
       if (r.error) throw new Error(`${lang}: ${JSON.stringify(r.error)}`);

@@ -209,6 +209,17 @@ jobs:
         New-Item $key -Force | Out-Null; Set-ItemProperty $key '*' $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
         $folder = New-Item -ItemType Directory -Force "$env:APPDATA\xyz.yetone.apps.openai-translator"
         '{"provider":"OpenAI","apiKeys":"test-key","apiURL":"http://127.0.0.1:3999","apiURLPath":"/v1/chat/completions","apiModel":"test-model","languageDetectionEngine":"local","defaultTargetLanguage":"fr","i18n":"en","disableCollectingStatistics":true}' | Set-Content "$folder\config.json"
+    - name: Chinese voice
+      # The app refuses its own download of this voice, on x64 too (wrong checksum), so the test puts it in place.
+      shell: bash
+      run: |-
+        for host in https://release.yansu.app/sherpa/tts https://model-assets.yansu.app/sherpa/tts https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models; do
+          echo "$host: $(curl -sL --max-time 300 -o voice.tar.bz2 -w '%{http_code} %{size_download} bytes' $host/vits-melo-tts-zh_en.tar.bz2) $(sha256sum voice.tar.bz2 | cut -c1-64)"
+        done
+        grep -A3 '^const MELO_SHA256' <(curl -s https://raw.githubusercontent.com/nextai-translator/nextai-translator/bced32a5937fed6d5b3d21c32c595e4b14c1d996/src-tauri/src/tts.rs)
+        mkdir -p "$APPDATA/xyz.yetone.apps.openai-translator/tts"
+        "$SYSTEMROOT/System32/tar.exe" -xf voice.tar.bz2 -C "$APPDATA/xyz.yetone.apps.openai-translator/tts"
+        ls "$APPDATA/xyz.yetone.apps.openai-translator/tts/vits-melo-tts-zh_en"
     - name: Install the released x64 version, then Arm64 over it
       id: over
       if: matrix.over
