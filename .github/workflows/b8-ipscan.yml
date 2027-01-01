@@ -14,8 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - {arch: arm64, os: windows-11-arm, java: aarch64, suffix: -winArm64, exe: winArm64, machine: AA64}
-        - {arch: x64, os: windows-2022, java: x64, suffix: '', exe: win, machine: '8664'}
+        - {arch: arm64, os: windows-11-arm, java: aarch64, version: '21', suffix: -winArm64, exe: winArm64, machine: AA64}
+        - {arch: x64, os: windows-2022, java: x64, version: '25', suffix: '', exe: win, machine: '8664'}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -43,7 +43,7 @@ jobs:
     - name: Set up JDK
       uses: actions/setup-java@v6
       with:
-        java-version: '25'
+        java-version: ${{ matrix.version }}
         distribution: liberica
         architecture: ${{ matrix.java }}
     - name: Test and build
@@ -131,11 +131,28 @@ jobs:
         }
         # The name of the machine and its address are different on every run
         (Get-Content C:\out\own.csv -Raw).Replace($own, 'OWN') -replace '(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}', 'MAC' > C:\out\own-clean.csv; Get-Content C:\out\own-clean.csv
-    - name: Read the window like a screen reader
+    - name: Save and open results with the dialogs, read the window
+      timeout-minutes: 10
+      env:
+        RESULTS: C:\out\window
       run: |-
-        $app = (Get-Content $env:APP).Trim()
-        & .\pw\scripts\b8-read-window.ps1 -Path "$app\ipscan.exe" -Process javaw
+        . .\pw\scripts\b8-java-desktop.ps1
+        $app = (Get-Content $env:APP).Trim(); Get-Content "$app\jre\release"
+        # No window with statistics after a scan
+        [Microsoft.Win32.Registry]::SetValue('HKEY_CURRENT_USER\Software\JavaSoft\Prefs\ipscan', 'show/Scan/Stats', 'false')
+        [Microsoft.Win32.Registry]::SetValue('HKEY_CURRENT_USER\Software\JavaSoft\Prefs\ipscan', 'first/Run', 'false')
+        Test-Session 'Scan, save and open with the dialogs of Windows' {
+          Start-App "$app\ipscan.exe" javaw -Arguments '-f:range 127.0.0.1 127.0.0.5 -s'; Start-Sleep 15; Save-Picture 'scanned'; Read-Windows 5
+          Send-ToApp '^s'; Use-Dialog C:\out\saved.txt 'Export'
+          Send-ToApp '^o'; Use-Dialog C:\out\saved.txt 'Load'; Save-Picture 'opened'; Read-Windows 2
+          Send-ToApp '^s'; Use-Dialog C:\out\saved-again.txt 'Export'
+          $a, $b = 'saved', 'saved-again' | ForEach-Object { ,@(Get-Content "C:\out\$_.txt" | Where-Object { $_ -match '^127' }) }
+          $a; if ($a.Count -ne 5 -or (Compare-Object $a $b)) { $b; throw 'The opened results are different' }; 'The opened results are the same as the saved ones'
+          Close-App
+        }
+        Show-Sessions
     - uses: actions/upload-artifact@v7
+      if: always()
       with:
         name: ipscan-scans-${{ matrix.arch }}
         path: C:\out

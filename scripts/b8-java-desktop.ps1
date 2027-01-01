@@ -60,7 +60,7 @@ function Test-App {
   }
   if ($App.HasExited) { throw "The app ended, exit code $($App.ExitCode), without a log of Java" }
 }
-function Get-Dialogs { @([Wins]::Of($App.Id) | Where-Object { $_ -ne $Main -and [Wins]::Class($_) -match '^(SunAwtDialog|#32770|GlassWndClass.*)$' -and [Wins]::Title($_) }) }
+function Get-Dialogs { @([Wins]::Of($App.Id) | Where-Object { $_ -ne $Main -and [Wins]::Class($_) -match '^(SunAwtDialog|#32770|SWT_Window0|GlassWndClass.*)$' -and [Wins]::Title($_) }) }
 function Read-Window([IntPtr]$Window) {
   $root = [Windows.Automation.AutomationElement]::FromHandle($Window)
   $all = $root.FindAll([Windows.Automation.TreeScope]::Subtree, [Windows.Automation.Condition]::TrueCondition)
