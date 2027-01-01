@@ -283,10 +283,15 @@ jobs:
           $shell = New-Object -ComObject WScript.Shell
           Close-Wsl
           # The first article in the list.
-          [void][Win.Input]::SetCursorPos(560, 159); Start-Sleep -Milliseconds 300
-          [Win.Input]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [Win.Input]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
-          Start-Sleep 8
-          Close-Wsl
+          foreach ($try in 1..3) {
+            [void][Win.Input]::SetCursorPos(560, 159); Start-Sleep -Milliseconds 300
+            [Win.Input]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [Win.Input]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+            Start-Sleep 8
+            Close-Wsl
+            # A notification can take the click.
+            if ((python "$env:GITHUB_WORKSPACE\pw-tools\scripts\rssguard_feeds.py" check) -match 'article opened: True') { break }
+          }
+          "Clicks on the article: $try"
           Save-Screen article
           $shell.SendKeys('^k'); Start-Sleep -Milliseconds 300
           $shell.SendKeys('a'); Start-Sleep -Milliseconds 300
