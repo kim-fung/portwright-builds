@@ -108,6 +108,7 @@ jobs:
       matrix:
         include:
         - { os: windows-11-arm, file: Setup, arch: arm64, upgrade: 'false', name: arm64-setup }
+        - { os: windows-11-arm, file: Setup, arch: arm64, upgrade: 'false', legacy: 'true', name: arm64-setup-legacy-bluetooth }
         - { os: windows-11-arm, file: Setup, arch: arm64, upgrade: 'true', name: arm64-over-x64 }
         - { os: windows-11-arm, file: Portable, arch: arm64, upgrade: 'false', name: arm64-portable }
         - { os: windows-latest, file: x64, arch: x64, upgrade: 'false', name: released-x64 }
@@ -129,15 +130,28 @@ jobs:
       run: |-
         Invoke-WebRequest https://github.com/timschneeb/GalaxyBudsClient/releases/download/6.0.0/GalaxyBudsClient_Windows_64bit_Setup.exe -OutFile build/GalaxyBudsClient_x64.exe
         if ('${{ matrix.upgrade }}' -eq 'true') { $p = Start-Process build/GalaxyBudsClient_x64.exe '/S' -Wait -PassThru; "Exit code $($p.ExitCode)"; Get-ChildItem 'C:\Program Files (x86)\Galaxy Buds Manager' | Format-Table Name, Length }
+    - name: Use the older Bluetooth mode
+      if: matrix.legacy == 'true'
+      shell: pwsh
+      run: |-
+        New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\GalaxyBudsClient" | Out-Null
+        '{"useBluetoothWinRt": false}' | Set-Content "$env:LOCALAPPDATA\GalaxyBudsClient\settings.json"
     - uses: ./pw/start-test
       with:
         path: build/GalaxyBudsClient*_${{ matrix.file }}.exe
         main: ${{ matrix.file == 'Portable' && 'GalaxyBudsClient_Windows_arm64_Portable.exe' || 'Galaxy Buds Client.exe' }}
         window: 'true'
-        seconds: '60'
+        seconds: '90'
         expect: ${{ matrix.arch }}
         script: |-
-          Start-Sleep 20
-          Get-ChildItem "$env:APPDATA\GalaxyBudsClient", "$env:LOCALAPPDATA\GalaxyBudsClient" -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName; if ($_.Extension -in '.log', '.txt') { Get-Content $_ -Tail 60 } }
+          Start-Sleep 60
+          $p = Get-Process -Id $env:APP_PROCESS_ID; "After a minute: window '$($p.MainWindowTitle)', handle $($p.MainWindowHandle), $($p.Threads.Count) threads"
+          if ($p.MainWindowHandle -eq 0) { throw 'The window is gone' }
+          Get-ChildItem "$env:LOCALAPPDATA\GalaxyBudsClient" -Recurse -File | ForEach-Object { $_.FullName; if ($_.Extension -in '.log', '.json', '.txt') { Get-Content $_ -Tail 60 } }
+          function Machine($file) { $b = [IO.File]::ReadAllBytes($file); '{0:X4}' -f [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4) }
+          "App: $(Machine $env:APP_PATH)"
+          $modules = @($p.Modules); "$($modules.Count) modules"
+          foreach ($m in $modules | Where-Object { $_.ModuleName -match 'blue|bth|irprops|ws2_32|skia|harfbuzz|sqlite|glesv2|angle|Devices\.Enum|InTheHand|WindowsRT' }) { '{0} {1}' -f (Machine $m.FileName), $m.FileName }
+          Get-PnpDevice -Class Bluetooth -ErrorAction SilentlyContinue | Format-Table Status, FriendlyName
           Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue | Where-Object DisplayName -like 'Galaxy Buds*' | Format-Table DisplayName, DisplayVersion
         artifact: galaxybudsclient-${{ matrix.name }}
