@@ -1,0 +1,112 @@
+diff --git a/.github/workflows/nightly.yml b/.github/workflows/nightly.yml
+index 419ace7..b25d377 100644
+--- a/.github/workflows/nightly.yml
++++ b/.github/workflows/nightly.yml
+@@ -188,6 +188,21 @@ jobs:
+           clang-cl --version
+           cargo wix --nocapture --output target/release/neovide.msi --package neovide
+ 
++      - name: Build (Windows Arm64)
++        id: windows_arm64
++        if: matrix.os == 'windows-latest'
++        # The other files are released without it if this fails
++        continue-on-error: true
++        timeout-minutes: 60
++        env:
++          RUSTFLAGS: "-Ctarget-feature=+crt-static"
++          LLVM_HOME: ${{ env.LLVM_PATH }}
++          LIBCLANG_PATH: ${{ env.LLVM_PATH }}/bin
++        run: |
++          rustup target add aarch64-pc-windows-msvc
++          cargo wix --nocapture --target aarch64-pc-windows-msvc --output target/release/neovide-aarch64.msi --package neovide
++          pwsh -Command 'Compress-Archive -Path "$env:GITHUB_WORKSPACE/target/aarch64-pc-windows-msvc/release/neovide.exe" -DestinationPath "$env:GITHUB_WORKSPACE/target/release/neovide-windows-aarch64.zip" -Force'
++
+       - name: Build (macOS)
+         if: matrix.os == 'macos-latest'
+         run: |
+@@ -426,6 +441,30 @@ jobs:
+           asset_name: ${{ env.ARTIFACT_NAME_WINDOWS_ZIP }}
+           asset_content_type: application/octet-stream
+ 
++      - if: steps.windows_arm64.outcome == 'success'
++        name: Upload Release Asset (Windows Arm64 MSI)
++        uses: actions/upload-release-asset@v1
++        continue-on-error: true
++        env:
++          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
++        with:
++          upload_url: ${{ needs.create_release.outputs.upload_url }}
++          asset_path: target/release/neovide-aarch64.msi
++          asset_name: neovide-aarch64.msi
++          asset_content_type: application/octet-stream
++
++      - if: steps.windows_arm64.outcome == 'success'
++        name: Upload Release Asset (Windows Arm64 Zip)
++        uses: actions/upload-release-asset@v1
++        continue-on-error: true
++        env:
++          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
++        with:
++          upload_url: ${{ needs.create_release.outputs.upload_url }}
++          asset_path: target/release/neovide-windows-aarch64.zip
++          asset_name: neovide-windows-aarch64.zip
++          asset_content_type: application/octet-stream
++
+   publish_release:
+     name: Publish Release
+     needs: [check_current_nightly, create_release, build_and_upload]
+diff --git a/.github/workflows/release-draft.yml b/.github/workflows/release-draft.yml
+index 959ed1a..2dfb9d8 100644
+--- a/.github/workflows/release-draft.yml
++++ b/.github/workflows/release-draft.yml
+@@ -213,6 +213,21 @@ jobs:
+           clang-cl --version
+           cargo wix --nocapture --output target/release/neovide.msi --package neovide
+ 
++      - name: Build (Windows Arm64)
++        id: windows_arm64
++        if: matrix.os == 'windows-latest'
++        # The other files are released without it if this fails
++        continue-on-error: true
++        timeout-minutes: 60
++        env:
++          RUSTFLAGS: "-Ctarget-feature=+crt-static"
++          LLVM_HOME: ${{ env.LLVM_PATH }}
++          LIBCLANG_PATH: ${{ env.LLVM_PATH }}/bin
++        run: |
++          rustup target add aarch64-pc-windows-msvc
++          cargo wix --nocapture --target aarch64-pc-windows-msvc --output target/release/neovide-aarch64.msi --package neovide
++          pwsh -Command 'Compress-Archive -Path "$env:GITHUB_WORKSPACE/target/aarch64-pc-windows-msvc/release/neovide.exe" -DestinationPath "$env:GITHUB_WORKSPACE/target/release/neovide-windows-aarch64.zip" -Force'
++
+       - name: Build (macOS)
+         if: matrix.os == 'macos-latest'
+         run: |
+@@ -386,6 +401,16 @@ jobs:
+             target/release/neovide-windows-x86_64.zip
+           retention-days: 7
+ 
++      - name: Upload Windows Arm64 release artifacts
++        if: steps.windows_arm64.outcome == 'success'
++        uses: actions/upload-artifact@v4
++        with:
++          name: release-draft-windows-aarch64
++          path: |
++            target/release/neovide-aarch64.msi
++            target/release/neovide-windows-aarch64.zip
++          retention-days: 7
++
+       - name: Stage macOS release artifacts
+         if: matrix.os == 'macos-latest'
+         run: |
+diff --git a/website/docs/maintainer-cookbook.md b/website/docs/maintainer-cookbook.md
+index 77cbd8e..9a15c8c 100644
+--- a/website/docs/maintainer-cookbook.md
++++ b/website/docs/maintainer-cookbook.md
+@@ -121,6 +121,7 @@ anything.
+ 
+     - `neovide.msi`
+     - `neovide-windows-x86_64.zip`
++    - `neovide-aarch64.msi` and `neovide-windows-aarch64.zip` (missing if the Arm64 build failed)
+     - `neovide.AppImage`
+     - `neovide.AppImage.zsync`
+     - `neovide-linux-x86_64.tar.gz`

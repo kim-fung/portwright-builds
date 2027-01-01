@@ -1,0 +1,155 @@
+# Builds Neovide's Windows files with the steps of its own release workflow, from a pinned commit with the change in patches/, then installs them and edits a file with them on a Windows Arm64 machine. Publishes nothing.
+name: Neovide on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-neovide.yml
+permissions:
+  contents: read
+env:
+  REF: 06b453d2d0c464538e3fde14ffae00258b68f5c0
+jobs:
+  build:
+    name: Build with the Windows steps of release-draft.yml
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: neovide/neovide
+        ref: ${{ env.REF }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw-tools/patches/neovide.patch
+        git diff --stat
+        python -m pip install -q pyyaml
+        rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+    - uses: cargo-bins/cargo-binstall@dbda4874bf82bf1d680eaa76cd0b0887b6a38a6d
+    - uses: seanmiddleditch/gha-setup-ninja@3b1f8f94a2f8254bd26914c4ab9474d4f0015f67
+    - uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
+      with:
+        version: "22.1.8"
+        directory: ${{ runner.temp }}/llvm-22.1.8
+        force-url: https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/LLVM-22.1.8-win64.exe
+    - name: Build
+      run: python pw-tools/scripts/b8-neovide-steps.py .github/workflows/release-draft.yml build "Setup github long path support (Windows)" "Install dependencies (Windows)" "Build (Windows)" "Build (Windows Arm64)" "Prepare Artifacts (Windows)"
+    - name: The same build step in nightly.yml
+      shell: bash
+      run: |-
+        python - <<'END'
+        import yaml
+        a, b = ({s.get('name'): s for s in yaml.safe_load(open(f'.github/workflows/{f}.yml', encoding='utf-8'))['jobs'][j]['steps']}['Build (Windows Arm64)'] for f, j in (('release-draft', 'build'), ('nightly', 'build_and_upload')))
+        assert a == b
+        print('nightly.yml and release-draft.yml have the same Arm64 step')
+        END
+    - name: An installer with a higher version, to test the change from x64
+      shell: bash
+      run: |-
+        cargo wix --no-build --nocapture --target aarch64-pc-windows-msvc --install-version 0.17.8 --output target/release/test-only-next-aarch64.msi --package neovide
+        ls -l target/release/*.msi target/release/*.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: neovide-files
+        path: |
+          target/release/*.msi
+          target/release/*.zip
+        retention-days: 5
+        if-no-files-found: error
+  use:
+    name: Use it (${{ matrix.name }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { name: Arm64, os: windows-11-arm, file: aarch64, expect: arm64 }
+        - { name: released x64 version on Arm64, os: windows-11-arm, file: released, expect: x64 }
+        - { name: x64, os: windows-latest, file: x86_64, expect: x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: neovide-files
+        path: files
+    - name: Get Neovim, and Mesa for the test
+      shell: pwsh
+      env:
+        ARM: ${{ matrix.os == 'windows-11-arm' }}
+      run: |-
+        $ErrorActionPreference='Stop'
+        function Get-File($url,$hash,$to){ Invoke-WebRequest $url -OutFile $to; if((Get-FileHash $to).Hash -ne $hash){ throw "Wrong checksum: $url" } }
+        $arm=$env:ARM -eq 'true'
+        if($arm){ Get-File 'https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-win-arm64.zip' '51a78c5ea1efeeb1b2a4c2251f5816dbe59c69aac2579c383e68fe7cc5c20de8' nvim.zip }
+        else { Get-File 'https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-win64.zip' '9d740f043722c2c400d36d8ca3fd2e56b8b4438c2dc52e4070111a91194537b8' nvim.zip }
+        Expand-Archive nvim.zip nvim
+        "$((Get-Item nvim\*\bin).FullName)" >> $env:GITHUB_PATH
+        Get-File 'https://github.com/neovide/neovide/releases/download/0.17.7/neovide-windows-x86_64.zip' '8197e69de0f667faad6fc56b18458bed2175e9217a8e88bd6551b170102fc615' files\neovide-windows-released.zip
+        Expand-Archive files\neovide-windows-${{ matrix.file }}.zip app; Expand-Archive files\neovide-windows-${{ matrix.file }}.zip plain
+        # GitHub's machines have no graphics driver. For the test only, put Mesa's software OpenGL next to the app.
+        $app64='${{ matrix.expect }}' -eq 'x64'
+        if($app64){ Get-File 'https://github.com/mmozeiko/build-mesa/releases/download/26.3.3/mesa-llvmpipe-x64-26.3.3.7z' '4c4480b7378bc82658dcc7c78a8e0a2cff74490f7738e06771678b3f897fae47' mesa.7z }
+        else { Get-File 'https://github.com/mmozeiko/build-mesa/releases/download/26.3.3/mesa-llvmpipe-arm64-26.3.3.7z' '90145336fa754b454938318b8f2d9f58cc121ec7f27eed25eb4da387bad26ca8' mesa.7z }
+        7z x mesa.7z -omesa | Out-Null
+        Get-ChildItem mesa -Recurse -File -Filter *.dll | ForEach-Object { $_.Name; Copy-Item $_ app }
+        Set-Content "$env:RUNNER_TEMP\hello.lua" "print('hello from Neovide')`nlocal t = { 1, 2, 3 }"
+        $dump = 'import sys,re;d=open(sys.argv[1],"rb").read();print(sorted({m.decode() for m in re.findall(rb"(?i)(?:vcruntime|msvcp|api-ms-win-crt|ucrtbase|opengl32|d3d12|dxgi)[\w-]*\.dll",d)}))'
+        python -c $dump plain\neovide.exe
+    - name: What happens without a graphics driver
+      shell: pwsh
+      run: |-
+        nvim --version | Select-Object -First 3
+        plain\neovide.exe --version | Out-String
+        foreach($mode in '','--opengl'){
+          "== plain start $mode"
+          $a=@($mode,'--','--clean') | Where-Object { $_ }
+          $p=Start-Process "$PWD\plain\neovide.exe" -ArgumentList $a -PassThru -RedirectStandardError err.txt -RedirectStandardOutput out.txt
+          Start-Sleep 12
+          if($p.HasExited){ "ended with code $($p.ExitCode)" } else { $p.Refresh(); "still running, window: '$($p.MainWindowTitle)'" ; Stop-Process -Id $p.Id -Force; Get-Process nvim -ErrorAction SilentlyContinue | Stop-Process -Force }
+          Get-Content err.txt,out.txt | Select-Object -First 25
+        }
+        exit 0
+    - uses: ./start-test
+      with:
+        path: app
+        main: neovide.exe
+        arguments: --opengl ${{ runner.temp }}\hello.lua -- --clean --listen \\.\pipe\neovide-test
+        window: 'true'
+        expect: ${{ matrix.expect }}
+        seconds: '25'
+        script: ./scripts/b8-neovide-use.ps1
+        artifact: neovide-${{ matrix.file }}-start
+    - name: Installers
+      if: matrix.name == 'Arm64'
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'
+        $exe="$env:ProgramFiles\Neovide\neovide.exe"
+        function Arch($p){ $b=[IO.File]::ReadAllBytes($p); '{0:x4}' -f [BitConverter]::ToUInt16($b,[BitConverter]::ToInt32($b,0x3c)+4) }
+        function Install($msi){ $p=Start-Process msiexec -ArgumentList '/i',"`"$((Resolve-Path $msi).Path)`"",'/qn','/norestart','/l*v','msi.log' -Wait -PassThru; "$msi : exit $($p.ExitCode)"; if($p.ExitCode){ Get-Content msi.log -Tail 40; exit 1 } }
+        function Show { "  neovide.exe is $(Arch $exe) (aa64 = Arm64, 8664 = x64), $(& $exe --version | Out-String)".Trim(); Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall,HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall | Get-ItemProperty | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'Neovide' } | ForEach-Object { "  installed: $($_.DisplayName) $($_.DisplayVersion) $($_.PSChildName)" } }
+        function Remove { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall | Get-ItemProperty | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'Neovide' } | ForEach-Object { Start-Process msiexec -ArgumentList '/x',$_.PSChildName,'/qn','/norestart' -Wait }; "  removed, file left: $(Test-Path $exe)" }
+        Invoke-WebRequest https://github.com/neovide/neovide/releases/download/0.17.7/neovide.msi -OutFile released.msi
+        if((Get-FileHash released.msi).Hash -ne '4fe77fd838bc7870e7e2eaa0a970b02863414a79cca3ba3c118c66c8ef7338f0'){ throw 'Wrong checksum' }
+        '== Arm64 installer alone'; Install files\neovide-aarch64.msi; Show; if((Arch $exe) -ne 'aa64'){ throw 'not Arm64' }; Remove
+        '== released x64, then a newer Arm64 version'; Install released.msi; Show; Install files\test-only-next-aarch64.msi; Show; if((Arch $exe) -ne 'aa64'){ throw 'not Arm64' }; Remove
+        '== released x64, then Arm64 of the same version'; Install released.msi; Install files\neovide-aarch64.msi; Show; Remove
+    - name: Inspect
+      if: matrix.name == 'Arm64'
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect files/neovide-windows-aarch64.zip
+        python -m portwright inspect files/neovide-aarch64.msi
+        exit 0
