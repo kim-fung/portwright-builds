@@ -1,0 +1,2180 @@
+diff --git a/.github/win32/installer-win64.nsi b/.github/win32/installer-win64.nsi
+index 1053649..ef290c7 100644
+--- a/.github/win32/installer-win64.nsi
++++ b/.github/win32/installer-win64.nsi
+@@ -1,274 +1,277 @@
+-#--------------------------------
+-# Includes
+-
+-  !include "MUI2.nsh"
+-  !include "LogicLib.nsh"
+-  !include "FileFunc.nsh"
+-  !include "WinVer.nsh"
+-  !include "x64.nsh"
+-
+-#--------------------------------
+-# Custom defines
+-  !define MUI_ICON ${ICON_FILE}
+-  !ifndef VERSION_NUMERIC
+-    !error "VERSION_NUMERIC must contain the numeric project version"
+-  !endif
+-  !searchparse ${VERSION_NUMERIC} "" VERSIONMAJOR "." VERSIONMINOR "." VERSIONPATCH
+-  !define VERSIONBUILD "0"
+-
+-  !define NAME "Open ModScan ${VERSIONMAJOR}"
+-  !define PUBLISHER "Alexandr Ananev"
+-  !define APPFILE "omodscan.exe"
+-  !define ICOFILE "omodscan.exe"
+-  !define PACKAGENAME "omodscan_${VERSION}_x64"
+-  !define SLUG "${NAME} v${VERSION}"
+-  !define UPDATEURL "https://github.com/sanny32/OpenModScan/releases"
+-
+-  !define MUI_WELCOMEFINISHPAGE_BITMAP "${WELCOMEFINISHPAGE_BITMAP}"
+-  !define MUI_FINISHPAGE_TEXT "${NAME} v${VERSION} has been installed on your computer."
+-  !define MUI_FINISHPAGE_RUN
+-  !define MUI_FINISHPAGE_RUN_FUNCTION LaunchWithProfile
+-  !define MUI_FINISHPAGE_RUN_TEXT "Launch ${NAME}"
+-  !define MUI_FINISHPAGE_RUN_CHECKED
+-
+-Function LaunchWithProfile
+-  StrCpy $0 "$INSTDIR\${APPFILE}"
+-  ${GetFileName} "$0" $1
+-  ${GetBaseName} $1 $2
+-  StrCpy $3 "$2.ini"
+-  StrCpy $4 "$LOCALAPPDATA\${NAME}"
+-  StrCpy $5 "$4\$3"
+-  Exec '"$0" --profile "$5"'
+-  Sleep 300
+-FunctionEnd
+-
+-
+-  !searchparse /file ${LICENSE_FILE} "Copyright " COPYRIGHT
+-
+-#--------------------------------
+-# Variables
+-
+-  Var RebootRequired
+-
+-#--------------------------------
+-# General
+-
+-  Name "${NAME} v${VERSION}"
+-  OutFile "${OUTPUT_FILE}"
+-  InstallDir "$PROGRAMFILES64\${NAME}"
+-  RequestExecutionLevel admin
+-  ManifestDPIAware true
+-  SetCompressor /SOLID lzma
+-  SetCompressorDictSize 64
+-  VIProductVersion "${VERSIONMAJOR}.${VERSIONMINOR}.${VERSIONPATCH}.${VERSIONBUILD}"
+-  VIFileVersion    "${VERSIONMAJOR}.${VERSIONMINOR}.${VERSIONPATCH}.${VERSIONBUILD}"
+-  VIAddVersionKey /LANG=0 "ProductVersion"   "${VERSION}"
+-  VIAddVersionKey /LANG=0 "FileVersion"      "${VERSION}"
+-  VIAddVersionKey /LANG=0 "ProductName"      "${NAME}"
+-  VIAddVersionKey /LANG=0 "FileDescription"  "${NAME}"
+-  VIAddVersionKey /LANG=0 "LegalCopyright"   "Copyright (c) ${COPYRIGHT}"
+-
+-#--------------------------------
+-# Windows Version Check Function
+-
+-Function ShowVersionError
+-  Exch $0
+-  MessageBox MB_ICONSTOP|MB_OK \
+-    "This application requires Windows $0 or newer.$\r$\n$\r$\n\
+-    Your operating system is not supported.$\r$\n\
+-    Installation cannot continue."
+-  Pop $0
+-  Quit
+-FunctionEnd
+-
+-Function CheckWindowsVersion
+-  Exch $0
+-
+-   ${IfNot} ${RunningX64}
+-    MessageBox MB_ICONSTOP|MB_OK \
+-      "This application requires 64-bit version of Windows.$\r$\n$\r$\n\
+-      Your operating system (32-bit) is not supported.$\r$\n\
+-      Installation cannot continue."
+-    Quit
+-  ${EndIf}
+-  
+-  ${If} $0 == "10"
+-    ${IfNot} ${AtLeastWin10}
+-      Push "10"
+-      Call ShowVersionError
+-    ${EndIf}
+-  ${ElseIf} $0 == "8"
+-    ${IfNot} ${AtLeastWin8}
+-      Push "8"
+-      Call ShowVersionError
+-    ${EndIf}
+-  ${ElseIf} $0 == "8.1"
+-    ${IfNot} ${AtLeastWin8.1}
+-      Push "8.1"
+-      Call ShowVersionError
+-    ${EndIf}
+-  ${ElseIf} $0 == "7"
+-    ${IfNot} ${AtLeastWin7}
+-      Push "7"
+-      Call ShowVersionError
+-    ${EndIf}
+-  ${ElseIf} $0 == "11"
+-    ${IfNot} ${AtLeastWin10}
+-      Push "10"
+-      Call ShowVersionError
+-    ${EndIf}
+-  ${EndIf}
+-  
+-  Pop $0
+-FunctionEnd
+-
+-Function .onInit
+-  Push ${MIN_WINDOWS_VERSION}
+-  Call CheckWindowsVersion
+-FunctionEnd
+-
+-#--------------------------------
+-# Pages
+-  
+-  # Installer pages
+-  !insertmacro MUI_PAGE_WELCOME
+-  !insertmacro MUI_PAGE_LICENSE ${LICENSE_FILE}
+-  !insertmacro MUI_PAGE_DIRECTORY
+-  !insertmacro MUI_PAGE_INSTFILES
+-  !insertmacro MUI_PAGE_FINISH
+-
+-  # Uninstaller pages
+-  !insertmacro MUI_UNPAGE_CONFIRM
+-  !insertmacro MUI_UNPAGE_INSTFILES
+-  
+-  # Set UI language
+-  !insertmacro MUI_LANGUAGE "English"
+-
+-#-------------------------------- 
+-# Installer Sections
+-
+-  Section
+-    SetOutPath $INSTDIR
+-    File /r "${BUILD_PATH}\*"
+-    WriteUninstaller $INSTDIR\uninstall.exe
+-  SectionEnd
+-
+-  Section "Write Registry Information"
+-    # Registry information for add/remove programs
+-    WriteRegStr HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "DisplayName" "${NAME}"
+-    WriteRegStr HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "UninstallString" "$\"$INSTDIR\uninstall.exe$\""
+-    WriteRegStr HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "QuietUninstallString" "$\"$INSTDIR\uninstall.exe$\" /S"
+-    WriteRegStr HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "InstallLocation" "$\"$INSTDIR$\""
+-    WriteRegStr HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "DisplayIcon" "$\"$INSTDIR\${ICOFILE}$\""
+-    WriteRegStr HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "Publisher" "${PUBLISHER}"
+-    WriteRegStr HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "URLUpdateInfo" "${UPDATEURL}"
+-    WriteRegStr HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "DisplayVersion" "${VERSION}"
+-    WriteRegDWORD HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "VersionMajor" ${VERSIONMAJOR}
+-    WriteRegDWORD HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "VersionMinor" ${VERSIONMINOR}
+-    # There is no option for modifying or repairing the install
+-    WriteRegDWORD HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "NoModify" 1
+-    WriteRegDWORD HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "NoRepair" 1
+-    # Set the estimated eize so Add/Remove Programs can accurately report the size
+-    ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
+-    IntFmt $0 "0x%08X" $0
+-	  WriteRegDWORD HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "EstimatedSize" "$0"
+-  SectionEnd
+-
+-Section "Visual Studio Runtime"
+-    SetOutPath "$INSTDIR"
+-    ExecWait '"$INSTDIR\vc_redist.x64.exe" /install /quiet /norestart' $0
+-
+-    ; 3010 = reboot required
+-    ${If} $0 == 3010
+-        StrCpy $RebootRequired "1"
+-    ${EndIf}
+-SectionEnd
+-
+-#--------------------------------
+-# Section - Shortcut
+-
+-  Section "Desktop Shortcut" DeskShort
+-      CreateShortCut "$DESKTOP\${NAME}.lnk" "$INSTDIR\${APPFILE}" "" "$INSTDIR\${ICOFILE}"
+-  SectionEnd
+-
+-  Section "Start Menu"
+-      CreateDirectory "$SMPROGRAMS\${NAME}"
+-	    CreateShortCut "$SMPROGRAMS\${NAME}\${NAME}.lnk" "$INSTDIR\${APPFILE}" "" "$INSTDIR\${ICOFILE}"
+-  SectionEnd
+-#--------------------------------
+-
+-#--------------------------------
+-# Post-install section: ask about reboot only once
+-Section -Post
+-    ; Check if VC Redist indicated reboot is required
+-    ${If} $RebootRequired == "1"
+-        MessageBox MB_ICONEXCLAMATION|MB_YESNO \
+-            "A system restart is required to complete the installation.$\r$\nRestart now?" \
+-            IDYES DoReboot
+-
+-        ; If user clicked "No", continue silently
+-        Goto EndPost
+-
+-        DoReboot:
+-            Reboot
+-    ${EndIf}
+-
+-    EndPost:
+-SectionEnd
+-
+-# Remove empty parent directories
+-
+-  Function un.RMDirUP
+-    !define RMDirUP '!insertmacro RMDirUPCall'
+-
+-    !macro RMDirUPCall _PATH
+-          push '${_PATH}'
+-          Call un.RMDirUP
+-    !macroend
+-
+-    # $0 - current folder
+-    ClearErrors
+-
+-    Exch $0
+-    # DetailPrint "ASDF - $0\.."
+-    RMDir "$0\.."
+-
+-    IfErrors Skip
+-    ${RMDirUP} "$0\.."
+-    Skip:
+-
+-    Pop $0
+-
+-  FunctionEnd
+-
+-#--------------------------------
+-# Section - Uninstaller
+-
+-Section "Uninstall"
+-  # Attempt to delete the exe directly
+-  ClearErrors
+-  Delete "$INSTDIR\${APPFILE}"
+-  IfErrors ProcessStillRunning ProcessNotFound
+-
+-ProcessStillRunning:
+-  MessageBox MB_ICONEXCLAMATION|MB_OK "The application is still running. Uninstallation cannot continue."
+-  Quit 
+-
+-ProcessNotFound:
+-  # Delete Shortcut
+-  Delete "$DESKTOP\${NAME}.lnk"
+-
+-# Delete Start Menu Folder
+-  RMDir /r "$SMPROGRAMS\${NAME}"
+-
+-  # Delete Uninstall
+-  Delete "$INSTDIR\uninstall.exe"
+-
+-  # Delete Folder
+-  RMDir /r "$INSTDIR"
+-  ${RMDirUP} "$INSTDIR"
+-
+-  # Remove uninstaller information from the registry
+-	DeleteRegKey HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}"
+-  DeleteRegKey HKCU64 "Software\${NAME}"
++#--------------------------------
++# Includes
++
++  !include "MUI2.nsh"
++  !include "LogicLib.nsh"
++  !include "FileFunc.nsh"
++  !include "WinVer.nsh"
++  !include "x64.nsh"
++
++#--------------------------------
++# Custom defines
++  !define MUI_ICON ${ICON_FILE}
++  !ifndef VERSION_NUMERIC
++    !error "VERSION_NUMERIC must contain the numeric project version"
++  !endif
++  !ifndef ARCH
++    !define ARCH "x64"
++  !endif
++  !searchparse ${VERSION_NUMERIC} "" VERSIONMAJOR "." VERSIONMINOR "." VERSIONPATCH
++  !define VERSIONBUILD "0"
++
++  !define NAME "Open ModScan ${VERSIONMAJOR}"
++  !define PUBLISHER "Alexandr Ananev"
++  !define APPFILE "omodscan.exe"
++  !define ICOFILE "omodscan.exe"
++  !define PACKAGENAME "omodscan_${VERSION}_x64"
++  !define SLUG "${NAME} v${VERSION}"
++  !define UPDATEURL "https://github.com/sanny32/OpenModScan/releases"
++
++  !define MUI_WELCOMEFINISHPAGE_BITMAP "${WELCOMEFINISHPAGE_BITMAP}"
++  !define MUI_FINISHPAGE_TEXT "${NAME} v${VERSION} has been installed on your computer."
++  !define MUI_FINISHPAGE_RUN
++  !define MUI_FINISHPAGE_RUN_FUNCTION LaunchWithProfile
++  !define MUI_FINISHPAGE_RUN_TEXT "Launch ${NAME}"
++  !define MUI_FINISHPAGE_RUN_CHECKED
++
++Function LaunchWithProfile
++  StrCpy $0 "$INSTDIR\${APPFILE}"
++  ${GetFileName} "$0" $1
++  ${GetBaseName} $1 $2
++  StrCpy $3 "$2.ini"
++  StrCpy $4 "$LOCALAPPDATA\${NAME}"
++  StrCpy $5 "$4\$3"
++  Exec '"$0" --profile "$5"'
++  Sleep 300
++FunctionEnd
++
++
++  !searchparse /file ${LICENSE_FILE} "Copyright " COPYRIGHT
++
++#--------------------------------
++# Variables
++
++  Var RebootRequired
++
++#--------------------------------
++# General
++
++  Name "${NAME} v${VERSION}"
++  OutFile "${OUTPUT_FILE}"
++  InstallDir "$PROGRAMFILES64\${NAME}"
++  RequestExecutionLevel admin
++  ManifestDPIAware true
++  SetCompressor /SOLID lzma
++  SetCompressorDictSize 64
++  VIProductVersion "${VERSIONMAJOR}.${VERSIONMINOR}.${VERSIONPATCH}.${VERSIONBUILD}"
++  VIFileVersion    "${VERSIONMAJOR}.${VERSIONMINOR}.${VERSIONPATCH}.${VERSIONBUILD}"
++  VIAddVersionKey /LANG=0 "ProductVersion"   "${VERSION}"
++  VIAddVersionKey /LANG=0 "FileVersion"      "${VERSION}"
++  VIAddVersionKey /LANG=0 "ProductName"      "${NAME}"
++  VIAddVersionKey /LANG=0 "FileDescription"  "${NAME}"
++  VIAddVersionKey /LANG=0 "LegalCopyright"   "Copyright (c) ${COPYRIGHT}"
++
++#--------------------------------
++# Windows Version Check Function
++
++Function ShowVersionError
++  Exch $0
++  MessageBox MB_ICONSTOP|MB_OK \
++    "This application requires Windows $0 or newer.$\r$\n$\r$\n\
++    Your operating system is not supported.$\r$\n\
++    Installation cannot continue."
++  Pop $0
++  Quit
++FunctionEnd
++
++Function CheckWindowsVersion
++  Exch $0
++
++   ${IfNot} ${RunningX64}
++    MessageBox MB_ICONSTOP|MB_OK \
++      "This application requires 64-bit version of Windows.$\r$\n$\r$\n\
++      Your operating system (32-bit) is not supported.$\r$\n\
++      Installation cannot continue."
++    Quit
++  ${EndIf}
++  
++  ${If} $0 == "10"
++    ${IfNot} ${AtLeastWin10}
++      Push "10"
++      Call ShowVersionError
++    ${EndIf}
++  ${ElseIf} $0 == "8"
++    ${IfNot} ${AtLeastWin8}
++      Push "8"
++      Call ShowVersionError
++    ${EndIf}
++  ${ElseIf} $0 == "8.1"
++    ${IfNot} ${AtLeastWin8.1}
++      Push "8.1"
++      Call ShowVersionError
++    ${EndIf}
++  ${ElseIf} $0 == "7"
++    ${IfNot} ${AtLeastWin7}
++      Push "7"
++      Call ShowVersionError
++    ${EndIf}
++  ${ElseIf} $0 == "11"
++    ${IfNot} ${AtLeastWin10}
++      Push "10"
++      Call ShowVersionError
++    ${EndIf}
++  ${EndIf}
++  
++  Pop $0
++FunctionEnd
++
++Function .onInit
++  Push ${MIN_WINDOWS_VERSION}
++  Call CheckWindowsVersion
++FunctionEnd
++
++#--------------------------------
++# Pages
++  
++  # Installer pages
++  !insertmacro MUI_PAGE_WELCOME
++  !insertmacro MUI_PAGE_LICENSE ${LICENSE_FILE}
++  !insertmacro MUI_PAGE_DIRECTORY
++  !insertmacro MUI_PAGE_INSTFILES
++  !insertmacro MUI_PAGE_FINISH
++
++  # Uninstaller pages
++  !insertmacro MUI_UNPAGE_CONFIRM
++  !insertmacro MUI_UNPAGE_INSTFILES
++  
++  # Set UI language
++  !insertmacro MUI_LANGUAGE "English"
++
++#-------------------------------- 
++# Installer Sections
++
++  Section
++    SetOutPath $INSTDIR
++    File /r "${BUILD_PATH}\*"
++    WriteUninstaller $INSTDIR\uninstall.exe
++  SectionEnd
++
++  Section "Write Registry Information"
++    # Registry information for add/remove programs
++    WriteRegStr HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "DisplayName" "${NAME}"
++    WriteRegStr HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "UninstallString" "$\"$INSTDIR\uninstall.exe$\""
++    WriteRegStr HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "QuietUninstallString" "$\"$INSTDIR\uninstall.exe$\" /S"
++    WriteRegStr HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "InstallLocation" "$\"$INSTDIR$\""
++    WriteRegStr HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "DisplayIcon" "$\"$INSTDIR\${ICOFILE}$\""
++    WriteRegStr HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "Publisher" "${PUBLISHER}"
++    WriteRegStr HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "URLUpdateInfo" "${UPDATEURL}"
++    WriteRegStr HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "DisplayVersion" "${VERSION}"
++    WriteRegDWORD HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "VersionMajor" ${VERSIONMAJOR}
++    WriteRegDWORD HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "VersionMinor" ${VERSIONMINOR}
++    # There is no option for modifying or repairing the install
++    WriteRegDWORD HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "NoModify" 1
++    WriteRegDWORD HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "NoRepair" 1
++    # Set the estimated eize so Add/Remove Programs can accurately report the size
++    ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
++    IntFmt $0 "0x%08X" $0
++	  WriteRegDWORD HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}" "EstimatedSize" "$0"
++  SectionEnd
++
++Section "Visual Studio Runtime"
++    SetOutPath "$INSTDIR"
++    ExecWait '"$INSTDIR\vc_redist.${ARCH}.exe" /install /quiet /norestart' $0
++
++    ; 3010 = reboot required
++    ${If} $0 == 3010
++        StrCpy $RebootRequired "1"
++    ${EndIf}
++SectionEnd
++
++#--------------------------------
++# Section - Shortcut
++
++  Section "Desktop Shortcut" DeskShort
++      CreateShortCut "$DESKTOP\${NAME}.lnk" "$INSTDIR\${APPFILE}" "" "$INSTDIR\${ICOFILE}"
++  SectionEnd
++
++  Section "Start Menu"
++      CreateDirectory "$SMPROGRAMS\${NAME}"
++	    CreateShortCut "$SMPROGRAMS\${NAME}\${NAME}.lnk" "$INSTDIR\${APPFILE}" "" "$INSTDIR\${ICOFILE}"
++  SectionEnd
++#--------------------------------
++
++#--------------------------------
++# Post-install section: ask about reboot only once
++Section -Post
++    ; Check if VC Redist indicated reboot is required
++    ${If} $RebootRequired == "1"
++        MessageBox MB_ICONEXCLAMATION|MB_YESNO \
++            "A system restart is required to complete the installation.$\r$\nRestart now?" \
++            IDYES DoReboot
++
++        ; If user clicked "No", continue silently
++        Goto EndPost
++
++        DoReboot:
++            Reboot
++    ${EndIf}
++
++    EndPost:
++SectionEnd
++
++# Remove empty parent directories
++
++  Function un.RMDirUP
++    !define RMDirUP '!insertmacro RMDirUPCall'
++
++    !macro RMDirUPCall _PATH
++          push '${_PATH}'
++          Call un.RMDirUP
++    !macroend
++
++    # $0 - current folder
++    ClearErrors
++
++    Exch $0
++    # DetailPrint "ASDF - $0\.."
++    RMDir "$0\.."
++
++    IfErrors Skip
++    ${RMDirUP} "$0\.."
++    Skip:
++
++    Pop $0
++
++  FunctionEnd
++
++#--------------------------------
++# Section - Uninstaller
++
++Section "Uninstall"
++  # Attempt to delete the exe directly
++  ClearErrors
++  Delete "$INSTDIR\${APPFILE}"
++  IfErrors ProcessStillRunning ProcessNotFound
++
++ProcessStillRunning:
++  MessageBox MB_ICONEXCLAMATION|MB_OK "The application is still running. Uninstallation cannot continue."
++  Quit 
++
++ProcessNotFound:
++  # Delete Shortcut
++  Delete "$DESKTOP\${NAME}.lnk"
++
++# Delete Start Menu Folder
++  RMDir /r "$SMPROGRAMS\${NAME}"
++
++  # Delete Uninstall
++  Delete "$INSTDIR\uninstall.exe"
++
++  # Delete Folder
++  RMDir /r "$INSTDIR"
++  ${RMDirUP} "$INSTDIR"
++
++  # Remove uninstaller information from the registry
++	DeleteRegKey HKLM64 "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}"
++  DeleteRegKey HKCU64 "Software\${NAME}"
+ SectionEnd
+\ No newline at end of file
+diff --git a/.github/workflows/build-installer-qt6-win64.yml b/.github/workflows/build-installer-qt6-win64.yml
+index 5e3d65b..47f2fad 100644
+--- a/.github/workflows/build-installer-qt6-win64.yml
++++ b/.github/workflows/build-installer-qt6-win64.yml
+@@ -1,237 +1,258 @@
+-name: Build OpenModScan Installer (Windows x64, Qt6)
+-
+-on:
+-  push:
+-    tags:
+-      - "*"
+-  workflow_dispatch:
+-    inputs:
+-      branch:
+-        description: 'Checkout branch'
+-        required: false
+-        default: dev
+-      tag:
+-        description: 'Checkout tag'
+-        required: false
+-      signing:
+-        description: 'Sign executable and installer'
+-        type: boolean
+-        default: false
+-
+-permissions:
+-  contents: write
+-
+-env:
+-  QT_VERSION: 6.9.3
+-  EXE_PACKAGE_PREFIX: qt6-omodscan
+-
+-  # SingPath variables
+-  PROJECT_SLUG: OpenModScan
+-  ORGANIZATION_ID: 6aeb3196-43e9-4b2c-83db-d1d90af47bc4
+-  ARTIFACT_CONF_SLUG: exe-zip
+-
+-jobs:
+-  build-omodscan:
+-    name: Build OpenModScan installer version '${{ github.event.inputs.tag || github.event.inputs.branch || github.ref_name }}' with Qt6
+-    runs-on:  windows-2022
+-
+-    steps:
+-      - name: Checkout repository
+-        uses: actions/checkout@v6
+-        with:
+-          ref: ${{ github.event.inputs.tag || github.event.inputs.branch || github.ref_name }}
+-
+-      - name: Extract version from CMakeLists.txt
+-        uses: ./.github/actions/extract-version
+-        with:
+-          package-prefix: ${{ env.EXE_PACKAGE_PREFIX }}
+-          package-name-env: EXE_PACKAGE_NAME
+-          dev-suffix-style: dash
+-
+-      - name: Select signing policy
+-        run: |
+-          set SIGNING_POLICY_SLUG=none
+-          if "${{ env.ORGANIZATION_ID }}"=="" (
+-            echo WARNING: ORGANIZATION_ID is not set or empty, skipping signing steps.
+-          ) else (
+-            if "${{ github.event_name }}"=="push" (
+-              if "${{ github.ref_type }}"=="tag" (
+-                for /f %%i in ('echo "${{ github.ref_name }}" ^| find /i "test"') do set TAG_HAS_TEST=1
+-                if not defined TAG_HAS_TEST (
+-                  set SIGNING_POLICY_SLUG=release-signing
+-                )
+-              )
+-            )
+-            if "${{ github.event_name }}"=="workflow_dispatch" (
+-              if "${{ github.event.inputs.signing }}"=="true" (
+-                if not "${{ github.event.inputs.tag }}"=="" (
+-                  echo "${{ github.event.inputs.tag }}" | find /i "test" >nul
+-                  if errorlevel 1 (
+-                    set SIGNING_POLICY_SLUG=release-signing
+-                  )
+-                ) else (
+-                  set SIGNING_POLICY_SLUG=test-signing
+-                )
+-              )
+-            )
+-          )
+-          echo SIGNING_POLICY_SLUG=%SIGNING_POLICY_SLUG%>>%GITHUB_ENV%
+-          echo Selected signing policy: %SIGNING_POLICY_SLUG%
+-        shell: cmd
+-
+-      - name: Install Python (for aqtinstall)
+-        uses: actions/setup-python@v6
+-        with:
+-          python-version: "3.11"
+-
+-      - name: Install CMake
+-        run: |
+-          python -m pip install cmake==%CMAKE_VERSION%
+-          cmake --version
+-        shell: cmd
+-
+-      - name: Install Qt
+-        uses: ./.github/actions/install-qt
+-        with:
+-          version: ${{ env.QT_VERSION }}
+-          host: windows
+-          arch: win64_msvc2022_64
+-          install-dir: C:/Qt
+-          qt-dir-name: msvc2022_64
+-          modules: qt5compat qtpdf qtserialport qtserialbus
+-
+-      - name: Set BUILD_DIR
+-        run: |
+-          echo BUILD_DIR=build-omodscan-Qt_${{ env.QT_VERSION }}-Release>>%GITHUB_ENV%
+-        shell: cmd
+-
+-      - name: Get Visual Studio path
+-        run: |
+-          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" ^
+-           -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VS_PATH=%%i
+-          echo VS_PATH=%VS_PATH%>>%GITHUB_ENV%
+-        shell: cmd
+-
+-      - name: Configure CMake
+-        run: |
+-          cmake src -B ${{ env.BUILD_DIR }} -G "Visual Studio 17 2022" -A x64 -DCMAKE_PREFIX_PATH="%QT_ROOT_DIR%" -DPRERELEASE_SUFFIX=${{ env.PRERELEASE_SUFFIX }} -DBUILD_TESTING=OFF
+-        shell: cmd
+-
+-      - name: Build
+-        run: |
+-          cmake --build ${{ env.BUILD_DIR }} --config Release --parallel
+-        shell: cmd
+-
+-      - name: Upload Executable
+-        id: upload-exe
+-        uses: actions/upload-artifact@v7
+-        if: success()
+-        with:
+-          name: omodscan-${{ env.APP_VERSION }}_x64.exe
+-          path: ${{ env.BUILD_DIR }}\Release\omodscan.exe
+-
+-      - name: Signing Executable
+-        uses: signpath/github-action-submit-signing-request@v2
+-        if: success() && env.SIGNING_POLICY_SLUG != 'none'
+-        with:
+-          api-token: '${{ secrets.SIGNPATH_API_TOKEN }}'
+-          organization-id: '${{ env.ORGANIZATION_ID }}'
+-          project-slug: '${{ env.PROJECT_SLUG }}'
+-          signing-policy-slug: ${{ env.SIGNING_POLICY_SLUG }}
+-          artifact-configuration-slug: ${{ env.ARTIFACT_CONF_SLUG }}
+-          github-artifact-id: '${{steps.upload-exe.outputs.artifact-id}}'
+-          output-artifact-directory: ${{ env.BUILD_DIR }}\Release
+-          wait-for-completion: true
+-          wait-for-completion-timeout-in-seconds: 3600
+-
+-      - name: Upload signed Executable
+-        uses: actions/upload-artifact@v7
+-        if: success() && env.SIGNING_POLICY_SLUG != 'none'
+-        with:
+-          name: omodscan-${{ env.APP_VERSION }}_x64-signed.exe
+-          path: ${{ env.BUILD_DIR }}\Release\omodscan.exe
+-
+-      - name: Deploy Qt dependencies using windeployqt
+-        run: |
+-          call "${{ env.VS_PATH }}\VC\Auxiliary\Build\vcvars64.bat"
+-          "%QT_ROOT_DIR%\bin\windeployqt.exe" ^
+-            "%CD%\${{ env.BUILD_DIR }}\Release\omodscan.exe" ^
+-            --release ^
+-            --no-opengl-sw ^
+-            --no-system-d3d-compiler ^
+-            --no-system-dxc-compiler ^
+-            --plugindir "%CD%\${{ env.BUILD_DIR }}\Release\plugins" ^
+-            --skip-plugin-types help,generic,networkinformation,qmltooling ^
+-            --exclude-plugins qgif,qjpeg,qpdf,qsqlibase,qsqlmimer,qsqloci,qsqlodbc,qsqlpsql
+-        shell: cmd
+-
+-      - name: Remove qml folder
+-        run: |
+-          IF EXIST "%CD%\${{ env.BUILD_DIR }}\Release\qml" (
+-            dir /a /b "%CD%\${{ env.BUILD_DIR }}\Release\qml" | findstr . >nul
+-            IF ERRORLEVEL 1 (
+-              rmdir "%CD%\${{ env.BUILD_DIR }}\Release\qml"
+-            ) ELSE (
+-              echo "qml folder is not empty - keeping it"
+-            )
+-          ) ELSE (
+-            echo "No qml folder found — nothing to remove"
+-          )
+-          exit /b 0
+-        shell: cmd
+-
+-      - name: Install NSIS
+-        run: |
+-          choco install nsis -y
+-        shell: cmd
+-
+-      - name: Build NSIS installer
+-        run: |
+-          "C:\Program Files (x86)\NSIS\makensis.exe" ^
+-           /DVERSION="${{ env.APP_VERSION }}" ^
+-           /DVERSION_NUMERIC="${{ env.BASE_VERSION }}" ^
+-           /DMIN_WINDOWS_VERSION=10 ^
+-           /DBUILD_PATH="%CD%\${{ env.BUILD_DIR }}\Release" ^
+-           /DICON_FILE="%CD%\src\res\omodscan.ico" ^
+-           /DWELCOMEFINISHPAGE_BITMAP="%CD%\.github\win32\nsis3-omodscan.bmp" ^
+-           /DLICENSE_FILE="%CD%\src\res\license.txt" ^
+-           /DOUTPUT_FILE="%CD%\${{ env.EXE_PACKAGE_NAME }}-${{ env.APP_VERSION }}_x64.exe" ^
+-           %CD%\.github\win32\installer-win64.nsi
+-        shell: cmd
+-
+-      - name: Upload Installer
+-        id: upload-installer
+-        uses: actions/upload-artifact@v7
+-        if: success()
+-        with:
+-          name: ${{ env.EXE_PACKAGE_NAME }}-${{ env.APP_VERSION }}_x64
+-          path: ${{ env.EXE_PACKAGE_NAME }}-${{ env.APP_VERSION }}_x64.exe
+-
+-      - name: Signing Installer
+-        uses: signpath/github-action-submit-signing-request@v2
+-        if: success() && env.SIGNING_POLICY_SLUG != 'none'
+-        with:
+-          api-token: '${{ secrets.SIGNPATH_API_TOKEN }}'
+-          organization-id: '${{ env.ORGANIZATION_ID }}'
+-          project-slug: '${{ env.PROJECT_SLUG }}'
+-          signing-policy-slug: ${{ env.SIGNING_POLICY_SLUG }}
+-          artifact-configuration-slug: ${{ env.ARTIFACT_CONF_SLUG }}
+-          github-artifact-id: '${{steps.upload-installer.outputs.artifact-id}}'
+-          output-artifact-directory: .
+-          wait-for-completion: true
+-          wait-for-completion-timeout-in-seconds: 3600
+-
+-      - name: Upload signed Installer
+-        uses: actions/upload-artifact@v7
+-        if: success() && env.SIGNING_POLICY_SLUG != 'none'
+-        with:
+-          name: ${{ env.EXE_PACKAGE_NAME }}-${{ env.APP_VERSION }}_x64-signed
+-          path: ${{ env.EXE_PACKAGE_NAME }}-${{ env.APP_VERSION }}_x64.exe
+-
+-      - name: Create or update GitHub Release and upload EXE
+-        uses: ./.github/actions/github-release
+-        with:
+-          prerelease: ${{ env.PRERELEASE_ENABLED }}
+-          app-version: ${{ env.APP_VERSION }}
+-          files: |
+-            ${{ env.EXE_PACKAGE_NAME }}-${{ env.APP_VERSION }}_x64.exe
++name: Build OpenModScan Installer (Windows x64 and Arm64, Qt6)
++
++on:
++  push:
++    tags:
++      - "*"
++  workflow_dispatch:
++    inputs:
++      branch:
++        description: 'Checkout branch'
++        required: false
++        default: dev
++      tag:
++        description: 'Checkout tag'
++        required: false
++      signing:
++        description: 'Sign executable and installer'
++        type: boolean
++        default: false
++
++permissions:
++  contents: write
++
++env:
++  QT_VERSION: 6.9.3
++  EXE_PACKAGE_PREFIX: qt6-omodscan
++
++  # SingPath variables
++  PROJECT_SLUG: OpenModScan
++  ORGANIZATION_ID: 6aeb3196-43e9-4b2c-83db-d1d90af47bc4
++  ARTIFACT_CONF_SLUG: exe-zip
++
++jobs:
++  build-omodscan:
++    name: Build OpenModScan installer version '${{ github.event.inputs.tag || github.event.inputs.branch || github.ref_name }}' with Qt6 (${{ matrix.arch }})
++    runs-on:  ${{ matrix.os }}
++    strategy:
++      fail-fast: false
++      matrix:
++        include:
++          - arch: x64
++            os: windows-2022
++            generator: Visual Studio 17 2022
++            qt_host: windows
++            qt_arch: win64_msvc2022_64
++            qt_dir: msvc2022_64
++            vcvars: vcvars64.bat
++          - arch: arm64
++            os: windows-11-vs2026-arm
++            generator: Visual Studio 18 2026
++            qt_host: windows_arm64
++            qt_arch: win64_msvc2022_arm64
++            qt_dir: msvc2022_arm64
++            vcvars: vcvarsarm64.bat
++
++    steps:
++      - name: Checkout repository
++        uses: actions/checkout@v6
++        with:
++          ref: ${{ github.event.inputs.tag || github.event.inputs.branch || github.ref_name }}
++
++      - name: Extract version from CMakeLists.txt
++        uses: ./.github/actions/extract-version
++        with:
++          package-prefix: ${{ env.EXE_PACKAGE_PREFIX }}
++          package-name-env: EXE_PACKAGE_NAME
++          dev-suffix-style: dash
++
++      - name: Select signing policy
++        run: |
++          set SIGNING_POLICY_SLUG=none
++          if "${{ env.ORGANIZATION_ID }}"=="" (
++            echo WARNING: ORGANIZATION_ID is not set or empty, skipping signing steps.
++          ) else (
++            if "${{ github.event_name }}"=="push" (
++              if "${{ github.ref_type }}"=="tag" (
++                for /f %%i in ('echo "${{ github.ref_name }}" ^| find /i "test"') do set TAG_HAS_TEST=1
++                if not defined TAG_HAS_TEST (
++                  set SIGNING_POLICY_SLUG=release-signing
++                )
++              )
++            )
++            if "${{ github.event_name }}"=="workflow_dispatch" (
++              if "${{ github.event.inputs.signing }}"=="true" (
++                if not "${{ github.event.inputs.tag }}"=="" (
++                  echo "${{ github.event.inputs.tag }}" | find /i "test" >nul
++                  if errorlevel 1 (
++                    set SIGNING_POLICY_SLUG=release-signing
++                  )
++                ) else (
++                  set SIGNING_POLICY_SLUG=test-signing
++                )
++              )
++            )
++          )
++          echo SIGNING_POLICY_SLUG=%SIGNING_POLICY_SLUG%>>%GITHUB_ENV%
++          echo Selected signing policy: %SIGNING_POLICY_SLUG%
++        shell: cmd
++
++      - name: Install Python (for aqtinstall)
++        uses: actions/setup-python@v6
++        with:
++          python-version: "3.11"
++
++      # The Arm64 generator needs CMake 4.2 or newer, which the runner has
++      - name: Install CMake
++        if: matrix.arch == 'x64'
++        run: |
++          python -m pip install cmake==%CMAKE_VERSION%
++          cmake --version
++        shell: cmd
++
++      - name: Install Qt
++        uses: ./.github/actions/install-qt
++        with:
++          version: ${{ env.QT_VERSION }}
++          host: ${{ matrix.qt_host }}
++          arch: ${{ matrix.qt_arch }}
++          install-dir: C:/Qt
++          qt-dir-name: ${{ matrix.qt_dir }}
++          modules: qt5compat qtpdf qtserialport qtserialbus
++
++      - name: Set BUILD_DIR
++        run: |
++          echo BUILD_DIR=build-omodscan-Qt_${{ env.QT_VERSION }}-Release>>%GITHUB_ENV%
++        shell: cmd
++
++      - name: Get Visual Studio path
++        run: |
++          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" ^
++           -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VS_PATH=%%i
++          echo VS_PATH=%VS_PATH%>>%GITHUB_ENV%
++        shell: cmd
++
++      - name: Configure CMake
++        run: |
++          cmake src -B ${{ env.BUILD_DIR }} -G "${{ matrix.generator }}" -A ${{ matrix.arch }} -DCMAKE_PREFIX_PATH="%QT_ROOT_DIR%" -DPRERELEASE_SUFFIX=${{ env.PRERELEASE_SUFFIX }} -DBUILD_TESTING=OFF
++        shell: cmd
++
++      - name: Build
++        run: |
++          cmake --build ${{ env.BUILD_DIR }} --config Release --parallel
++        shell: cmd
++
++      - name: Upload Executable
++        id: upload-exe
++        uses: actions/upload-artifact@v7
++        if: success()
++        with:
++          name: omodscan-${{ env.APP_VERSION }}_${{ matrix.arch }}.exe
++          path: ${{ env.BUILD_DIR }}\Release\omodscan.exe
++
++      - name: Signing Executable
++        uses: signpath/github-action-submit-signing-request@v2
++        if: success() && env.SIGNING_POLICY_SLUG != 'none'
++        with:
++          api-token: '${{ secrets.SIGNPATH_API_TOKEN }}'
++          organization-id: '${{ env.ORGANIZATION_ID }}'
++          project-slug: '${{ env.PROJECT_SLUG }}'
++          signing-policy-slug: ${{ env.SIGNING_POLICY_SLUG }}
++          artifact-configuration-slug: ${{ env.ARTIFACT_CONF_SLUG }}
++          github-artifact-id: '${{steps.upload-exe.outputs.artifact-id}}'
++          output-artifact-directory: ${{ env.BUILD_DIR }}\Release
++          wait-for-completion: true
++          wait-for-completion-timeout-in-seconds: 3600
++
++      - name: Upload signed Executable
++        uses: actions/upload-artifact@v7
++        if: success() && env.SIGNING_POLICY_SLUG != 'none'
++        with:
++          name: omodscan-${{ env.APP_VERSION }}_${{ matrix.arch }}-signed.exe
++          path: ${{ env.BUILD_DIR }}\Release\omodscan.exe
++
++      - name: Deploy Qt dependencies using windeployqt
++        run: |
++          call "${{ env.VS_PATH }}\VC\Auxiliary\Build\${{ matrix.vcvars }}"
++          "%QT_ROOT_DIR%\bin\windeployqt.exe" ^
++            "%CD%\${{ env.BUILD_DIR }}\Release\omodscan.exe" ^
++            --release ^
++            --no-opengl-sw ^
++            --no-system-d3d-compiler ^
++            --no-system-dxc-compiler ^
++            --plugindir "%CD%\${{ env.BUILD_DIR }}\Release\plugins" ^
++            --skip-plugin-types help,generic,networkinformation,qmltooling ^
++            --exclude-plugins qgif,qjpeg,qpdf,qsqlibase,qsqlmimer,qsqloci,qsqlodbc,qsqlpsql
++        shell: cmd
++
++      - name: Remove qml folder
++        run: |
++          IF EXIST "%CD%\${{ env.BUILD_DIR }}\Release\qml" (
++            dir /a /b "%CD%\${{ env.BUILD_DIR }}\Release\qml" | findstr . >nul
++            IF ERRORLEVEL 1 (
++              rmdir "%CD%\${{ env.BUILD_DIR }}\Release\qml"
++            ) ELSE (
++              echo "qml folder is not empty - keeping it"
++            )
++          ) ELSE (
++            echo "No qml folder found — nothing to remove"
++          )
++          exit /b 0
++        shell: cmd
++
++      - name: Install NSIS
++        run: |
++          choco install nsis -y
++        shell: cmd
++
++      - name: Build NSIS installer
++        run: |
++          "C:\Program Files (x86)\NSIS\makensis.exe" ^
++           /DVERSION="${{ env.APP_VERSION }}" ^
++           /DVERSION_NUMERIC="${{ env.BASE_VERSION }}" ^
++           /DMIN_WINDOWS_VERSION=10 ^
++           /DARCH=${{ matrix.arch }} ^
++           /DBUILD_PATH="%CD%\${{ env.BUILD_DIR }}\Release" ^
++           /DICON_FILE="%CD%\src\app\res\omodscan.ico" ^
++           /DWELCOMEFINISHPAGE_BITMAP="%CD%\.github\win32\nsis3-omodscan.bmp" ^
++           /DLICENSE_FILE="%CD%\src\app\res\license.txt" ^
++           /DOUTPUT_FILE="%CD%\${{ env.EXE_PACKAGE_NAME }}-${{ env.APP_VERSION }}_${{ matrix.arch }}.exe" ^
++           %CD%\.github\win32\installer-win64.nsi
++        shell: cmd
++
++      - name: Upload Installer
++        id: upload-installer
++        uses: actions/upload-artifact@v7
++        if: success()
++        with:
++          name: ${{ env.EXE_PACKAGE_NAME }}-${{ env.APP_VERSION }}_${{ matrix.arch }}
++          path: ${{ env.EXE_PACKAGE_NAME }}-${{ env.APP_VERSION }}_${{ matrix.arch }}.exe
++
++      - name: Signing Installer
++        uses: signpath/github-action-submit-signing-request@v2
++        if: success() && env.SIGNING_POLICY_SLUG != 'none'
++        with:
++          api-token: '${{ secrets.SIGNPATH_API_TOKEN }}'
++          organization-id: '${{ env.ORGANIZATION_ID }}'
++          project-slug: '${{ env.PROJECT_SLUG }}'
++          signing-policy-slug: ${{ env.SIGNING_POLICY_SLUG }}
++          artifact-configuration-slug: ${{ env.ARTIFACT_CONF_SLUG }}
++          github-artifact-id: '${{steps.upload-installer.outputs.artifact-id}}'
++          output-artifact-directory: .
++          wait-for-completion: true
++          wait-for-completion-timeout-in-seconds: 3600
++
++      - name: Upload signed Installer
++        uses: actions/upload-artifact@v7
++        if: success() && env.SIGNING_POLICY_SLUG != 'none'
++        with:
++          name: ${{ env.EXE_PACKAGE_NAME }}-${{ env.APP_VERSION }}_${{ matrix.arch }}-signed
++          path: ${{ env.EXE_PACKAGE_NAME }}-${{ env.APP_VERSION }}_${{ matrix.arch }}.exe
++
++      - name: Create or update GitHub Release and upload EXE
++        uses: ./.github/actions/github-release
++        with:
++          prerelease: ${{ env.PRERELEASE_ENABLED }}
++          app-version: ${{ env.APP_VERSION }}
++          files: |
++            ${{ env.EXE_PACKAGE_NAME }}-${{ env.APP_VERSION }}_${{ matrix.arch }}.exe
+diff --git a/README.md b/README.md
+index f93a512..f55ea28 100644
+--- a/README.md
++++ b/README.md
+@@ -1,278 +1,279 @@
+-# OpenModScan
+-
+-[![GitHub all releases](https://img.shields.io/github/downloads/sanny32/OpenModScan/total?logo=github&cacheSeconds=3600)](https://github.com/sanny32/OpenModScan/releases)
+-[![GitHub release (latest by date)](https://img.shields.io/github/v/release/sanny32/OpenModScan?logo=github&cacheSeconds=3600)](https://github.com/sanny32/OpenModScan/releases/latest)
+-[![License](https://img.shields.io/github/license/sanny32/OpenModScan)](LICENSE.md)
+-[![Compatible with .mbmap](https://img.shields.io/badge/compatible-.mbmap-0A7EA4?logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZmZmZiIgZmlsbC1ydWxlPSJldmVub2RkIj4KICA8dGl0bGU+bWJtYXA8L3RpdGxlPgogIDxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDAgLTAuNTUpIj4KICAgIDxyZWN0IHg9IjEuNDUiIHk9IjUuMyIgd2lkdGg9IjIuNiIgaGVpZ2h0PSIyLjYiIHJ4PSIwLjUiLz4KICAgIDxyZWN0IHg9IjUuOTUiIHk9IjUuMyIgd2lkdGg9IjIuNiIgaGVpZ2h0PSIyLjYiIHJ4PSIwLjUiLz4KICAgIDxyZWN0IHg9IjEwLjQ1IiB5PSI1LjMiIHdpZHRoPSIyLjYiIGhlaWdodD0iMi42IiByeD0iMC41Ii8+CiAgICA8cGF0aCBkPSJNMS41NSAxOS4zVjEyLjQ1QTMuNDUgMy40NSAwIDAgMSA3LjI1IDkuODM1QTMuNDUgMy40NSAwIDAgMSAxMi45NSAxMi40NVYxOS4zYTAuNSAwLjUgMCAwIDEtMC41IDAuNUgxMS4wNWEwLjUgMC41IDAgMCAxLTAuNS0wLjVWMTIuNDVBMS4wNSAxLjA1IDAgMCAwIDguNDUgMTIuNDVWMTkuM2EwLjUgMC41IDAgMCAxLTAuNSAwLjVINi41NWEwLjUgMC41IDAgMCAxLTAuNS0wLjVWMTIuNDVBMS4wNSAxLjA1IDAgMCAwIDMuOTUgMTIuNDVWMTkuM2EwLjUgMC41IDAgMCAxLTAuNSAwLjVIMi4wNWEwLjUgMC41IDAgMCAxLTAuNS0wLjVaIi8+CiAgICA8cGF0aCBkPSJNMTUuMDUgNS44YTAuNSAwLjUgMCAwIDEgMC41LTAuNUgxNi45NWEwLjUgMC41IDAgMCAxIDAuNSAwLjVWOUgxOUEzLjQ1IDMuNDUgMCAwIDEgMjIuNDUgMTIuNDVWMTYuMzVBMy40NSAzLjQ1IDAgMCAxIDE5IDE5LjhIMTUuNTVhMC41IDAuNSAwIDAgMS0wLjUtMC41Wk0xNy40NSAxMS40VjE3LjRIMTlBMS4wNSAxLjA1IDAgMCAwIDIwLjA1IDE2LjM1VjEyLjQ1QTEuMDUgMS4wNSAwIDAgMCAxOSAxMS40WiIvPgogIDwvZz4KPC9zdmc+Cg==)](https://github.com/nobrega8/mbmap-library)
+-
+-OpenModScan is a free and open-source Modbus Master (Client) utility supporting both Modbus-TCP and Modbus-RTU protocols.
+-
+-<img width="1292" height="759" alt="image" src=".github/assets/omodscan-main.png" />
+-
+-<img width="1292" height="759" alt="image" src=".github/assets/omodscan-connect.png" />
+-
+-
+-## Features
+-
+-The following Modbus functions are available:
+-
+-Discrete Coils/Flags
+-
+-    0x01 - Read Coils
+-    0x02 - Read Discrete Inputs
+-    0x05 - Write Single Coil
+-    0x0F - Write Multiple Coils
+-
+-Registers
+-
+-    0x03 - Read Holding Registers
+-    0x04 - Read Input Registers
+-    0x06 - Write Single Register
+-    0x10 - Write Multiple Registers
+-    0x16 - Mask Write Register
+-
+-## Modbus Logging
+-
+-<img width="1292" height="759" alt="image" src=".github/assets/omodscan-log.png" />
+-
+-    
+-## Extended Featues
+-- Modbus Address Scan
+-  
+-  <img width="952" height="519" alt="image" src=".github/assets/omodscan-address-scan.png" />
+-
+-- Modbus Scanner (support protocols: Modbus RTU, Modbus TCP and Modbus RTU over TCP)
+-  
+-  <img width="803" height="719" alt="image" src=".github/assets/omodscan-scanner.png" />
+-
+-- Modbus Message Parser
+-
+-  <img width="674" height="463" alt="image" src=".github/assets/omodscan-msg-parser.png" />
+-
+-- Modbus User Message
+-
+-  <img width="529" height="722" alt="image" src=".github/assets/omodscan-user-msg.png" />
+-
+-- Device maps: open a [`.mbmap.json`](https://github.com/nobrega8/mbmap-library/blob/main/SPEC.md) file (File > Open) or pick one from the [mbmap-library](https://github.com/nobrega8/mbmap-library) (File > Device Map Library...). Each block of registers opens in its own window, with the data type, byte and word order, device id and the register names as address descriptions
+-
+-
+-# Building
+-  Building is available via cmake (with installed Qt version 5.15 and above) or Qt Creator. Supports both OS Microsoft Windows and Linux.
+-
+-## Project structure
+-
+-```text
+-src/
+-  app/            Application entry point, resources, translations and platform metadata
+-  core/           Data simulation, device maps, persistence types and shared utilities
+-    modbus/       Clients, scanners, protocol types and messages
+-  ui/             Main window, document views and UI helpers
+-    dialogs/      Dialog classes and Qt Designer forms
+-    widgets/      Reusable controls and widgets
+-  tests/          Qt Test suites linked to omodscan_core
+-  cmake/          Shared build, translation and packaging helpers
+-```
+-
+-CMake builds `omodscan_core` and `omodscan_ui` as static libraries and links
+-`omodscan` to the UI library. The dependency direction is `app → ui → core`;
+-`core` has no dependency on Qt Widgets. Configure from `src` as before;
+-application bundles and test executables remain in the build directory root.
+-See [the test guide](src/tests/README.md) for running the regression suites.
+-
+-## Microsoft Windows Building
+-
+-The minimum supported version of Microsoft Windows for building OpenModScan from sources is Windows 10.
+-
+-1. Install latest [git](https://git-scm.com/downloads/win) version
+-2. Run Windows PowerShell terminal as an Administrator
+-3. Clone OpenModScan sources from github repository
+-```powershell
+-git clone https://github.com/sanny32/OpenModScan.git
+-```
+-4. Go to OpenModScan folder
+-```powershell
+-cd OpenModScan
+-```
+-5. Allow script execution in PowerShell terminal
+-```powershell
+-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+-```
+-6. Run the build script
+-```powershell
+-.\build.ps1
+-```
+-If you need to specify Qt framework major version (5 or 6), you can do it in the parameters
+-  - `.\build.ps1 -qt5` or  `.\build.ps1 -qt6`
+-
+-The build script supports building the application only for 64-bit architecture.
+-
+-## Linux Building
+-1. Install [git](https://git-scm.com/downloads/linux) for your Linux distribution
+-2. Run the following commands from the console:
+-```bash
+-git clone https://github.com/sanny32/OpenModScan.git
+-```
+-```bash
+-cd OpenModScan
+-```
+-```bash
+-./build.sh
+-```
+-
+-If you need to specify Qt framework major version (5 or 6), you can do it in the parameters
+-  - `./build.sh -qt5` or  `./build.sh -qt6`
+-
+-## Updating translations
+-
+-Normal builds compile the committed `.ts` catalogs into `.qm` resources in the build directory without modifying the catalogs. Generated `.qm` files are not committed.
+-
+-After adding or changing interface text, update the catalogs explicitly:
+-
+-```bash
+-cmake --build <build-directory> --target update_translations
+-```
+-
+-Edit the `.ts` files in Qt Linguist and commit the changed source text and translations. Source locations are omitted, so moving code or changing line numbers does not change the catalogs.
+-
+-# About supported operating systems
+-
+-The following minimum operating system versions are supported for OpenModScan:
+-
+-- <img src="docs/icons/logo_windows7.svg" width="16" height="16" /> **Microsoft Windows 7**
+-- <img src="docs/icons/logo_debian.svg" width="16" height="16" /> **Debian Linux 11**
+-- <img src="docs/icons/logo_ubuntu.svg" width="16" height="16" /> **Ubuntu Linux 22.04**
+-- <img src="docs/icons/logo_mint.png" width="16" height="16" /> **Mint Linux 22**
+-- <img src="docs/icons/logo_zorin.png" width="16" height="16"> **Zorin OS 18**
+-- <img src="docs/icons/logo_fedora.svg" width="16" height="16" /> **Fedora Linux 41**
+-- <img src="docs/icons/logo_rocky.png" width="16" height="16" /> **Rocky Linux 9.7**
+-- <img src="docs/icons/logo_opensuse.svg" width="16" height="16" /> **OpenSuse Linux 15.6**
+-- <img src="docs/icons/logo_alt.png" width="16" height="16" /> **Alt Linux 11**
+-- <img src="docs/icons/logo_astra.png" width="18" height="18" /> **Astra Linux 1.7**
+-- <img src="docs/icons/logo_redos.png" width="16" height="16" /> **RedOS 8**
+-- <img src="docs/icons/logo_arch.svg" width="16" height="16" /> **Arch** (manual building only)
+-
+-# Install from [binary distributions](https://github.com/sanny32/OpenModScan/releases/latest)
+-
+-Below are the methods for installing OpenModScan for different OS.
+-
+-Version 2 uses separate package names, the `/opt/OpenModScan2` installation directory on Linux, and the `omodscan2` launcher. On Windows, it installs as `Open ModScan 2`.
+-
+-## <img src="docs/icons/logo_windows.svg" width="16" height="16"> Microsoft Windows
+-Run the installer:
+-
+-- For 32-bit Windows: `qt5-omodscan2-2.0.0_x86.exe`
+-- For 64-bit Windows: `qt5-omodscan2-2.0.0_x64.exe` or `qt6-omodscan2-2.0.0_x64.exe`
+-
+-
+-## macOS (Apple Silicon, macOS 12 or later)
+-Download `qt6-omodscan2_2.0.0_arm64.dmg`, open it, and drag `Open ModScan 2.app` to Applications.
+-
+-The bundle includes the Qt runtime. The application uses an ad-hoc signature; the DMG is not notarized with Apple.
+-
+-## <img src="docs/icons/logo_debian.svg" width="20" height="20"> Debian • <img src="docs/icons/logo_ubuntu.svg" width="20" height="20"> Ubuntu • <img width="20" height="20" src="docs/icons/logo_mint.png" /> Mint • <img src="docs/icons/logo_zorin.png" width="20" height="20"> Zorin • <img width="22" height="22" src="docs/icons/logo_astra.png" /> Astra Linux
+-### Install
+-Install the DEB package from the command line:
+-```bash
+-sudo apt install ./qt6-omodscan2_2.0.0-1_amd64.deb
+-```
+-or if you want to use Qt5 libraries:
+-```bash
+-sudo apt install ./qt5-omodscan2_2.0.0-1_amd64.deb
+-```
+-
+-### Remove
+-To remove the DEB package run:
+-```bash
+-sudo apt remove qt6-omodscan2
+-```
+-or for Qt5 package:
+-```bash
+-sudo apt remove qt5-omodscan2
+-```
+-
+-## <img src="docs/icons/logo_redhat.svg" width="24" height="24"> RedHat • <img src="docs/icons/logo_fedora.svg" width="20" height="20"> Fedora • <img src="docs/icons/logo_rocky.png" width="20" height="20"> Rocky • <img width="20" height="20" src="docs/icons/logo_redos.png" /> RedOS Linux
+-### Install
+-Install the RPM package from the command line:
+-```bash
+-sudo dnf install ./qt6-omodscan2-2.0.0-1.x86_64.rpm
+-```
+-
+-### Remove
+-To remove the RPM package run:
+-```bash
+-sudo dnf remove qt6-omodscan2
+-```
+-
+-## <img src="docs/icons/logo_alt.png" width="24" height="24"> Alt Linux
+-### Install
+-Install the RPM package from the command line as root user:
+-```bash
+-apt-get install ./qt6-omodscan2-2.0.0-1.x86_64.rpm
+-```
+-
+-### Remove
+-To remove the RPM package run as root user:
+-```bash
+-apt-get remove qt6-omodscan2
+-```
+-
+-## <img width="20" height="20" src="docs/icons/logo_suse.png" /> SUSE • <img src="docs/icons/logo_opensuse.svg" width="24" height="24" /> OpenSUSE Linux
+-### Install
+-Import qt6-omodscan2.rpm.pubkey to rpm repository:
+-```bash
+-sudo rpm --import qt6-omodscan2.rpm.pubkey
+-```
+-Install the RPM package using Zypper:
+-```bash
+-sudo zypper install ./qt6-omodscan2-2.0.0-1.x86_64.rpm
+-```
+-
+-### Remove
+-To remove the RPM package run:
+-```bash
+-sudo zypper remove qt6-omodscan2
+-```
+-
+-## AppImage (Linux x86_64)
+-Make the downloaded AppImage executable and run it:
+-```bash
+-chmod +x OpenModScan-2.0.0-x86_64.AppImage
+-./OpenModScan-2.0.0-x86_64.AppImage
+-```
+-
+-## <img width="18" height="20" src="docs/icons/logo_flatpak.svg" /> Flatpak
+-### Install
+-Install flatpak package run the followning commands:
+-```bash
+-flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+-```
+-```bash
+-flatpak install --user io.github.sanny32.omodscan.flatpak
+-```
+-
+-If you want to use a serial port connection, you must add the user to the `dialout` group
+-```bash
+-sudo usermod -a -G dialout $USER
+-```
+-and then log in to the user again or reboot the computer.
+-
+-### Remove
+-To remove the flatpak package run:
+-```bash
+-flatpak uninstall --user io.github.sanny32.omodscan
+-```
+-# Code Signing Sponsor
+-Windows binaries for this project are signed thanks to **SignPath Foundation**.
+-*   🔐 **Free code signing service:** [SignPath.io](https://signpath.io)
+-*   📜 **Certificate provider:** [SignPath Foundation](https://signpath.org)
+-  
+-# MIT License
+-Copyright 2023-2026 Alexandr Ananev [mail@ananev.org]
+-
+-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+-
+-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+-
+-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+-
+-
++# OpenModScan
++
++[![GitHub all releases](https://img.shields.io/github/downloads/sanny32/OpenModScan/total?logo=github&cacheSeconds=3600)](https://github.com/sanny32/OpenModScan/releases)
++[![GitHub release (latest by date)](https://img.shields.io/github/v/release/sanny32/OpenModScan?logo=github&cacheSeconds=3600)](https://github.com/sanny32/OpenModScan/releases/latest)
++[![License](https://img.shields.io/github/license/sanny32/OpenModScan)](LICENSE.md)
++[![Compatible with .mbmap](https://img.shields.io/badge/compatible-.mbmap-0A7EA4?logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZmZmZiIgZmlsbC1ydWxlPSJldmVub2RkIj4KICA8dGl0bGU+bWJtYXA8L3RpdGxlPgogIDxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDAgLTAuNTUpIj4KICAgIDxyZWN0IHg9IjEuNDUiIHk9IjUuMyIgd2lkdGg9IjIuNiIgaGVpZ2h0PSIyLjYiIHJ4PSIwLjUiLz4KICAgIDxyZWN0IHg9IjUuOTUiIHk9IjUuMyIgd2lkdGg9IjIuNiIgaGVpZ2h0PSIyLjYiIHJ4PSIwLjUiLz4KICAgIDxyZWN0IHg9IjEwLjQ1IiB5PSI1LjMiIHdpZHRoPSIyLjYiIGhlaWdodD0iMi42IiByeD0iMC41Ii8+CiAgICA8cGF0aCBkPSJNMS41NSAxOS4zVjEyLjQ1QTMuNDUgMy40NSAwIDAgMSA3LjI1IDkuODM1QTMuNDUgMy40NSAwIDAgMSAxMi45NSAxMi40NVYxOS4zYTAuNSAwLjUgMCAwIDEtMC41IDAuNUgxMS4wNWEwLjUgMC41IDAgMCAxLTAuNS0wLjVWMTIuNDVBMS4wNSAxLjA1IDAgMCAwIDguNDUgMTIuNDVWMTkuM2EwLjUgMC41IDAgMCAxLTAuNSAwLjVINi41NWEwLjUgMC41IDAgMCAxLTAuNS0wLjVWMTIuNDVBMS4wNSAxLjA1IDAgMCAwIDMuOTUgMTIuNDVWMTkuM2EwLjUgMC41IDAgMCAxLTAuNSAwLjVIMi4wNWEwLjUgMC41IDAgMCAxLTAuNS0wLjVaIi8+CiAgICA8cGF0aCBkPSJNMTUuMDUgNS44YTAuNSAwLjUgMCAwIDEgMC41LTAuNUgxNi45NWEwLjUgMC41IDAgMCAxIDAuNSAwLjVWOUgxOUEzLjQ1IDMuNDUgMCAwIDEgMjIuNDUgMTIuNDVWMTYuMzVBMy40NSAzLjQ1IDAgMCAxIDE5IDE5LjhIMTUuNTVhMC41IDAuNSAwIDAgMS0wLjUtMC41Wk0xNy40NSAxMS40VjE3LjRIMTlBMS4wNSAxLjA1IDAgMCAwIDIwLjA1IDE2LjM1VjEyLjQ1QTEuMDUgMS4wNSAwIDAgMCAxOSAxMS40WiIvPgogIDwvZz4KPC9zdmc+Cg==)](https://github.com/nobrega8/mbmap-library)
++
++OpenModScan is a free and open-source Modbus Master (Client) utility supporting both Modbus-TCP and Modbus-RTU protocols.
++
++<img width="1292" height="759" alt="image" src=".github/assets/omodscan-main.png" />
++
++<img width="1292" height="759" alt="image" src=".github/assets/omodscan-connect.png" />
++
++
++## Features
++
++The following Modbus functions are available:
++
++Discrete Coils/Flags
++
++    0x01 - Read Coils
++    0x02 - Read Discrete Inputs
++    0x05 - Write Single Coil
++    0x0F - Write Multiple Coils
++
++Registers
++
++    0x03 - Read Holding Registers
++    0x04 - Read Input Registers
++    0x06 - Write Single Register
++    0x10 - Write Multiple Registers
++    0x16 - Mask Write Register
++
++## Modbus Logging
++
++<img width="1292" height="759" alt="image" src=".github/assets/omodscan-log.png" />
++
++    
++## Extended Featues
++- Modbus Address Scan
++  
++  <img width="952" height="519" alt="image" src=".github/assets/omodscan-address-scan.png" />
++
++- Modbus Scanner (support protocols: Modbus RTU, Modbus TCP and Modbus RTU over TCP)
++  
++  <img width="803" height="719" alt="image" src=".github/assets/omodscan-scanner.png" />
++
++- Modbus Message Parser
++
++  <img width="674" height="463" alt="image" src=".github/assets/omodscan-msg-parser.png" />
++
++- Modbus User Message
++
++  <img width="529" height="722" alt="image" src=".github/assets/omodscan-user-msg.png" />
++
++- Device maps: open a [`.mbmap.json`](https://github.com/nobrega8/mbmap-library/blob/main/SPEC.md) file (File > Open) or pick one from the [mbmap-library](https://github.com/nobrega8/mbmap-library) (File > Device Map Library...). Each block of registers opens in its own window, with the data type, byte and word order, device id and the register names as address descriptions
++
++
++# Building
++  Building is available via cmake (with installed Qt version 5.15 and above) or Qt Creator. Supports both OS Microsoft Windows and Linux.
++
++## Project structure
++
++```text
++src/
++  app/            Application entry point, resources, translations and platform metadata
++  core/           Data simulation, device maps, persistence types and shared utilities
++    modbus/       Clients, scanners, protocol types and messages
++  ui/             Main window, document views and UI helpers
++    dialogs/      Dialog classes and Qt Designer forms
++    widgets/      Reusable controls and widgets
++  tests/          Qt Test suites linked to omodscan_core
++  cmake/          Shared build, translation and packaging helpers
++```
++
++CMake builds `omodscan_core` and `omodscan_ui` as static libraries and links
++`omodscan` to the UI library. The dependency direction is `app → ui → core`;
++`core` has no dependency on Qt Widgets. Configure from `src` as before;
++application bundles and test executables remain in the build directory root.
++See [the test guide](src/tests/README.md) for running the regression suites.
++
++## Microsoft Windows Building
++
++The minimum supported version of Microsoft Windows for building OpenModScan from sources is Windows 10.
++
++1. Install latest [git](https://git-scm.com/downloads/win) version
++2. Run Windows PowerShell terminal as an Administrator
++3. Clone OpenModScan sources from github repository
++```powershell
++git clone https://github.com/sanny32/OpenModScan.git
++```
++4. Go to OpenModScan folder
++```powershell
++cd OpenModScan
++```
++5. Allow script execution in PowerShell terminal
++```powershell
++Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
++```
++6. Run the build script
++```powershell
++.\build.ps1
++```
++If you need to specify Qt framework major version (5 or 6), you can do it in the parameters
++  - `.\build.ps1 -qt5` or  `.\build.ps1 -qt6`
++
++The build script supports building the application only for 64-bit architecture.
++
++## Linux Building
++1. Install [git](https://git-scm.com/downloads/linux) for your Linux distribution
++2. Run the following commands from the console:
++```bash
++git clone https://github.com/sanny32/OpenModScan.git
++```
++```bash
++cd OpenModScan
++```
++```bash
++./build.sh
++```
++
++If you need to specify Qt framework major version (5 or 6), you can do it in the parameters
++  - `./build.sh -qt5` or  `./build.sh -qt6`
++
++## Updating translations
++
++Normal builds compile the committed `.ts` catalogs into `.qm` resources in the build directory without modifying the catalogs. Generated `.qm` files are not committed.
++
++After adding or changing interface text, update the catalogs explicitly:
++
++```bash
++cmake --build <build-directory> --target update_translations
++```
++
++Edit the `.ts` files in Qt Linguist and commit the changed source text and translations. Source locations are omitted, so moving code or changing line numbers does not change the catalogs.
++
++# About supported operating systems
++
++The following minimum operating system versions are supported for OpenModScan:
++
++- <img src="docs/icons/logo_windows7.svg" width="16" height="16" /> **Microsoft Windows 7**
++- <img src="docs/icons/logo_debian.svg" width="16" height="16" /> **Debian Linux 11**
++- <img src="docs/icons/logo_ubuntu.svg" width="16" height="16" /> **Ubuntu Linux 22.04**
++- <img src="docs/icons/logo_mint.png" width="16" height="16" /> **Mint Linux 22**
++- <img src="docs/icons/logo_zorin.png" width="16" height="16"> **Zorin OS 18**
++- <img src="docs/icons/logo_fedora.svg" width="16" height="16" /> **Fedora Linux 41**
++- <img src="docs/icons/logo_rocky.png" width="16" height="16" /> **Rocky Linux 9.7**
++- <img src="docs/icons/logo_opensuse.svg" width="16" height="16" /> **OpenSuse Linux 15.6**
++- <img src="docs/icons/logo_alt.png" width="16" height="16" /> **Alt Linux 11**
++- <img src="docs/icons/logo_astra.png" width="18" height="18" /> **Astra Linux 1.7**
++- <img src="docs/icons/logo_redos.png" width="16" height="16" /> **RedOS 8**
++- <img src="docs/icons/logo_arch.svg" width="16" height="16" /> **Arch** (manual building only)
++
++# Install from [binary distributions](https://github.com/sanny32/OpenModScan/releases/latest)
++
++Below are the methods for installing OpenModScan for different OS.
++
++Version 2 uses separate package names, the `/opt/OpenModScan2` installation directory on Linux, and the `omodscan2` launcher. On Windows, it installs as `Open ModScan 2`.
++
++## <img src="docs/icons/logo_windows.svg" width="16" height="16"> Microsoft Windows
++Run the installer:
++
++- For 32-bit Windows: `qt5-omodscan2-2.0.0_x86.exe`
++- For 64-bit Windows: `qt5-omodscan2-2.0.0_x64.exe` or `qt6-omodscan2-2.0.0_x64.exe`
++- For Windows on Arm: `qt6-omodscan2-2.0.0_arm64.exe`
++
++
++## macOS (Apple Silicon, macOS 12 or later)
++Download `qt6-omodscan2_2.0.0_arm64.dmg`, open it, and drag `Open ModScan 2.app` to Applications.
++
++The bundle includes the Qt runtime. The application uses an ad-hoc signature; the DMG is not notarized with Apple.
++
++## <img src="docs/icons/logo_debian.svg" width="20" height="20"> Debian • <img src="docs/icons/logo_ubuntu.svg" width="20" height="20"> Ubuntu • <img width="20" height="20" src="docs/icons/logo_mint.png" /> Mint • <img src="docs/icons/logo_zorin.png" width="20" height="20"> Zorin • <img width="22" height="22" src="docs/icons/logo_astra.png" /> Astra Linux
++### Install
++Install the DEB package from the command line:
++```bash
++sudo apt install ./qt6-omodscan2_2.0.0-1_amd64.deb
++```
++or if you want to use Qt5 libraries:
++```bash
++sudo apt install ./qt5-omodscan2_2.0.0-1_amd64.deb
++```
++
++### Remove
++To remove the DEB package run:
++```bash
++sudo apt remove qt6-omodscan2
++```
++or for Qt5 package:
++```bash
++sudo apt remove qt5-omodscan2
++```
++
++## <img src="docs/icons/logo_redhat.svg" width="24" height="24"> RedHat • <img src="docs/icons/logo_fedora.svg" width="20" height="20"> Fedora • <img src="docs/icons/logo_rocky.png" width="20" height="20"> Rocky • <img width="20" height="20" src="docs/icons/logo_redos.png" /> RedOS Linux
++### Install
++Install the RPM package from the command line:
++```bash
++sudo dnf install ./qt6-omodscan2-2.0.0-1.x86_64.rpm
++```
++
++### Remove
++To remove the RPM package run:
++```bash
++sudo dnf remove qt6-omodscan2
++```
++
++## <img src="docs/icons/logo_alt.png" width="24" height="24"> Alt Linux
++### Install
++Install the RPM package from the command line as root user:
++```bash
++apt-get install ./qt6-omodscan2-2.0.0-1.x86_64.rpm
++```
++
++### Remove
++To remove the RPM package run as root user:
++```bash
++apt-get remove qt6-omodscan2
++```
++
++## <img width="20" height="20" src="docs/icons/logo_suse.png" /> SUSE • <img src="docs/icons/logo_opensuse.svg" width="24" height="24" /> OpenSUSE Linux
++### Install
++Import qt6-omodscan2.rpm.pubkey to rpm repository:
++```bash
++sudo rpm --import qt6-omodscan2.rpm.pubkey
++```
++Install the RPM package using Zypper:
++```bash
++sudo zypper install ./qt6-omodscan2-2.0.0-1.x86_64.rpm
++```
++
++### Remove
++To remove the RPM package run:
++```bash
++sudo zypper remove qt6-omodscan2
++```
++
++## AppImage (Linux x86_64)
++Make the downloaded AppImage executable and run it:
++```bash
++chmod +x OpenModScan-2.0.0-x86_64.AppImage
++./OpenModScan-2.0.0-x86_64.AppImage
++```
++
++## <img width="18" height="20" src="docs/icons/logo_flatpak.svg" /> Flatpak
++### Install
++Install flatpak package run the followning commands:
++```bash
++flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
++```
++```bash
++flatpak install --user io.github.sanny32.omodscan.flatpak
++```
++
++If you want to use a serial port connection, you must add the user to the `dialout` group
++```bash
++sudo usermod -a -G dialout $USER
++```
++and then log in to the user again or reboot the computer.
++
++### Remove
++To remove the flatpak package run:
++```bash
++flatpak uninstall --user io.github.sanny32.omodscan
++```
++# Code Signing Sponsor
++Windows binaries for this project are signed thanks to **SignPath Foundation**.
++*   🔐 **Free code signing service:** [SignPath.io](https://signpath.io)
++*   📜 **Certificate provider:** [SignPath Foundation](https://signpath.org)
++  
++# MIT License
++Copyright 2023-2026 Alexandr Ananev [mail@ananev.org]
++
++Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
++
++
+diff --git a/README.md.in b/README.md.in
+index d298bdc..2868193 100644
+--- a/README.md.in
++++ b/README.md.in
+@@ -1,278 +1,279 @@
+-# OpenModScan
+-
+-[![GitHub all releases](https://img.shields.io/github/downloads/sanny32/OpenModScan/total?logo=github&cacheSeconds=3600)](https://github.com/sanny32/OpenModScan/releases)
+-[![GitHub release (latest by date)](https://img.shields.io/github/v/release/sanny32/OpenModScan?logo=github&cacheSeconds=3600)](https://github.com/sanny32/OpenModScan/releases/latest)
+-[![License](https://img.shields.io/github/license/sanny32/OpenModScan)](LICENSE.md)
+-[![Compatible with .mbmap](https://img.shields.io/badge/compatible-.mbmap-0A7EA4?logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZmZmZiIgZmlsbC1ydWxlPSJldmVub2RkIj4KICA8dGl0bGU+bWJtYXA8L3RpdGxlPgogIDxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDAgLTAuNTUpIj4KICAgIDxyZWN0IHg9IjEuNDUiIHk9IjUuMyIgd2lkdGg9IjIuNiIgaGVpZ2h0PSIyLjYiIHJ4PSIwLjUiLz4KICAgIDxyZWN0IHg9IjUuOTUiIHk9IjUuMyIgd2lkdGg9IjIuNiIgaGVpZ2h0PSIyLjYiIHJ4PSIwLjUiLz4KICAgIDxyZWN0IHg9IjEwLjQ1IiB5PSI1LjMiIHdpZHRoPSIyLjYiIGhlaWdodD0iMi42IiByeD0iMC41Ii8+CiAgICA8cGF0aCBkPSJNMS41NSAxOS4zVjEyLjQ1QTMuNDUgMy40NSAwIDAgMSA3LjI1IDkuODM1QTMuNDUgMy40NSAwIDAgMSAxMi45NSAxMi40NVYxOS4zYTAuNSAwLjUgMCAwIDEtMC41IDAuNUgxMS4wNWEwLjUgMC41IDAgMCAxLTAuNS0wLjVWMTIuNDVBMS4wNSAxLjA1IDAgMCAwIDguNDUgMTIuNDVWMTkuM2EwLjUgMC41IDAgMCAxLTAuNSAwLjVINi41NWEwLjUgMC41IDAgMCAxLTAuNS0wLjVWMTIuNDVBMS4wNSAxLjA1IDAgMCAwIDMuOTUgMTIuNDVWMTkuM2EwLjUgMC41IDAgMCAxLTAuNSAwLjVIMi4wNWEwLjUgMC41IDAgMCAxLTAuNS0wLjVaIi8+CiAgICA8cGF0aCBkPSJNMTUuMDUgNS44YTAuNSAwLjUgMCAwIDEgMC41LTAuNUgxNi45NWEwLjUgMC41IDAgMCAxIDAuNSAwLjVWOUgxOUEzLjQ1IDMuNDUgMCAwIDEgMjIuNDUgMTIuNDVWMTYuMzVBMy40NSAzLjQ1IDAgMCAxIDE5IDE5LjhIMTUuNTVhMC41IDAuNSAwIDAgMS0wLjUtMC41Wk0xNy40NSAxMS40VjE3LjRIMTlBMS4wNSAxLjA1IDAgMCAwIDIwLjA1IDE2LjM1VjEyLjQ1QTEuMDUgMS4wNSAwIDAgMCAxOSAxMS40WiIvPgogIDwvZz4KPC9zdmc+Cg==)](https://github.com/nobrega8/mbmap-library)
+-
+-OpenModScan is a free and open-source Modbus Master (Client) utility supporting both Modbus-TCP and Modbus-RTU protocols.
+-
+-<img width="1292" height="759" alt="image" src=".github/assets/omodscan-main.png" />
+-
+-<img width="1292" height="759" alt="image" src=".github/assets/omodscan-connect.png" />
+-
+-
+-## Features
+-
+-The following Modbus functions are available:
+-
+-Discrete Coils/Flags
+-
+-    0x01 - Read Coils
+-    0x02 - Read Discrete Inputs
+-    0x05 - Write Single Coil
+-    0x0F - Write Multiple Coils
+-
+-Registers
+-
+-    0x03 - Read Holding Registers
+-    0x04 - Read Input Registers
+-    0x06 - Write Single Register
+-    0x10 - Write Multiple Registers
+-    0x16 - Mask Write Register
+-
+-## Modbus Logging
+-
+-<img width="1292" height="759" alt="image" src=".github/assets/omodscan-log.png" />
+-
+-    
+-## Extended Featues
+-- Modbus Address Scan
+-  
+-  <img width="952" height="519" alt="image" src=".github/assets/omodscan-address-scan.png" />
+-
+-- Modbus Scanner (support protocols: Modbus RTU, Modbus TCP and Modbus RTU over TCP)
+-  
+-  <img width="803" height="719" alt="image" src=".github/assets/omodscan-scanner.png" />
+-
+-- Modbus Message Parser
+-
+-  <img width="674" height="463" alt="image" src=".github/assets/omodscan-msg-parser.png" />
+-
+-- Modbus User Message
+-
+-  <img width="529" height="722" alt="image" src=".github/assets/omodscan-user-msg.png" />
+-
+-- Device maps: open a [`.mbmap.json`](https://github.com/nobrega8/mbmap-library/blob/main/SPEC.md) file (File > Open) or pick one from the [mbmap-library](https://github.com/nobrega8/mbmap-library) (File > Device Map Library...). Each block of registers opens in its own window, with the data type, byte and word order, device id and the register names as address descriptions
+-
+-
+-# Building
+-  Building is available via cmake (with installed Qt version 5.15 and above) or Qt Creator. Supports both OS Microsoft Windows and Linux.
+-
+-## Project structure
+-
+-```text
+-src/
+-  app/            Application entry point, resources, translations and platform metadata
+-  core/           Data simulation, device maps, persistence types and shared utilities
+-    modbus/       Clients, scanners, protocol types and messages
+-  ui/             Main window, document views and UI helpers
+-    dialogs/      Dialog classes and Qt Designer forms
+-    widgets/      Reusable controls and widgets
+-  tests/          Qt Test suites linked to omodscan_core
+-  cmake/          Shared build, translation and packaging helpers
+-```
+-
+-CMake builds `omodscan_core` and `omodscan_ui` as static libraries and links
+-`omodscan` to the UI library. The dependency direction is `app → ui → core`;
+-`core` has no dependency on Qt Widgets. Configure from `src` as before;
+-application bundles and test executables remain in the build directory root.
+-See [the test guide](src/tests/README.md) for running the regression suites.
+-
+-## Microsoft Windows Building
+-
+-The minimum supported version of Microsoft Windows for building OpenModScan from sources is Windows 10.
+-
+-1. Install latest [git](https://git-scm.com/downloads/win) version
+-2. Run Windows PowerShell terminal as an Administrator
+-3. Clone OpenModScan sources from github repository
+-```powershell
+-git clone https://github.com/sanny32/OpenModScan.git
+-```
+-4. Go to OpenModScan folder
+-```powershell
+-cd OpenModScan
+-```
+-5. Allow script execution in PowerShell terminal
+-```powershell
+-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+-```
+-6. Run the build script
+-```powershell
+-.\build.ps1
+-```
+-If you need to specify Qt framework major version (5 or 6), you can do it in the parameters
+-  - `.\build.ps1 -qt5` or  `.\build.ps1 -qt6`
+-
+-The build script supports building the application only for 64-bit architecture.
+-
+-## Linux Building
+-1. Install [git](https://git-scm.com/downloads/linux) for your Linux distribution
+-2. Run the following commands from the console:
+-```bash
+-git clone https://github.com/sanny32/OpenModScan.git
+-```
+-```bash
+-cd OpenModScan
+-```
+-```bash
+-./build.sh
+-```
+-
+-If you need to specify Qt framework major version (5 or 6), you can do it in the parameters
+-  - `./build.sh -qt5` or  `./build.sh -qt6`
+-
+-## Updating translations
+-
+-Normal builds compile the committed `.ts` catalogs into `.qm` resources in the build directory without modifying the catalogs. Generated `.qm` files are not committed.
+-
+-After adding or changing interface text, update the catalogs explicitly:
+-
+-```bash
+-cmake --build <build-directory> --target update_translations
+-```
+-
+-Edit the `.ts` files in Qt Linguist and commit the changed source text and translations. Source locations are omitted, so moving code or changing line numbers does not change the catalogs.
+-
+-# About supported operating systems
+-
+-The following minimum operating system versions are supported for OpenModScan:
+-
+-- <img src="docs/icons/logo_windows7.svg" width="16" height="16" /> **Microsoft Windows 7**
+-- <img src="docs/icons/logo_debian.svg" width="16" height="16" /> **Debian Linux 11**
+-- <img src="docs/icons/logo_ubuntu.svg" width="16" height="16" /> **Ubuntu Linux 22.04**
+-- <img src="docs/icons/logo_mint.png" width="16" height="16" /> **Mint Linux 22**
+-- <img src="docs/icons/logo_zorin.png" width="16" height="16"> **Zorin OS 18**
+-- <img src="docs/icons/logo_fedora.svg" width="16" height="16" /> **Fedora Linux 41**
+-- <img src="docs/icons/logo_rocky.png" width="16" height="16" /> **Rocky Linux 9.7**
+-- <img src="docs/icons/logo_opensuse.svg" width="16" height="16" /> **OpenSuse Linux 15.6**
+-- <img src="docs/icons/logo_alt.png" width="16" height="16" /> **Alt Linux 11**
+-- <img src="docs/icons/logo_astra.png" width="18" height="18" /> **Astra Linux 1.7**
+-- <img src="docs/icons/logo_redos.png" width="16" height="16" /> **RedOS 8**
+-- <img src="docs/icons/logo_arch.svg" width="16" height="16" /> **Arch** (manual building only)
+-
+-# Install from [binary distributions](https://github.com/sanny32/OpenModScan/releases/latest)
+-
+-Below are the methods for installing OpenModScan for different OS.
+-
+-Version @VERSION_MAJOR@ uses separate package names, the `/opt/OpenModScan@VERSION_MAJOR@` installation directory on Linux, and the `omodscan@VERSION_MAJOR@` launcher. On Windows, it installs as `Open ModScan @VERSION_MAJOR@`.
+-
+-## <img src="docs/icons/logo_windows.svg" width="16" height="16"> Microsoft Windows
+-Run the installer:
+-
+-- For 32-bit Windows: `qt5-omodscan@VERSION_MAJOR@-@PROJECT_VERSION@_x86.exe`
+-- For 64-bit Windows: `qt5-omodscan@VERSION_MAJOR@-@PROJECT_VERSION@_x64.exe` or `qt6-omodscan@VERSION_MAJOR@-@PROJECT_VERSION@_x64.exe`
+-
+-
+-## macOS (Apple Silicon, macOS 12 or later)
+-Download `qt6-omodscan@VERSION_MAJOR@_@PROJECT_VERSION@_arm64.dmg`, open it, and drag `Open ModScan @VERSION_MAJOR@.app` to Applications.
+-
+-The bundle includes the Qt runtime. The application uses an ad-hoc signature; the DMG is not notarized with Apple.
+-
+-## <img src="docs/icons/logo_debian.svg" width="20" height="20"> Debian • <img src="docs/icons/logo_ubuntu.svg" width="20" height="20"> Ubuntu • <img width="20" height="20" src="docs/icons/logo_mint.png" /> Mint • <img src="docs/icons/logo_zorin.png" width="20" height="20"> Zorin • <img width="22" height="22" src="docs/icons/logo_astra.png" /> Astra Linux
+-### Install
+-Install the DEB package from the command line:
+-```bash
+-sudo apt install ./qt6-omodscan@VERSION_MAJOR@_@PROJECT_VERSION@-1_amd64.deb
+-```
+-or if you want to use Qt5 libraries:
+-```bash
+-sudo apt install ./qt5-omodscan@VERSION_MAJOR@_@PROJECT_VERSION@-1_amd64.deb
+-```
+-
+-### Remove
+-To remove the DEB package run:
+-```bash
+-sudo apt remove qt6-omodscan@VERSION_MAJOR@
+-```
+-or for Qt5 package:
+-```bash
+-sudo apt remove qt5-omodscan@VERSION_MAJOR@
+-```
+-
+-## <img src="docs/icons/logo_redhat.svg" width="24" height="24"> RedHat • <img src="docs/icons/logo_fedora.svg" width="20" height="20"> Fedora • <img src="docs/icons/logo_rocky.png" width="20" height="20"> Rocky • <img width="20" height="20" src="docs/icons/logo_redos.png" /> RedOS Linux
+-### Install
+-Install the RPM package from the command line:
+-```bash
+-sudo dnf install ./qt6-omodscan@VERSION_MAJOR@-@PROJECT_VERSION@-1.x86_64.rpm
+-```
+-
+-### Remove
+-To remove the RPM package run:
+-```bash
+-sudo dnf remove qt6-omodscan@VERSION_MAJOR@
+-```
+-
+-## <img src="docs/icons/logo_alt.png" width="24" height="24"> Alt Linux
+-### Install
+-Install the RPM package from the command line as root user:
+-```bash
+-apt-get install ./qt6-omodscan@VERSION_MAJOR@-@PROJECT_VERSION@-1.x86_64.rpm
+-```
+-
+-### Remove
+-To remove the RPM package run as root user:
+-```bash
+-apt-get remove qt6-omodscan@VERSION_MAJOR@
+-```
+-
+-## <img width="20" height="20" src="docs/icons/logo_suse.png" /> SUSE • <img src="docs/icons/logo_opensuse.svg" width="24" height="24" /> OpenSUSE Linux
+-### Install
+-Import qt6-omodscan@VERSION_MAJOR@.rpm.pubkey to rpm repository:
+-```bash
+-sudo rpm --import qt6-omodscan@VERSION_MAJOR@.rpm.pubkey
+-```
+-Install the RPM package using Zypper:
+-```bash
+-sudo zypper install ./qt6-omodscan@VERSION_MAJOR@-@PROJECT_VERSION@-1.x86_64.rpm
+-```
+-
+-### Remove
+-To remove the RPM package run:
+-```bash
+-sudo zypper remove qt6-omodscan@VERSION_MAJOR@
+-```
+-
+-## AppImage (Linux x86_64)
+-Make the downloaded AppImage executable and run it:
+-```bash
+-chmod +x OpenModScan-@PROJECT_VERSION@-x86_64.AppImage
+-./OpenModScan-@PROJECT_VERSION@-x86_64.AppImage
+-```
+-
+-## <img width="18" height="20" src="docs/icons/logo_flatpak.svg" /> Flatpak
+-### Install
+-Install flatpak package run the followning commands:
+-```bash
+-flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+-```
+-```bash
+-flatpak install --user io.github.sanny32.omodscan.flatpak
+-```
+-
+-If you want to use a serial port connection, you must add the user to the `dialout` group
+-```bash
+-sudo usermod -a -G dialout $USER
+-```
+-and then log in to the user again or reboot the computer.
+-
+-### Remove
+-To remove the flatpak package run:
+-```bash
+-flatpak uninstall --user io.github.sanny32.omodscan
+-```
+-# Code Signing Sponsor
+-Windows binaries for this project are signed thanks to **SignPath Foundation**.
+-*   🔐 **Free code signing service:** [SignPath.io](https://signpath.io)
+-*   📜 **Certificate provider:** [SignPath Foundation](https://signpath.org)
+-  
+-# MIT License
+-Copyright 2023-2026 Alexandr Ananev [mail@ananev.org]
+-
+-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+-
+-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+-
+-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+-
+-
++# OpenModScan
++
++[![GitHub all releases](https://img.shields.io/github/downloads/sanny32/OpenModScan/total?logo=github&cacheSeconds=3600)](https://github.com/sanny32/OpenModScan/releases)
++[![GitHub release (latest by date)](https://img.shields.io/github/v/release/sanny32/OpenModScan?logo=github&cacheSeconds=3600)](https://github.com/sanny32/OpenModScan/releases/latest)
++[![License](https://img.shields.io/github/license/sanny32/OpenModScan)](LICENSE.md)
++[![Compatible with .mbmap](https://img.shields.io/badge/compatible-.mbmap-0A7EA4?logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZmZmZiIgZmlsbC1ydWxlPSJldmVub2RkIj4KICA8dGl0bGU+bWJtYXA8L3RpdGxlPgogIDxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDAgLTAuNTUpIj4KICAgIDxyZWN0IHg9IjEuNDUiIHk9IjUuMyIgd2lkdGg9IjIuNiIgaGVpZ2h0PSIyLjYiIHJ4PSIwLjUiLz4KICAgIDxyZWN0IHg9IjUuOTUiIHk9IjUuMyIgd2lkdGg9IjIuNiIgaGVpZ2h0PSIyLjYiIHJ4PSIwLjUiLz4KICAgIDxyZWN0IHg9IjEwLjQ1IiB5PSI1LjMiIHdpZHRoPSIyLjYiIGhlaWdodD0iMi42IiByeD0iMC41Ii8+CiAgICA8cGF0aCBkPSJNMS41NSAxOS4zVjEyLjQ1QTMuNDUgMy40NSAwIDAgMSA3LjI1IDkuODM1QTMuNDUgMy40NSAwIDAgMSAxMi45NSAxMi40NVYxOS4zYTAuNSAwLjUgMCAwIDEtMC41IDAuNUgxMS4wNWEwLjUgMC41IDAgMCAxLTAuNS0wLjVWMTIuNDVBMS4wNSAxLjA1IDAgMCAwIDguNDUgMTIuNDVWMTkuM2EwLjUgMC41IDAgMCAxLTAuNSAwLjVINi41NWEwLjUgMC41IDAgMCAxLTAuNS0wLjVWMTIuNDVBMS4wNSAxLjA1IDAgMCAwIDMuOTUgMTIuNDVWMTkuM2EwLjUgMC41IDAgMCAxLTAuNSAwLjVIMi4wNWEwLjUgMC41IDAgMCAxLTAuNS0wLjVaIi8+CiAgICA8cGF0aCBkPSJNMTUuMDUgNS44YTAuNSAwLjUgMCAwIDEgMC41LTAuNUgxNi45NWEwLjUgMC41IDAgMCAxIDAuNSAwLjVWOUgxOUEzLjQ1IDMuNDUgMCAwIDEgMjIuNDUgMTIuNDVWMTYuMzVBMy40NSAzLjQ1IDAgMCAxIDE5IDE5LjhIMTUuNTVhMC41IDAuNSAwIDAgMS0wLjUtMC41Wk0xNy40NSAxMS40VjE3LjRIMTlBMS4wNSAxLjA1IDAgMCAwIDIwLjA1IDE2LjM1VjEyLjQ1QTEuMDUgMS4wNSAwIDAgMCAxOSAxMS40WiIvPgogIDwvZz4KPC9zdmc+Cg==)](https://github.com/nobrega8/mbmap-library)
++
++OpenModScan is a free and open-source Modbus Master (Client) utility supporting both Modbus-TCP and Modbus-RTU protocols.
++
++<img width="1292" height="759" alt="image" src=".github/assets/omodscan-main.png" />
++
++<img width="1292" height="759" alt="image" src=".github/assets/omodscan-connect.png" />
++
++
++## Features
++
++The following Modbus functions are available:
++
++Discrete Coils/Flags
++
++    0x01 - Read Coils
++    0x02 - Read Discrete Inputs
++    0x05 - Write Single Coil
++    0x0F - Write Multiple Coils
++
++Registers
++
++    0x03 - Read Holding Registers
++    0x04 - Read Input Registers
++    0x06 - Write Single Register
++    0x10 - Write Multiple Registers
++    0x16 - Mask Write Register
++
++## Modbus Logging
++
++<img width="1292" height="759" alt="image" src=".github/assets/omodscan-log.png" />
++
++    
++## Extended Featues
++- Modbus Address Scan
++  
++  <img width="952" height="519" alt="image" src=".github/assets/omodscan-address-scan.png" />
++
++- Modbus Scanner (support protocols: Modbus RTU, Modbus TCP and Modbus RTU over TCP)
++  
++  <img width="803" height="719" alt="image" src=".github/assets/omodscan-scanner.png" />
++
++- Modbus Message Parser
++
++  <img width="674" height="463" alt="image" src=".github/assets/omodscan-msg-parser.png" />
++
++- Modbus User Message
++
++  <img width="529" height="722" alt="image" src=".github/assets/omodscan-user-msg.png" />
++
++- Device maps: open a [`.mbmap.json`](https://github.com/nobrega8/mbmap-library/blob/main/SPEC.md) file (File > Open) or pick one from the [mbmap-library](https://github.com/nobrega8/mbmap-library) (File > Device Map Library...). Each block of registers opens in its own window, with the data type, byte and word order, device id and the register names as address descriptions
++
++
++# Building
++  Building is available via cmake (with installed Qt version 5.15 and above) or Qt Creator. Supports both OS Microsoft Windows and Linux.
++
++## Project structure
++
++```text
++src/
++  app/            Application entry point, resources, translations and platform metadata
++  core/           Data simulation, device maps, persistence types and shared utilities
++    modbus/       Clients, scanners, protocol types and messages
++  ui/             Main window, document views and UI helpers
++    dialogs/      Dialog classes and Qt Designer forms
++    widgets/      Reusable controls and widgets
++  tests/          Qt Test suites linked to omodscan_core
++  cmake/          Shared build, translation and packaging helpers
++```
++
++CMake builds `omodscan_core` and `omodscan_ui` as static libraries and links
++`omodscan` to the UI library. The dependency direction is `app → ui → core`;
++`core` has no dependency on Qt Widgets. Configure from `src` as before;
++application bundles and test executables remain in the build directory root.
++See [the test guide](src/tests/README.md) for running the regression suites.
++
++## Microsoft Windows Building
++
++The minimum supported version of Microsoft Windows for building OpenModScan from sources is Windows 10.
++
++1. Install latest [git](https://git-scm.com/downloads/win) version
++2. Run Windows PowerShell terminal as an Administrator
++3. Clone OpenModScan sources from github repository
++```powershell
++git clone https://github.com/sanny32/OpenModScan.git
++```
++4. Go to OpenModScan folder
++```powershell
++cd OpenModScan
++```
++5. Allow script execution in PowerShell terminal
++```powershell
++Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
++```
++6. Run the build script
++```powershell
++.\build.ps1
++```
++If you need to specify Qt framework major version (5 or 6), you can do it in the parameters
++  - `.\build.ps1 -qt5` or  `.\build.ps1 -qt6`
++
++The build script supports building the application only for 64-bit architecture.
++
++## Linux Building
++1. Install [git](https://git-scm.com/downloads/linux) for your Linux distribution
++2. Run the following commands from the console:
++```bash
++git clone https://github.com/sanny32/OpenModScan.git
++```
++```bash
++cd OpenModScan
++```
++```bash
++./build.sh
++```
++
++If you need to specify Qt framework major version (5 or 6), you can do it in the parameters
++  - `./build.sh -qt5` or  `./build.sh -qt6`
++
++## Updating translations
++
++Normal builds compile the committed `.ts` catalogs into `.qm` resources in the build directory without modifying the catalogs. Generated `.qm` files are not committed.
++
++After adding or changing interface text, update the catalogs explicitly:
++
++```bash
++cmake --build <build-directory> --target update_translations
++```
++
++Edit the `.ts` files in Qt Linguist and commit the changed source text and translations. Source locations are omitted, so moving code or changing line numbers does not change the catalogs.
++
++# About supported operating systems
++
++The following minimum operating system versions are supported for OpenModScan:
++
++- <img src="docs/icons/logo_windows7.svg" width="16" height="16" /> **Microsoft Windows 7**
++- <img src="docs/icons/logo_debian.svg" width="16" height="16" /> **Debian Linux 11**
++- <img src="docs/icons/logo_ubuntu.svg" width="16" height="16" /> **Ubuntu Linux 22.04**
++- <img src="docs/icons/logo_mint.png" width="16" height="16" /> **Mint Linux 22**
++- <img src="docs/icons/logo_zorin.png" width="16" height="16"> **Zorin OS 18**
++- <img src="docs/icons/logo_fedora.svg" width="16" height="16" /> **Fedora Linux 41**
++- <img src="docs/icons/logo_rocky.png" width="16" height="16" /> **Rocky Linux 9.7**
++- <img src="docs/icons/logo_opensuse.svg" width="16" height="16" /> **OpenSuse Linux 15.6**
++- <img src="docs/icons/logo_alt.png" width="16" height="16" /> **Alt Linux 11**
++- <img src="docs/icons/logo_astra.png" width="18" height="18" /> **Astra Linux 1.7**
++- <img src="docs/icons/logo_redos.png" width="16" height="16" /> **RedOS 8**
++- <img src="docs/icons/logo_arch.svg" width="16" height="16" /> **Arch** (manual building only)
++
++# Install from [binary distributions](https://github.com/sanny32/OpenModScan/releases/latest)
++
++Below are the methods for installing OpenModScan for different OS.
++
++Version @VERSION_MAJOR@ uses separate package names, the `/opt/OpenModScan@VERSION_MAJOR@` installation directory on Linux, and the `omodscan@VERSION_MAJOR@` launcher. On Windows, it installs as `Open ModScan @VERSION_MAJOR@`.
++
++## <img src="docs/icons/logo_windows.svg" width="16" height="16"> Microsoft Windows
++Run the installer:
++
++- For 32-bit Windows: `qt5-omodscan@VERSION_MAJOR@-@PROJECT_VERSION@_x86.exe`
++- For 64-bit Windows: `qt5-omodscan@VERSION_MAJOR@-@PROJECT_VERSION@_x64.exe` or `qt6-omodscan@VERSION_MAJOR@-@PROJECT_VERSION@_x64.exe`
++- For Windows on Arm: `qt6-omodscan@VERSION_MAJOR@-@PROJECT_VERSION@_arm64.exe`
++
++
++## macOS (Apple Silicon, macOS 12 or later)
++Download `qt6-omodscan@VERSION_MAJOR@_@PROJECT_VERSION@_arm64.dmg`, open it, and drag `Open ModScan @VERSION_MAJOR@.app` to Applications.
++
++The bundle includes the Qt runtime. The application uses an ad-hoc signature; the DMG is not notarized with Apple.
++
++## <img src="docs/icons/logo_debian.svg" width="20" height="20"> Debian • <img src="docs/icons/logo_ubuntu.svg" width="20" height="20"> Ubuntu • <img width="20" height="20" src="docs/icons/logo_mint.png" /> Mint • <img src="docs/icons/logo_zorin.png" width="20" height="20"> Zorin • <img width="22" height="22" src="docs/icons/logo_astra.png" /> Astra Linux
++### Install
++Install the DEB package from the command line:
++```bash
++sudo apt install ./qt6-omodscan@VERSION_MAJOR@_@PROJECT_VERSION@-1_amd64.deb
++```
++or if you want to use Qt5 libraries:
++```bash
++sudo apt install ./qt5-omodscan@VERSION_MAJOR@_@PROJECT_VERSION@-1_amd64.deb
++```
++
++### Remove
++To remove the DEB package run:
++```bash
++sudo apt remove qt6-omodscan@VERSION_MAJOR@
++```
++or for Qt5 package:
++```bash
++sudo apt remove qt5-omodscan@VERSION_MAJOR@
++```
++
++## <img src="docs/icons/logo_redhat.svg" width="24" height="24"> RedHat • <img src="docs/icons/logo_fedora.svg" width="20" height="20"> Fedora • <img src="docs/icons/logo_rocky.png" width="20" height="20"> Rocky • <img width="20" height="20" src="docs/icons/logo_redos.png" /> RedOS Linux
++### Install
++Install the RPM package from the command line:
++```bash
++sudo dnf install ./qt6-omodscan@VERSION_MAJOR@-@PROJECT_VERSION@-1.x86_64.rpm
++```
++
++### Remove
++To remove the RPM package run:
++```bash
++sudo dnf remove qt6-omodscan@VERSION_MAJOR@
++```
++
++## <img src="docs/icons/logo_alt.png" width="24" height="24"> Alt Linux
++### Install
++Install the RPM package from the command line as root user:
++```bash
++apt-get install ./qt6-omodscan@VERSION_MAJOR@-@PROJECT_VERSION@-1.x86_64.rpm
++```
++
++### Remove
++To remove the RPM package run as root user:
++```bash
++apt-get remove qt6-omodscan@VERSION_MAJOR@
++```
++
++## <img width="20" height="20" src="docs/icons/logo_suse.png" /> SUSE • <img src="docs/icons/logo_opensuse.svg" width="24" height="24" /> OpenSUSE Linux
++### Install
++Import qt6-omodscan@VERSION_MAJOR@.rpm.pubkey to rpm repository:
++```bash
++sudo rpm --import qt6-omodscan@VERSION_MAJOR@.rpm.pubkey
++```
++Install the RPM package using Zypper:
++```bash
++sudo zypper install ./qt6-omodscan@VERSION_MAJOR@-@PROJECT_VERSION@-1.x86_64.rpm
++```
++
++### Remove
++To remove the RPM package run:
++```bash
++sudo zypper remove qt6-omodscan@VERSION_MAJOR@
++```
++
++## AppImage (Linux x86_64)
++Make the downloaded AppImage executable and run it:
++```bash
++chmod +x OpenModScan-@PROJECT_VERSION@-x86_64.AppImage
++./OpenModScan-@PROJECT_VERSION@-x86_64.AppImage
++```
++
++## <img width="18" height="20" src="docs/icons/logo_flatpak.svg" /> Flatpak
++### Install
++Install flatpak package run the followning commands:
++```bash
++flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
++```
++```bash
++flatpak install --user io.github.sanny32.omodscan.flatpak
++```
++
++If you want to use a serial port connection, you must add the user to the `dialout` group
++```bash
++sudo usermod -a -G dialout $USER
++```
++and then log in to the user again or reboot the computer.
++
++### Remove
++To remove the flatpak package run:
++```bash
++flatpak uninstall --user io.github.sanny32.omodscan
++```
++# Code Signing Sponsor
++Windows binaries for this project are signed thanks to **SignPath Foundation**.
++*   🔐 **Free code signing service:** [SignPath.io](https://signpath.io)
++*   📜 **Certificate provider:** [SignPath Foundation](https://signpath.org)
++  
++# MIT License
++Copyright 2023-2026 Alexandr Ananev [mail@ananev.org]
++
++Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
++
++
