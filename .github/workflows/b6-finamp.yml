@@ -40,6 +40,7 @@ jobs:
         git apply --verbose pw/patches/finamp.patch
         git diff --stat
     - name: Set up Rust (for smtc_windows)
+      if: matrix.arch == 'x64'
       uses: hecrj/setup-rust-action@v2
     - name: Determine Flutter version
       id: flutter-version
