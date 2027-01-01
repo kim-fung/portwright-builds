@@ -241,6 +241,8 @@ jobs:
             if (await editor.$('#home-create-tab')) await press(editor, '#home-create-tab')
             await press(editor, '#home-create-project-button'); await wait(3000); await shot(editor, '2-new')
             await press(editor, '#empty-project-tile'); await wait(1500)
+            // "Your computer", because the cloud needs an account
+            console.log('Stored in:', await editor.select('select:has(option[value="LocalFile"])', 'LocalFile')); await wait(1500); await shot(editor, '2-options')
             await press(editor, '#create-project-button')
           } else await until('the objects of the game', () => editor.$('[data-object-name]'), 180000)
           await until('the preview button', () => editor.$('#toolbar-preview-button')); await wait(8000); await shot(editor, '3-scene')

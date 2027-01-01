@@ -111,7 +111,7 @@ jobs:
           console.log('Targets:', (await list()).map(t => `${t.type} ${t.url}`).join('\n'))
           console.log('WhatsApp Web:', text.slice(0, 900))
           if (page) console.log('Browser:', await run(page, 'navigator.userAgent'))
-          for (const t of await list()) { const shot = await call(t, 'Page.captureScreenshot', { format: 'png' }).catch(() => null); if (shot?.data) fs.writeFileSync(path.join(process.env.RESULTS, `page-${t.type}.png`), Buffer.from(shot.data, 'base64')) }
+          for (const t of (await list()).filter(t => t.type === 'page' || t.type === 'webview')) { const shot = await call(t, 'Page.captureScreenshot', { format: 'png' }).catch(() => null); if (shot?.data) fs.writeFileSync(path.join(process.env.RESULTS, `page-${t.type}.png`), Buffer.from(shot.data, 'base64')) }
           process.exit(/canvas: [1-9]/.test(text) ? 0 : 1)
         })().catch(e => { console.error(e); process.exit(1) })
         '@ | Set-Content use.js
