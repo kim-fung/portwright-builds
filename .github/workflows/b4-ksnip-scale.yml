@@ -63,7 +63,7 @@ jobs:
         Add-Type -Namespace W -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern bool GetCursorInfo(byte[] i); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d);'
         function Move-Mouse($x, $y) { [W.M]::SetCursorPos($x, $y) | Out-Null; [W.M]::mouse_event(1, 1, 1, 0, [UIntPtr]::Zero); [W.M]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 200 }
         function Clear-Screen {
-          Get-Process WindowsTerminal, wsl, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process WindowsTerminal, wsl, notepad, WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 3
         }
         function Save-Screen($file) { $b = [Drawing.Bitmap]::new(1024, 768); $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save($file); $g.Dispose(); $b.Dispose() }
@@ -73,7 +73,16 @@ jobs:
         foreach ($x in 0..1023) { foreach ($y in 0..767) { $b.SetPixel($x, $y, [Drawing.Color]::FromArgb([int][math]::Floor($x / 4), [int][math]::Floor($y / 3), 128)) } }
         $b.Save("$PWD\shots\pattern.bmp", [Drawing.Imaging.ImageFormat]::Bmp); $b.Dispose()
         [W.M]::SystemParametersInfoW(20, 0, "$PWD\shots\pattern.bmp", 3) | Out-Null
-        Start-Sleep 5; Clear-Screen; Save-Screen "$PWD\shots\screen.png"
+        # Windows can show its first-start pages over everything, so wait until the wallpaper is visible.
+        $visible = $false
+        foreach ($try in 1..10) {
+          Start-Sleep 5; Clear-Screen; Save-Screen "$PWD\shots\screen.png"
+          $b = [Drawing.Bitmap]::new("$PWD\shots\screen.png"); $c = $b.GetPixel(700, 200); $d = $b.GetPixel(250, 600); $b.Dispose()
+          $visible = [math]::Abs($c.R - 175) -lt 6 -and [math]::Abs($c.G - 66) -lt 6 -and [math]::Abs($d.R - 62) -lt 6 -and [math]::Abs($d.G - 200) -lt 6
+          "Try ${try}: wallpaper visible: $visible"
+          if ($visible) { break }
+        }
+        if (!$visible) { exit 1 }
         foreach ($scale in 1, 2) {
           $env:QT_SCALE_FACTOR = $scale
           Clear-Screen; Move-Mouse 500 350
@@ -164,7 +173,7 @@ jobs:
         Add-Type -Namespace W -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern bool GetCursorInfo(byte[] i); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d);'
         function Move-Mouse($x, $y) { [W.M]::SetCursorPos($x, $y) | Out-Null; [W.M]::mouse_event(1, 1, 1, 0, [UIntPtr]::Zero); [W.M]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 200 }
         function Clear-Screen {
-          Get-Process WindowsTerminal, wsl, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process WindowsTerminal, wsl, notepad, WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 3
         }
         function Save-Screen($file) { $b = [Drawing.Bitmap]::new(1024, 768); $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save($file); $g.Dispose(); $b.Dispose() }
@@ -174,7 +183,16 @@ jobs:
         foreach ($x in 0..1023) { foreach ($y in 0..767) { $b.SetPixel($x, $y, [Drawing.Color]::FromArgb([int][math]::Floor($x / 4), [int][math]::Floor($y / 3), 128)) } }
         $b.Save("$PWD\shots\pattern.bmp", [Drawing.Imaging.ImageFormat]::Bmp); $b.Dispose()
         [W.M]::SystemParametersInfoW(20, 0, "$PWD\shots\pattern.bmp", 3) | Out-Null
-        Start-Sleep 5; Clear-Screen; Save-Screen "$PWD\shots\screen.png"
+        # Windows can show its first-start pages over everything, so wait until the wallpaper is visible.
+        $visible = $false
+        foreach ($try in 1..10) {
+          Start-Sleep 5; Clear-Screen; Save-Screen "$PWD\shots\screen.png"
+          $b = [Drawing.Bitmap]::new("$PWD\shots\screen.png"); $c = $b.GetPixel(700, 200); $d = $b.GetPixel(250, 600); $b.Dispose()
+          $visible = [math]::Abs($c.R - 175) -lt 6 -and [math]::Abs($c.G - 66) -lt 6 -and [math]::Abs($d.R - 62) -lt 6 -and [math]::Abs($d.G - 200) -lt 6
+          "Try ${try}: wallpaper visible: $visible"
+          if ($visible) { break }
+        }
+        if (!$visible) { exit 1 }
         foreach ($scale in 1, 2) {
           $env:QT_SCALE_FACTOR = $scale
           Clear-Screen; Move-Mouse 500 350
