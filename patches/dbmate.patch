@@ -1,0 +1,68 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 2cb684c..fc21933 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -109,6 +109,63 @@ jobs:
+         env:
+           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+ 
++  # Not in the build matrix: the npm packages are generated from that list, and
++  # the npm jobs wait for it.
++  build-windows-arm64:
++    name: Build (windows/arm64)
++    runs-on: windows-11-arm
++    timeout-minutes: 60
++    env:
++      CC: aarch64-w64-mingw32-gcc
++
++    steps:
++      - uses: actions/checkout@v7
++
++      - uses: actions/setup-go@v7
++        with:
++          go-version-file: go.mod
++
++      # The gcc on this image can only build x64 programs
++      - name: Setup environment
++        shell: bash
++        env:
++          LLVM_MINGW: llvm-mingw-20261215-ucrt-aarch64
++          SHA256: 229e7ee3a76c1a8a1814691508bbd1671976262f7b63b9c260aeac3bad047bc6
++        run: |
++          choco install sqlite
++          cd "$RUNNER_TEMP"
++          curl -fsSLO "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$LLVM_MINGW.zip"
++          echo "$SHA256 *$LLVM_MINGW.zip" | sha256sum -c
++          /c/Windows/System32/tar -xf "$LLVM_MINGW.zip"
++          cygpath -w "$PWD/$LLVM_MINGW/bin" >> "$GITHUB_PATH"
++
++      - name: Check sqlite3 version
++        run: sqlite3 --version
++
++      - run: go mod download
++
++      - run: make build ls
++        env:
++          OUTPUT: dbmate-windows-arm64
++
++      - run: make test
++
++      - run: dist/dbmate-windows-arm64 --help
++
++      - name: Upload build artifacts
++        uses: actions/upload-artifact@v7
++        with:
++          name: dbmate-windows-arm64
++          path: dist/dbmate-*
++
++      - name: Publish binaries
++        uses: softprops/action-gh-release@v3
++        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
++        with:
++          files: dist/dbmate-*
++        env:
++          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
++
+   docker:
+     name: Docker Test (linux/amd64)
+     runs-on: ubuntu-latest

@@ -1,0 +1,60 @@
+# Stand-ins for dbmate's jobs: a failed, a cancelled and a hanging Arm64 job must not stop npm and Docker, a failed x64 build must. The Arm64 jobs and one x64 job fail on purpose, only the Check job must pass. Publishes nothing.
+name: dbmate release safety
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b7-dbmate-timeout.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo built
+  build-windows-arm64-failed:
+    runs-on: ubuntu-latest
+    steps:
+    - run: exit 1
+  build-windows-arm64-at-its-limit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+    - run: sleep 600
+  npm:
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+    - run: echo npm
+  npm-publish:
+    runs-on: ubuntu-latest
+    needs: npm
+    steps:
+    - run: sleep 90
+    - run: echo published
+  docker-publish:
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+    - run: echo published
+  x64-failed-build:
+    runs-on: ubuntu-latest
+    steps:
+    - run: exit 1
+  x64-failed-npm:
+    runs-on: ubuntu-latest
+    needs: x64-failed-build
+    steps:
+    - run: echo npm
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    needs: [build-windows-arm64-failed, build-windows-arm64-at-its-limit, npm-publish, docker-publish, x64-failed-npm]
+    if: always()
+    steps:
+    - name: Compare
+      env:
+        GOT: ${{ needs.build-windows-arm64-failed.result }} ${{ needs.build-windows-arm64-at-its-limit.result }} ${{ needs.npm-publish.result }} ${{ needs.docker-publish.result }} ${{ needs.x64-failed-npm.result }}
+      run: |-
+        echo "$GOT"
+        [ "$GOT" = 'failure cancelled success success skipped' ]
