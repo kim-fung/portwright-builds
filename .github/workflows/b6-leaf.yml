@@ -22,7 +22,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: RivoLink/leaf
-        ref: c08d105132d622e5c0d67e3b07f07ed4cbd294b1
+        ref: 0a63ad4b6645e1e2c67e7b216c5d0187d856f9d1
         persist-credentials: false
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -69,7 +69,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: RivoLink/leaf
-        ref: c08d105132d622e5c0d67e3b07f07ed4cbd294b1
+        ref: 0a63ad4b6645e1e2c67e7b216c5d0187d856f9d1
         persist-credentials: false
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -208,7 +208,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: RivoLink/leaf
-        ref: c08d105132d622e5c0d67e3b07f07ed4cbd294b1
+        ref: 0a63ad4b6645e1e2c67e7b216c5d0187d856f9d1
         persist-credentials: false
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -228,7 +228,7 @@ jobs:
       env:
         EXPECT: ${{ matrix.os == 'windows-11-arm' && 'Release does not contain asset leaf-windows-arm64.exe' || 'leaf updated from 1.0.0 to' }}
       run: |-
-        $text = [IO.File]::ReadAllText("$PWD/Cargo.toml") -replace '(?m)^version = "1\.29\.4"', 'version = "1.0.0"'
+        $text = [IO.File]::ReadAllText("$PWD/Cargo.toml") -replace '(?m)^version = "1\.29\.5"', 'version = "1.0.0"'
         [IO.File]::WriteAllText("$PWD/Cargo.toml", $text)
         cargo build
         $answer = (& target/debug/leaf.exe --update 2>&1 | Out-String)
@@ -244,7 +244,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: RivoLink/leaf
-        ref: c08d105132d622e5c0d67e3b07f07ed4cbd294b1
+        ref: 0a63ad4b6645e1e2c67e7b216c5d0187d856f9d1
         persist-credentials: false
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
