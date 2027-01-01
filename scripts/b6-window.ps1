@@ -8,6 +8,7 @@ public static class Desk {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(int flags, int x, int y, int data, IntPtr extra);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);
 }
 '@
 # The Arm64 machine shows a window about WSL updates from time to time
@@ -32,4 +33,5 @@ function Set-Front([int[]]$Ids) {
   }
   throw 'The window did not come to the front'
 }
+function Hide-Window([int]$Id) { $w = (Get-Process -Id $Id).MainWindowHandle; if ($w -eq 0) { throw 'No window' }; $null = [Desk]::ShowWindow($w, 6); Write-Host 'Window minimized' }
 function Send-Keys($keys) { [Windows.Forms.SendKeys]::SendWait($keys) }

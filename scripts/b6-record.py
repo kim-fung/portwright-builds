@@ -65,10 +65,19 @@ hosts = sd.query_hostapis()
 device = next(i for i, d in enumerate(sd.query_devices()) if d['max_input_channels'] and 'CABLE Output' in d['name'] and hosts[d['hostapi']]['name'] == 'Windows WASAPI')
 rate = int(sd.query_devices(device)['default_samplerate'])
 blocks, times = [], []
-with sd.InputStream(rate, 480, device, 1, 'float32') as stream:  # no callback: closing one crashed Python on Arm64
-    for _ in range(int(seconds * rate / 480)):
-        blocks.append(stream.read(480)[0][:, 0].copy())
-        times.append(time.perf_counter())
+done = threading.Event()
+def keep(data, frames, when, status):
+    times.append(time.perf_counter())
+    blocks.append(data[:, 0].copy())
+    if status:
+        print('Recorder:', status, flush=True)
+    if sum(map(len, blocks)) >= seconds * rate:
+        raise sd.CallbackStop  # closing a stream that still runs crashed Python on Arm64
+stream = sd.InputStream(rate, device=device, channels=1, dtype='float32', callback=keep, finished_callback=done.set)
+stream.start()
+if not done.wait(seconds + 20):
+    sys.exit('The recording did not finish')
+stream.close()
 x = np.concatenate(blocks)
 ends = np.cumsum([len(b) for b in blocks])
 skip = len(blocks) // 10  # the first blocks can arrive late

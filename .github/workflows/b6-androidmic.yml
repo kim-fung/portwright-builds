@@ -95,7 +95,7 @@ jobs:
       run: |-
         $folder = "$env:APPDATA\teamclouday\AndroidMic\config"
         New-Item -ItemType Directory -Force $folder | Out-Null
-        Set-Content "$folder\AndroidMic.toml" "connection_mode = `"Tcp`"`nip = `"127.0.0.1`"`nport = 54345`nauto_connect = true"
+        Set-Content "$folder\AndroidMic.toml" "connection_mode = `"Tcp`"`nip = `"127.0.0.1`"`nport = 54345`nauto_connect = true`ntarget_latency_ms = 100"
         'Start-Sleep 5; Get-NetTCPConnection -LocalPort 54345 -State Listen | Format-Table LocalAddress, LocalPort, OwningProcess' | Set-Content "$env:RUNNER_TEMP\wait.ps1"
     - uses: ./tools/start-test
       with:
@@ -105,6 +105,9 @@ jobs:
         expect: ${{ matrix.arch }}
         seconds: '20'
         script: |
+          # No graphics card here: drawing the sound curve in software takes time away from the sound
+          . ./tools/scripts/b6-window.ps1
+          Hide-Window $env:APP_PROCESS_ID
           . "$env:RUNNER_TEMP\wait.ps1"
           python tools/scripts/b6-record.py phone 6 "$env:RESULTS/tone.wav" tone 1000 3
           if ($LASTEXITCODE) { throw 'The tone did not arrive' }
@@ -116,14 +119,15 @@ jobs:
       shell: pwsh
       run: |-
         $ErrorActionPreference='Stop'
+        . ./tools/scripts/b6-window.ps1
         Get-Process android-mic -ErrorAction Ignore | Stop-Process -Force
         $config = "$env:APPDATA\teamclouday\AndroidMic\config\AndroidMic.toml"
         foreach ($kind in 'none', 'Rnnoise', 'Speexdsp') {
           Start-Sleep 3
           $more = if ($kind -eq 'none') { 'denoise = false' } else { "denoise = true`ndenoise_kind = `"$kind`"" }
-          Set-Content $config "connection_mode = `"Tcp`"`nip = `"127.0.0.1`"`nport = 54345`nauto_connect = true`n$more"
+          Set-Content $config "connection_mode = `"Tcp`"`nip = `"127.0.0.1`"`nport = 54345`nauto_connect = true`ntarget_latency_ms = 100`n$more"
           $app = Start-Process $env:APP -PassThru
-          Start-Sleep 15
+          Start-Sleep 12; Hide-Window $app.Id; Start-Sleep 3
           Write-Host "Noise reduction: $kind"
           python tools/scripts/b6-record.py phone 6 "$kind.wav" voice
           if ($LASTEXITCODE) { throw "${kind}: the recording failed with exit code $LASTEXITCODE" }
