@@ -21,6 +21,11 @@ int main(int, char **argv) {
     STEP(git_tree_lookup(&tree, repo, &tree_oid));
     STEP(git_signature_now(&sig, "QOwnNotes", "noreply@qownnotes.org"));
     if (git_repository_head(&ref, repo) == 0) STEP(git_reference_peel((git_object **)&parent, ref, GIT_OBJECT_COMMIT));
+#ifdef ARRAY
+    const git_commit *parents[] = {parent};
+    STEP(git_commit_create(&commit_oid, repo, "HEAD", sig, sig, nullptr, "QOwnNotes commit", tree, parent ? 1 : 0, parents));
+#else
     STEP(git_commit_create_v(&commit_oid, repo, "HEAD", sig, sig, nullptr, "QOwnNotes commit", tree, parent ? 1 : 0, parent));
+#endif
     puts("done");
 }
