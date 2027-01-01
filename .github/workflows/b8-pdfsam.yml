@@ -39,7 +39,7 @@ jobs:
     - name: Set up JDK
       uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
       with:
-        java-version: 25
+        java-version: ${{ matrix.os == 'windows-11-arm' && '25.0.4' || '25' }}
         distribution: 'liberica'
         java-package: 'jdk+fx'
         cache: ''

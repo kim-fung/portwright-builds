@@ -1,5 +1,5 @@
 diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
-index 68994563..deb9729b 100644
+index 68994563..56fa8e79 100644
 --- a/.github/workflows/release.yml
 +++ b/.github/workflows/release.yml
 @@ -12,8 +12,9 @@ jobs:
@@ -13,7 +13,17 @@ index 68994563..deb9729b 100644
      name: build ${{ matrix.os }}
      steps:
        - name: Checkout repo
-@@ -47,15 +48,25 @@ jobs:
+@@ -36,7 +37,8 @@ jobs:
+       - name: Set up JDK
+         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+         with:
+-          java-version: 25
++          # Java 25.0.5 crashes on Windows ARM64 when a screen reader reads a JavaFX window (JDK-8391359)
++          java-version: ${{ matrix.os == 'windows-11-arm' && '25.0.4' || '25' }}
+           distribution: 'liberica'
+           java-package: 'jdk+fx'
+           cache: ''
+@@ -47,15 +49,25 @@ jobs:
          run: sudo apt-get update && sudo apt-get install -y gettext
  
        - name: Install scoop on Windows
@@ -42,7 +52,7 @@ index 68994563..deb9729b 100644
          shell: pwsh
          run: |
            $sdkBin = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Directory |
-@@ -64,7 +75,7 @@ jobs:
+@@ -64,7 +76,7 @@ jobs:
            echo $x64 >> $env:GITHUB_PATH
  
        - name: Setup Azure Trusted Signing dlib on Windows
@@ -51,7 +61,7 @@ index 68994563..deb9729b 100644
          shell: pwsh
          run: |
            $pkg = "Microsoft.Trusted.Signing.Client"
-@@ -75,7 +86,7 @@ jobs:
+@@ -75,7 +87,7 @@ jobs:
            echo "AZURE_CODESIGNING_DLIB=$($dlib.FullName)" >> $env:GITHUB_ENV
  
        - name: Create signing metadata file on Windows
@@ -60,7 +70,7 @@ index 68994563..deb9729b 100644
          shell: bash
          run: |
            echo '${{ secrets.AZURE_SIGNING_METADATA_JSON }}' > $RUNNER_TEMP/signing-metadata.json
-@@ -90,7 +101,8 @@ jobs:
+@@ -90,7 +102,8 @@ jobs:
            AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
            AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
            AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
