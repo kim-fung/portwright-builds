@@ -1,0 +1,216 @@
+# Builds Omnilogue for Arm64 and x64 from a pinned commit with the change in patches/, makes latest.json with the project's own steps, then installs, uses and updates the app. Publishes nothing.
+name: Omnilogue on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-omnilogue.yml
+permissions:
+  contents: read
+env:
+  REF: 5fd59230f81e4dc416ff5288d2dd74f90b3d61e5
+  RELEASE: v2.2.8
+jobs:
+  key:
+    name: A throw-away key for the updater
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/setup-node@v6
+      with:
+        node-version: 24
+    # Only for this test. The project's own key is a secret and isn't used.
+    - run: |-
+        mkdir key
+        npx --yes @tauri-apps/cli@2 signer generate --ci -p '' -w key/test.key
+        node -e '
+          const fs = require("fs");
+          fs.writeFileSync("key/test.conf.json", JSON.stringify({ plugins: { updater: { pubkey: fs.readFileSync("key/test.key.pub", "utf8").trim(), endpoints: ["http://127.0.0.1:8123/latest.json"], dangerousInsecureTransportProtocol: true } } }));'
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: test-key
+        path: key
+        retention-days: 1
+  build:
+    name: Build (${{ matrix.arch }})
+    needs: key
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { arch: arm64, target: aarch64-pc-windows-msvc, args: '--target aarch64-pc-windows-msvc' }
+        - { arch: x64, target: '', args: '' }
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: jhlee0409/omnilogue
+        ref: ${{ env.REF }}
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        path: pw-tools
+        persist-credentials: false
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        mv pw-tools ../pw
+        git apply --verbose ../pw/patches/omnilogue.patch
+        git diff --stat
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: test-key
+        path: key
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.13'
+    - run: python -m pip install -q pyyaml "git+https://github.com/kim-fung/portwright@v0.11.0"
+    - name: Key for this test
+      shell: bash
+      run: |-
+        mv key ../key
+        { echo 'TAURI_SIGNING_PRIVATE_KEY<<END'; cat ../key/test.key; echo; echo END; } >> "$GITHUB_ENV"
+    - uses: extractions/setup-just@v2
+    - uses: pnpm/action-setup@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 20
+        cache: pnpm
+        cache-dependency-path: pnpm-lock.yaml
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: ${{ matrix.target }}
+    - run: pnpm install --frozen-lockfile --prefer-offline
+    - name: Build with tauri-action, without a release
+      uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5
+      env:
+        TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+      with:
+        args: ${{ matrix.args }} --config ../key/test.conf.json
+    - name: The project's own step for the portable ZIP
+      run: python ../pw/scripts/b8-steps.py .github/workflows/updater-release.yml build-tauri matrix.platform=windows-latest "matrix.target=${{ matrix.target }}" "needs.create-release.outputs.tag=$env:RELEASE" -- 'Create portable Windows zip'
+    - name: Files and architectures
+      run: |-
+        New-Item -ItemType Directory dist | Out-Null
+        $out = 'src-tauri/target/${{ matrix.target }}/release/bundle'
+        Copy-Item $out/nsis/*-setup.exe*, $out/msi/*.msi*, *-portable.zip dist
+        Get-ChildItem dist | Format-Table Name, Length
+        Get-ChildItem dist -Include *.exe, *.msi, *.zip -Recurse | ForEach-Object { python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: omnilogue-${{ matrix.arch }}
+        path: dist
+        if-no-files-found: error
+        retention-days: 5
+  latest-json:
+    name: latest.json with and without Arm64
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: jhlee0409/omnilogue
+        ref: ${{ env.REF }}
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        path: pw
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: omnilogue-*
+        path: build
+        merge-multiple: true
+    - uses: actions/setup-node@v6
+      with:
+        node-version: 24
+    - env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        set -euo pipefail
+        git apply pw/patches/omnilogue.patch
+        gh api "repos/jhlee0409/omnilogue/releases/tags/$RELEASE" > release.json
+        curl -fsSLo old.json "https://github.com/jhlee0409/omnilogue/releases/download/$RELEASE/latest.json"
+        python3 -c 'import yaml' || pip3 install --break-system-packages pyyaml
+        python3 - <<'EOF'
+        import json, os, yaml
+        release = json.load(open('release.json')); steps = {}
+        for name, job in (('updater-release', 'generate-updater-metadata'), ('updater-release-retry', 'finalize-release')):
+            flow = yaml.safe_load(open(f'.github/workflows/{name}.yml', encoding='utf-8'))
+            s = next(s for s in flow['jobs'][job]['steps'] if s['name'] == 'Generate and upload latest.json')['with']['script']
+            steps[name] = s.replace('${{ needs.create-release.outputs.release_id }}', str(release['id'])).replace('${{ needs.create-release.outputs.tag }}', release['tag_name'])
+            assert '${{' not in steps[name]
+        json.dump(steps, open('steps.json', 'w'))
+        EOF
+        node pw/scripts/b8-omnilogue-latest.mjs steps.json release.json old.json latest "$(ls build/*_arm64-setup.exe.sig)"
+        # For the update test, the x64 entry also gets the signature of this run
+        node -e '
+          const fs = require("fs"), f = "latest/updater-release.json", m = JSON.parse(fs.readFileSync(f));
+          m.platforms["windows-x86_64"].signature = fs.readFileSync("build/" + fs.readdirSync("build").find(n => n.endsWith("_x64-setup.exe.sig")), "utf8");
+          fs.writeFileSync(f, JSON.stringify(m, null, 2)); console.log(Object.entries(m.platforms).map(([k, v]) => k + " " + v.url).join("\n"));'
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: latest-json
+        path: latest
+        retention-days: 5
+  use:
+    name: Install, use and update (${{ matrix.arch }} on ${{ matrix.os }})
+    needs: [build, latest-json]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { arch: arm64, os: windows-11-arm }
+        - { arch: x64, os: windows-latest }
+        - { arch: x64, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        path: pw
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: omnilogue-*
+        path: build
+        merge-multiple: true
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: latest-json
+        path: latest
+    - uses: actions/setup-node@v6
+      with:
+        node-version: 24
+    - name: Debugging port for the test
+      run: |-
+        $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+        New-Item $key -Force | Out-Null; Set-ItemProperty $key 'claude-code-history-viewer.exe' '--remote-debugging-port=9222 --remote-allow-origins=*'
+    - uses: ./pw/start-test
+      with:
+        path: build/*_${{ matrix.arch }}-setup.exe
+        main: claude-code-history-viewer.exe
+        window: 'true'
+        seconds: '20'
+        expect: ${{ matrix.arch }}
+        artifact: omnilogue-start-${{ matrix.arch }}-${{ matrix.os }}
+    - name: Show a conversation and update
+      run: |-
+        Stop-Process -Name claude-code-history-viewer -Force -ErrorAction SilentlyContinue; Start-Sleep 5
+        function Find { Get-ChildItem $env:LOCALAPPDATA, $env:ProgramFiles -Recurse -Filter claude-code-history-viewer.exe -ErrorAction SilentlyContinue | Select-Object -First 1 }
+        $exe = Find
+        if (!$exe) { Start-Process (Get-Item build/*_${{ matrix.arch }}-setup.exe).FullName '/S' -Wait; Start-Sleep 5; $exe = Find }
+        $exe.FullName
+        node pw/scripts/b8-omnilogue.mjs $exe.FullName results latest/updater-release.json build ${{ matrix.arch }}
+        if ($LASTEXITCODE) { throw 'The test failed' }
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: always()
+      with:
+        name: omnilogue-use-${{ matrix.arch }}-${{ matrix.os }}
+        path: results
+        if-no-files-found: warn
+        retention-days: 5

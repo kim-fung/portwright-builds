@@ -1,0 +1,116 @@
+diff --git a/.github/workflows/updater-release-retry.yml b/.github/workflows/updater-release-retry.yml
+index 99cf85d..16ca200 100644
+--- a/.github/workflows/updater-release-retry.yml
++++ b/.github/workflows/updater-release-retry.yml
+@@ -89,6 +89,14 @@ jobs:
+               const signature = windows.sig ? await fetchSignature(windows.sig.id) : '';
+               platforms['windows-x86_64'] = { signature, url: getPublicUrl(windows.asset.name) };
+             }
++            // Windows Arm64: optional, a release without it still updates everyone else
++            const windowsArm = findAssetPair(/arm64-setup\.exe$/, /arm64-setup\.exe\.sig$/);
++            if (windowsArm.asset && windowsArm.sig) {
++              const signature = await fetchSignature(windowsArm.sig.id);
++              if (signature.trim()) {
++                platforms['windows-aarch64'] = { signature, url: getPublicUrl(windowsArm.asset.name) };
++              }
++            }
+ 
+             const { updaterNotes } = require('./.github/scripts/release-notes.cjs');
+             const latestJson = {
+diff --git a/.github/workflows/updater-release.yml b/.github/workflows/updater-release.yml
+index 79688b9..d5e660a 100644
+--- a/.github/workflows/updater-release.yml
++++ b/.github/workflows/updater-release.yml
+@@ -107,8 +107,15 @@ jobs:
+           - platform: windows-latest
+             args: ''
+             target: ''
++          # Windows - Arm64
++          - platform: windows-latest
++            args: '--target aarch64-pc-windows-msvc'
++            target: 'aarch64-pc-windows-msvc'
+ 
+     runs-on: ${{ matrix.platform }}
++    # A failed Windows Arm64 build does not hold back the release
++    continue-on-error: ${{ matrix.target == 'aarch64-pc-windows-msvc' }}
++    timeout-minutes: ${{ matrix.target == 'aarch64-pc-windows-msvc' && 120 || 360 }}
+     steps:
+       # The tag, not the ref the run started from: a manual run starts on a
+       # branch, and building the branch head would ship something other than
+@@ -146,7 +153,7 @@ jobs:
+         with:
+           workspaces: './src-tauri -> target'
+           add-rust-environment-hash-key: 'false'
+-          key: ${{ hashFiles('src-tauri/Cargo.toml', 'src-tauri/.cargo/config.toml') }}
++          key: ${{ hashFiles('src-tauri/Cargo.toml', 'src-tauri/.cargo/config.toml') }}${{ matrix.target == 'aarch64-pc-windows-msvc' && '-arm64' || '' }}
+           cache-workspace-crates: 'true'
+           cache-on-failure: 'true'
+ 
+@@ -154,6 +161,7 @@ jobs:
+         run: pnpm install --frozen-lockfile --prefer-offline
+ 
+       - uses: tauri-apps/tauri-action@v0
++        timeout-minutes: ${{ matrix.target == 'aarch64-pc-windows-msvc' && 60 || 360 }}
+         id: tauri-build
+         env:
+           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+@@ -232,7 +240,7 @@ jobs:
+           }
+ 
+           # Dynamically find the main exe, excluding setup/installer/uninstall binaries
+-          $candidates = @(Get-ChildItem "src-tauri/target/release/*.exe" |
++          $candidates = @(Get-ChildItem "src-tauri/target/${{ matrix.target }}/release/*.exe" |
+             Where-Object { $_.Name -notmatch '(?i)(setup|install|uninstall)' })
+ 
+           if ($candidates.Count -ne 1) {
+@@ -242,7 +250,7 @@ jobs:
+           $exe = $candidates[0]
+           Write-Output "Found exe: $($exe.FullName)"
+ 
+-          $zipName = "Claude.Code.History.Viewer_${version}_x64-portable.zip"
++          $zipName = "Claude.Code.History.Viewer_${version}_${{ matrix.target && 'arm64' || 'x64' }}-portable.zip"
+           Compress-Archive -Path $exe.FullName -DestinationPath $zipName
+ 
+           if (-not (Test-Path $zipName)) {
+@@ -459,6 +467,14 @@ jobs:
+               const signature = windows.sig ? await fetchSignature(windows.sig.id) : '';
+               platforms['windows-x86_64'] = { signature, url: getPublicUrl(windows.asset.name) };
+             }
++            // Windows Arm64: optional, a release without it still updates everyone else
++            const windowsArm = findAssetPair(/arm64-setup\.exe$/, /arm64-setup\.exe\.sig$/);
++            if (windowsArm.asset && windowsArm.sig) {
++              const signature = await fetchSignature(windowsArm.sig.id);
++              if (signature.trim()) {
++                platforms['windows-aarch64'] = { signature, url: getPublicUrl(windowsArm.asset.name) };
++              }
++            }
+             for (const target of ['darwin-aarch64', 'darwin-x86_64', 'linux-x86_64', 'windows-x86_64']) {
+               if (!platforms[target]?.signature?.trim()) {
+                 throw new Error(`Cannot generate updater metadata: missing signed asset for ${target}`);
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 5dddb90..103bf09 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ## [Unreleased]
+ 
++### Added
++- **A native Windows Arm64 build of the desktop app** (setup EXE, MSI and portable ZIP), for PCs with a Snapdragon processor. It updates itself to the next Arm64 build.
++
+ ## [2.2.8] - 2027-01-02
+ 
+ ### Fixed
+diff --git a/docs/release/desktop-release.md b/docs/release/desktop-release.md
+index 70b7725..12db771 100644
+--- a/docs/release/desktop-release.md
++++ b/docs/release/desktop-release.md
+@@ -78,6 +78,8 @@ gh release view "$tag"
+ - Verify `latest.json` contains a URL and nonempty signature for each of
+   `darwin-aarch64`, `darwin-x86_64`, `linux-x86_64` and `windows-x86_64`.
+   Both macOS entries use the universal build.
++- The Windows Arm64 build is optional: if it fails, the release goes out
++  without it and `latest.json` has no `windows-aarch64` entry.
+ - Check release highlights against the tagged changelog. If the tag exists
+   but the push event was missed, the workflow accepts the existing tag as a
+   manual input. To correct published copy, use
