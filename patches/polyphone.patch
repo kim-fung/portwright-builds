@@ -362,6 +362,21 @@ index 0b1a4c2f..f35828ed 100644
  
  [Languages]
  Name: "catalan"; MessagesFile: "compiler:Languages\Catalan.isl"
+diff --git a/sources/CMakeLists.txt b/sources/CMakeLists.txt
+index 4eaa463a..82f0f265 100644
+--- a/sources/CMakeLists.txt
++++ b/sources/CMakeLists.txt
+@@ -39,6 +39,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
+ # -std=c++17, not gnu++17: with GNU extensions, GCC may fuse multiplications and additions (FMA, ARM) and the
+ # renderings would differ
+ set(CMAKE_CXX_EXTENSIONS OFF)
++# Clang fuses them in both modes: turned off for Windows on ARM (sfArk also needs these exact roundings)
++if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
++    add_compile_options(-ffp-contract=off)
++endif()
+ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+ endif()
 diff --git a/sources/changelog b/sources/changelog
 index 98e4c8e8..595da2a7 100644
 --- a/sources/changelog

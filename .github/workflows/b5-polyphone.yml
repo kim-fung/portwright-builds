@@ -1,5 +1,6 @@
 # Builds Polyphone for Windows Arm64 and x64 from a pinned commit with the change in patches/, plays and converts small soundfonts and starts it. Publishes nothing.
 name: b5-polyphone
+run-name: Polyphone on Windows Arm64
 'on':
   workflow_dispatch: null
   push:
@@ -48,6 +49,13 @@ jobs:
       shell: msys2 {0}
       run: |
         cmake --build build --parallel $(nproc)
+    - name: Options of the compiler
+      shell: msys2 {0}
+      run: |-
+        grep -cE '^  FLAGS = ' build/build.ninja
+        grep -E '^  FLAGS = ' build/build.ninja | sort | uniq -c
+        if grep -E '^  FLAGS = ' build/build.ninja | grep -v -- '-ffp-contract=off'; then echo "option missing"; exit 1; fi
+        echo "fused instructions in polyphone.exe: $(objdump -d build/bin/polyphone.exe | grep -cE '\s(fn?m(add|sub)|fml[as])\s')"
     - name: Prepare deployment with windeployqt
       shell: msys2 {0}
       run: |
@@ -196,37 +204,124 @@ jobs:
           packaging/windows/Polyphone_*.exe
         retention-days: 5
         if-no-files-found: error
-    - name: Play and convert soundfonts
+    - name: Soundfonts of the tests
       if: ${{ !cancelled() }}
       shell: bash
       run: |-
-        set -u
-        mkdir -p sf renders convert
-        python tests/render/make_test_soundfont.py sf/polyphone-test.sf2
-        python tests/render/make_test_soundfont.py sf/polyphone-test-dmod.sf2 dmod
+        set -eu
+        py=$(command -v python || command -v python3)
+        mkdir -p sf
+        "$py" - <<'EOF'
+        import hashlib, io, lzma, tarfile, urllib.request
+        base = 'http://deb.debian.org/debian/pool/main/'
+        for path, sha256 in (
+                ('f/fluid-soundfont/fluid-soundfont-gm_3.1-5.3_all.deb', '6f531493ac4e4d9772fd96b2488ea1790af81c196135fbdd25997da0781fc60e'),
+                ('t/timgm6mb-soundfont/timgm6mb-soundfont_1.3-5_all.deb', '034abdfb296d9353433513dad5dbdcab46425ee6008fc02fe7039b46e75edc54')):
+            data = urllib.request.urlopen(base + path).read()
+            assert hashlib.sha256(data).hexdigest() == sha256, path
+            i = 8
+            while i < len(data):
+                size = int(data[i + 48:i + 58])
+                if data[i:i + 8] == b'data.tar':
+                    with tarfile.open(fileobj=io.BytesIO(lzma.decompress(data[i + 60:i + 60 + size]))) as tar:
+                        for member in tar:
+                            if member.isfile() and member.name.endswith('.sf2'):
+                                name = member.name.split('/')[-1]
+                                open('sf/' + name, 'wb').write(tar.extractfile(member).read())
+                i += 60 + size + (size & 1)
+        EOF
+        "$py" tests/render/make_test_soundfont.py sf/polyphone-test.sf2
+        "$py" tests/render/make_test_soundfont.py sf/polyphone-test-dmod.sf2 dmod
         for f in VintageDreamsWaves-v2.sf2 VintageDreamsWaves-v2.sf3; do curl -sSfL --retry 3 -o sf/$f https://raw.githubusercontent.com/FluidSynth/fluidsynth/v2.3.4/sf2/$f; done
         echo "52132b2b83994f0067d3a66b93b4f1b67d53ff8c0d3be90d39f23f92b4585cdd *sf/VintageDreamsWaves-v2.sf2
         bbb921fa98a3705d304f05904f06952b75e1cfe1ada086590d36cbd6efec1a40 *sf/VintageDreamsWaves-v2.sf3" | sha256sum -c -
-        p=deploy/polyphone.exe; bad=0
-        for c in tests/render/cases/*.txt; do
-          s=$(sed -n 's/^# soundfont: *//p' "$c" | head -n 1 | tr -d '\r'); [ -f "sf/$s" ] || continue
-          n=$(basename "$c" .txt)
-          $p -5 -i "sf/$s" -c "$c" -d renders -o "$n"; r=$?
-          echo "$n: exit $r, $(stat -c %s "renders/$n.wav" 2>/dev/null) bytes"; [ $r = 0 ] && [ -s "renders/$n.wav" ] || bad=1
+        ls -l sf
+        cat > helpers.sh <<'END'
+        set +e -u
+        export QT_QPA_PLATFORM=offscreen
+        py=$(command -v python || command -v python3)
+        p=deploy/polyphone.exe; [ -e $p ] || p=build/appimage/bin/polyphone
+        mkdir -p hashes
+        bad=0
+        render() { # <output directory> [mode]
+          mkdir -p "$1"
+          for c in tests/render/cases/*.txt; do
+            s=$(sed -n 's/^# soundfont: *//p' "$c" | head -n 1 | tr -d '\r'); n=$(basename "$c" .txt)
+            $p -5 -i "sf/$s" -c "$c${2:+|$2}" -d "$1" -o "$n" > log.txt 2>&1; r=$?
+            if [ $r != 0 ] || [ ! -s "$1/$n.wav" ]; then echo "FAILED $n ${2:-}: exit $r"; cat log.txt; bad=1; fi
+          done
+          echo "$1: $(ls "$1" | wc -l) of $(ls tests/render/cases/*.txt | wc -l) cases"
+        }
+        hash() { # <list> <sf2 files>: whole file, then the samples alone
+          list=$1; shift
+          "$py" - "$@" <<'EOF' | tee -a "hashes/$list"
+        import hashlib, sys
+        for path in sys.argv[1:]:
+            data = open(path, 'rb').read()
+            i = data.index(b'smpl')
+            size = int.from_bytes(data[i + 4:i + 8], 'little')
+            print(path.replace(chr(92), '/').split('/')[-1], len(data), hashlib.sha256(data).hexdigest(), 'samples', hashlib.sha256(data[i + 8:i + 8 + size]).hexdigest())
+        EOF
+        }
+        END
+    - name: Render every case twice
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |-
+        source ./helpers.sh
+        render renders/first
+        render renders/second
+        for f in renders/first/*.wav; do cmp "$f" "renders/second/$(basename "$f")" || bad=1; done
+        [ $bad = 0 ] && echo "Both renderings are identical"
+        exit $bad
+    - name: Render with threaded, two_cores and file
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |-
+        source ./helpers.sh
+        for m in two_cores threaded file; do
+          render renders/$m $m
+          "$py" tests/render/compare.py renders/first renders/$m || bad=1
         done
-        for f in sf3 dls sfz csv; do $p --convert $f -i sf/polyphone-test.sf2 -d convert; echo "sf2 to $f: exit $?"; done
+        exit $bad
+    - name: Convert sfArk files
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |-
+        source ./helpers.sh
+        mkdir -p "$RUNNER_TEMP/sfark"; d="$RUNNER_TEMP/sfark"
+        get() { curl -sSfL --retry 3 -o "$d/$1.zip" "https://github.com/davy7125/polyphone/files/$2" && echo "$3 *$d/$1.zip" | sha256sum -c - || bad=1
+          "$py" -c "import zipfile, sys; z = zipfile.ZipFile(sys.argv[1]); open(sys.argv[2], 'wb').write(z.read(z.infolist()[0]))" "$d/$1.zip" "$d/$1.sfArk"; }
+        get chaos-v2 5113213/Chaos.V2.zip 73ee1d581befb5bb18e83657ff3de930baf049bb0a618482b6aab317c3fac405
+        get sitar-v2 5113622/sitar.-.compress.type.6.-.v2.zip e91416513b53a73672d2b2ed31d7c967f8a7c6564940c32ba9da1574d1d8d54d
+        get jazz-v1 5113630/test_v1.zip 32df5b78db03153b4dd289cd50409e743e44542ce207232458ac5bd7278dfcd9
+        for n in chaos-v2 sitar-v2 jazz-v1; do
+          $p --convert sf2 -i "$d/$n.sfArk" -d "$d" -o $n; r=$?; echo "$n: exit $r"
+          if [ $r = 0 ] && [ -s "$d/$n.sf2" ]; then hash sfark.txt "$d/$n.sf2"; else bad=1; fi
+        done
+        rm -rf "$d"
+        exit $bad
+    - name: Convert to and from the other formats
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |-
+        source ./helpers.sh
+        mkdir -p convert
+        for f in sf3 dls sfz csv; do $p --convert $f -i sf/polyphone-test.sf2 -d convert; r=$?; echo "sf2 to $f: exit $r"; [ $r = 0 ] || bad=1; done
         $p --convert sf2 -i convert/polyphone-test.sf3 -d convert -o from-sf3; echo "sf3 to sf2: exit $?"
         $p --convert sf2 -i convert/polyphone-test.dls -d convert -o from-dls; echo "dls to sf2: exit $?"
-        sfz=$(find convert -name '*.sfz' | head -n 1); $p --convert sf2 -i "$sfz" -d convert -o from-sfz; echo "sfz to sf2: exit $?"
-        find convert -maxdepth 2 -type f -size +0 -print | sort
-        for f in from-sf3 from-dls from-sfz; do [ -s convert/$f.sf2 ] || { echo "missing $f"; bad=1; }; done
+        $p --convert sf2 -i convert/polyphone-test/Layers.sfz -d convert -o from-sfz; echo "sfz to sf2: exit $?"
+        $p --convert sf2 -i sf/VintageDreamsWaves-v2.sf3 -d convert -o vintage-from-sf3; echo "sf3 to sf2: exit $?"
+        for f in from-sf3 from-dls from-sfz vintage-from-sf3; do if [ -s convert/$f.sf2 ]; then hash formats.txt convert/$f.sf2; else echo "missing $f"; bad=1; fi; done
         exit $bad
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       if: ${{ !cancelled() }}
       with:
         name: polyphone-arm64-renders
-        path: renders
-        retention-days: 5
+        path: |-
+          renders/first
+          hashes
+        retention-days: 1
     - uses: ./pw-tools/start-test
       if: ${{ !cancelled() }}
       with:
@@ -447,37 +542,114 @@ jobs:
           packaging/windows/Polyphone_*.exe
         retention-days: 5
         if-no-files-found: error
-    - name: Play and convert soundfonts
+    - name: Soundfonts of the tests
       if: ${{ !cancelled() }}
       shell: bash
       run: |-
-        set -u
-        mkdir -p sf renders convert
-        python tests/render/make_test_soundfont.py sf/polyphone-test.sf2
-        python tests/render/make_test_soundfont.py sf/polyphone-test-dmod.sf2 dmod
+        set -eu
+        py=$(command -v python || command -v python3)
+        mkdir -p sf
+        "$py" - <<'EOF'
+        import hashlib, io, lzma, tarfile, urllib.request
+        base = 'http://deb.debian.org/debian/pool/main/'
+        for path, sha256 in (
+                ('f/fluid-soundfont/fluid-soundfont-gm_3.1-5.3_all.deb', '6f531493ac4e4d9772fd96b2488ea1790af81c196135fbdd25997da0781fc60e'),
+                ('t/timgm6mb-soundfont/timgm6mb-soundfont_1.3-5_all.deb', '034abdfb296d9353433513dad5dbdcab46425ee6008fc02fe7039b46e75edc54')):
+            data = urllib.request.urlopen(base + path).read()
+            assert hashlib.sha256(data).hexdigest() == sha256, path
+            i = 8
+            while i < len(data):
+                size = int(data[i + 48:i + 58])
+                if data[i:i + 8] == b'data.tar':
+                    with tarfile.open(fileobj=io.BytesIO(lzma.decompress(data[i + 60:i + 60 + size]))) as tar:
+                        for member in tar:
+                            if member.isfile() and member.name.endswith('.sf2'):
+                                name = member.name.split('/')[-1]
+                                open('sf/' + name, 'wb').write(tar.extractfile(member).read())
+                i += 60 + size + (size & 1)
+        EOF
+        "$py" tests/render/make_test_soundfont.py sf/polyphone-test.sf2
+        "$py" tests/render/make_test_soundfont.py sf/polyphone-test-dmod.sf2 dmod
         for f in VintageDreamsWaves-v2.sf2 VintageDreamsWaves-v2.sf3; do curl -sSfL --retry 3 -o sf/$f https://raw.githubusercontent.com/FluidSynth/fluidsynth/v2.3.4/sf2/$f; done
         echo "52132b2b83994f0067d3a66b93b4f1b67d53ff8c0d3be90d39f23f92b4585cdd *sf/VintageDreamsWaves-v2.sf2
         bbb921fa98a3705d304f05904f06952b75e1cfe1ada086590d36cbd6efec1a40 *sf/VintageDreamsWaves-v2.sf3" | sha256sum -c -
-        p=deploy/polyphone.exe; bad=0
-        for c in tests/render/cases/*.txt; do
-          s=$(sed -n 's/^# soundfont: *//p' "$c" | head -n 1 | tr -d '\r'); [ -f "sf/$s" ] || continue
-          n=$(basename "$c" .txt)
-          $p -5 -i "sf/$s" -c "$c" -d renders -o "$n"; r=$?
-          echo "$n: exit $r, $(stat -c %s "renders/$n.wav" 2>/dev/null) bytes"; [ $r = 0 ] && [ -s "renders/$n.wav" ] || bad=1
+        ls -l sf
+        cat > helpers.sh <<'END'
+        set +e -u
+        export QT_QPA_PLATFORM=offscreen
+        py=$(command -v python || command -v python3)
+        p=deploy/polyphone.exe; [ -e $p ] || p=build/appimage/bin/polyphone
+        mkdir -p hashes
+        bad=0
+        render() { # <output directory> [mode]
+          mkdir -p "$1"
+          for c in tests/render/cases/*.txt; do
+            s=$(sed -n 's/^# soundfont: *//p' "$c" | head -n 1 | tr -d '\r'); n=$(basename "$c" .txt)
+            $p -5 -i "sf/$s" -c "$c${2:+|$2}" -d "$1" -o "$n" > log.txt 2>&1; r=$?
+            if [ $r != 0 ] || [ ! -s "$1/$n.wav" ]; then echo "FAILED $n ${2:-}: exit $r"; cat log.txt; bad=1; fi
+          done
+          echo "$1: $(ls "$1" | wc -l) of $(ls tests/render/cases/*.txt | wc -l) cases"
+        }
+        hash() { # <list> <sf2 files>: whole file, then the samples alone
+          list=$1; shift
+          "$py" - "$@" <<'EOF' | tee -a "hashes/$list"
+        import hashlib, sys
+        for path in sys.argv[1:]:
+            data = open(path, 'rb').read()
+            i = data.index(b'smpl')
+            size = int.from_bytes(data[i + 4:i + 8], 'little')
+            print(path.replace(chr(92), '/').split('/')[-1], len(data), hashlib.sha256(data).hexdigest(), 'samples', hashlib.sha256(data[i + 8:i + 8 + size]).hexdigest())
+        EOF
+        }
+        END
+    - name: Render every case twice
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |-
+        source ./helpers.sh
+        render renders/first
+        render renders/second
+        for f in renders/first/*.wav; do cmp "$f" "renders/second/$(basename "$f")" || bad=1; done
+        [ $bad = 0 ] && echo "Both renderings are identical"
+        exit $bad
+    - name: Convert sfArk files
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |-
+        source ./helpers.sh
+        mkdir -p "$RUNNER_TEMP/sfark"; d="$RUNNER_TEMP/sfark"
+        get() { curl -sSfL --retry 3 -o "$d/$1.zip" "https://github.com/davy7125/polyphone/files/$2" && echo "$3 *$d/$1.zip" | sha256sum -c - || bad=1
+          "$py" -c "import zipfile, sys; z = zipfile.ZipFile(sys.argv[1]); open(sys.argv[2], 'wb').write(z.read(z.infolist()[0]))" "$d/$1.zip" "$d/$1.sfArk"; }
+        get chaos-v2 5113213/Chaos.V2.zip 73ee1d581befb5bb18e83657ff3de930baf049bb0a618482b6aab317c3fac405
+        get sitar-v2 5113622/sitar.-.compress.type.6.-.v2.zip e91416513b53a73672d2b2ed31d7c967f8a7c6564940c32ba9da1574d1d8d54d
+        get jazz-v1 5113630/test_v1.zip 32df5b78db03153b4dd289cd50409e743e44542ce207232458ac5bd7278dfcd9
+        for n in chaos-v2 sitar-v2 jazz-v1; do
+          $p --convert sf2 -i "$d/$n.sfArk" -d "$d" -o $n; r=$?; echo "$n: exit $r"
+          if [ $r = 0 ] && [ -s "$d/$n.sf2" ]; then hash sfark.txt "$d/$n.sf2"; else bad=1; fi
         done
-        for f in sf3 dls sfz csv; do $p --convert $f -i sf/polyphone-test.sf2 -d convert; echo "sf2 to $f: exit $?"; done
+        rm -rf "$d"
+        exit $bad
+    - name: Convert to and from the other formats
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |-
+        source ./helpers.sh
+        mkdir -p convert
+        for f in sf3 dls sfz csv; do $p --convert $f -i sf/polyphone-test.sf2 -d convert; r=$?; echo "sf2 to $f: exit $r"; [ $r = 0 ] || bad=1; done
         $p --convert sf2 -i convert/polyphone-test.sf3 -d convert -o from-sf3; echo "sf3 to sf2: exit $?"
         $p --convert sf2 -i convert/polyphone-test.dls -d convert -o from-dls; echo "dls to sf2: exit $?"
-        sfz=$(find convert -name '*.sfz' | head -n 1); $p --convert sf2 -i "$sfz" -d convert -o from-sfz; echo "sfz to sf2: exit $?"
-        find convert -maxdepth 2 -type f -size +0 -print | sort
-        for f in from-sf3 from-dls from-sfz; do [ -s convert/$f.sf2 ] || { echo "missing $f"; bad=1; }; done
+        $p --convert sf2 -i convert/polyphone-test/Layers.sfz -d convert -o from-sfz; echo "sfz to sf2: exit $?"
+        $p --convert sf2 -i sf/VintageDreamsWaves-v2.sf3 -d convert -o vintage-from-sf3; echo "sf3 to sf2: exit $?"
+        for f in from-sf3 from-dls from-sfz vintage-from-sf3; do if [ -s convert/$f.sf2 ]; then hash formats.txt convert/$f.sf2; else echo "missing $f"; bad=1; fi; done
         exit $bad
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       if: ${{ !cancelled() }}
       with:
         name: polyphone-x64-renders
-        path: renders
-        retention-days: 5
+        path: |-
+          renders/first
+          hashes
+        retention-days: 1
     - uses: ./pw-tools/start-test
       if: ${{ !cancelled() }}
       with:
@@ -499,10 +671,130 @@ jobs:
         arguments: '"${{ github.workspace }}\sf\polyphone-test.sf2"'
     env:
       QT_VERSION: 6.6.2
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    container: debian:12
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: davy7125/polyphone
+        ref: e8cfba73241575b1b7a8217d8f3b58b7ee7d2494
+        persist-credentials: false
+    - name: Build the AppImage of the project
+      run: bash packaging/linux/build_appimage.sh 2.8.0
+    - name: Soundfonts of the tests
+      shell: bash
+      run: |-
+        set -eu
+        py=$(command -v python || command -v python3)
+        mkdir -p sf
+        "$py" - <<'EOF'
+        import hashlib, io, lzma, tarfile, urllib.request
+        base = 'http://deb.debian.org/debian/pool/main/'
+        for path, sha256 in (
+                ('f/fluid-soundfont/fluid-soundfont-gm_3.1-5.3_all.deb', '6f531493ac4e4d9772fd96b2488ea1790af81c196135fbdd25997da0781fc60e'),
+                ('t/timgm6mb-soundfont/timgm6mb-soundfont_1.3-5_all.deb', '034abdfb296d9353433513dad5dbdcab46425ee6008fc02fe7039b46e75edc54')):
+            data = urllib.request.urlopen(base + path).read()
+            assert hashlib.sha256(data).hexdigest() == sha256, path
+            i = 8
+            while i < len(data):
+                size = int(data[i + 48:i + 58])
+                if data[i:i + 8] == b'data.tar':
+                    with tarfile.open(fileobj=io.BytesIO(lzma.decompress(data[i + 60:i + 60 + size]))) as tar:
+                        for member in tar:
+                            if member.isfile() and member.name.endswith('.sf2'):
+                                name = member.name.split('/')[-1]
+                                open('sf/' + name, 'wb').write(tar.extractfile(member).read())
+                i += 60 + size + (size & 1)
+        EOF
+        "$py" tests/render/make_test_soundfont.py sf/polyphone-test.sf2
+        "$py" tests/render/make_test_soundfont.py sf/polyphone-test-dmod.sf2 dmod
+        for f in VintageDreamsWaves-v2.sf2 VintageDreamsWaves-v2.sf3; do curl -sSfL --retry 3 -o sf/$f https://raw.githubusercontent.com/FluidSynth/fluidsynth/v2.3.4/sf2/$f; done
+        echo "52132b2b83994f0067d3a66b93b4f1b67d53ff8c0d3be90d39f23f92b4585cdd *sf/VintageDreamsWaves-v2.sf2
+        bbb921fa98a3705d304f05904f06952b75e1cfe1ada086590d36cbd6efec1a40 *sf/VintageDreamsWaves-v2.sf3" | sha256sum -c -
+        ls -l sf
+        cat > helpers.sh <<'END'
+        set +e -u
+        export QT_QPA_PLATFORM=offscreen
+        py=$(command -v python || command -v python3)
+        p=deploy/polyphone.exe; [ -e $p ] || p=build/appimage/bin/polyphone
+        mkdir -p hashes
+        bad=0
+        render() { # <output directory> [mode]
+          mkdir -p "$1"
+          for c in tests/render/cases/*.txt; do
+            s=$(sed -n 's/^# soundfont: *//p' "$c" | head -n 1 | tr -d '\r'); n=$(basename "$c" .txt)
+            $p -5 -i "sf/$s" -c "$c${2:+|$2}" -d "$1" -o "$n" > log.txt 2>&1; r=$?
+            if [ $r != 0 ] || [ ! -s "$1/$n.wav" ]; then echo "FAILED $n ${2:-}: exit $r"; cat log.txt; bad=1; fi
+          done
+          echo "$1: $(ls "$1" | wc -l) of $(ls tests/render/cases/*.txt | wc -l) cases"
+        }
+        hash() { # <list> <sf2 files>: whole file, then the samples alone
+          list=$1; shift
+          "$py" - "$@" <<'EOF' | tee -a "hashes/$list"
+        import hashlib, sys
+        for path in sys.argv[1:]:
+            data = open(path, 'rb').read()
+            i = data.index(b'smpl')
+            size = int.from_bytes(data[i + 4:i + 8], 'little')
+            print(path.replace(chr(92), '/').split('/')[-1], len(data), hashlib.sha256(data).hexdigest(), 'samples', hashlib.sha256(data[i + 8:i + 8 + size]).hexdigest())
+        EOF
+        }
+        END
+    - name: Render every case twice
+      shell: bash
+      run: |-
+        source ./helpers.sh
+        render renders/first
+        render renders/second
+        for f in renders/first/*.wav; do cmp "$f" "renders/second/$(basename "$f")" || bad=1; done
+        [ $bad = 0 ] && echo "Both renderings are identical"
+        exit $bad
+    - name: Convert sfArk files
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |-
+        source ./helpers.sh
+        mkdir -p "$RUNNER_TEMP/sfark"; d="$RUNNER_TEMP/sfark"
+        get() { curl -sSfL --retry 3 -o "$d/$1.zip" "https://github.com/davy7125/polyphone/files/$2" && echo "$3 *$d/$1.zip" | sha256sum -c - || bad=1
+          "$py" -c "import zipfile, sys; z = zipfile.ZipFile(sys.argv[1]); open(sys.argv[2], 'wb').write(z.read(z.infolist()[0]))" "$d/$1.zip" "$d/$1.sfArk"; }
+        get chaos-v2 5113213/Chaos.V2.zip 73ee1d581befb5bb18e83657ff3de930baf049bb0a618482b6aab317c3fac405
+        get sitar-v2 5113622/sitar.-.compress.type.6.-.v2.zip e91416513b53a73672d2b2ed31d7c967f8a7c6564940c32ba9da1574d1d8d54d
+        get jazz-v1 5113630/test_v1.zip 32df5b78db03153b4dd289cd50409e743e44542ce207232458ac5bd7278dfcd9
+        for n in chaos-v2 sitar-v2 jazz-v1; do
+          $p --convert sf2 -i "$d/$n.sfArk" -d "$d" -o $n; r=$?; echo "$n: exit $r"
+          if [ $r = 0 ] && [ -s "$d/$n.sf2" ]; then hash sfark.txt "$d/$n.sf2"; else bad=1; fi
+        done
+        rm -rf "$d"
+        exit $bad
+    - name: Convert to and from the other formats
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |-
+        source ./helpers.sh
+        mkdir -p convert
+        for f in sf3 dls sfz csv; do $p --convert $f -i sf/polyphone-test.sf2 -d convert; r=$?; echo "sf2 to $f: exit $r"; [ $r = 0 ] || bad=1; done
+        $p --convert sf2 -i convert/polyphone-test.sf3 -d convert -o from-sf3; echo "sf3 to sf2: exit $?"
+        $p --convert sf2 -i convert/polyphone-test.dls -d convert -o from-dls; echo "dls to sf2: exit $?"
+        $p --convert sf2 -i convert/polyphone-test/Layers.sfz -d convert -o from-sfz; echo "sfz to sf2: exit $?"
+        $p --convert sf2 -i sf/VintageDreamsWaves-v2.sf3 -d convert -o vintage-from-sf3; echo "sf3 to sf2: exit $?"
+        for f in from-sf3 from-dls from-sfz vintage-from-sf3; do if [ -s convert/$f.sf2 ]; then hash formats.txt convert/$f.sf2; else echo "missing $f"; bad=1; fi; done
+        exit $bad
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: polyphone-linux-arm64-renders
+        path: |-
+          renders/first
+          hashes
+        retention-days: 1
   compare:
     needs:
     - arm64
     - x64
+    - linux-arm64
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -513,11 +805,30 @@ jobs:
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         pattern: polyphone-*-renders
-    - name: Compare the sound of arm64 with x64
+    - name: 'Sound: Windows Arm64 with Windows x64'
+      if: ${{ !cancelled() }}
+      run: python3 tests/render/compare.py polyphone-x64-renders/renders/first polyphone-arm64-renders/renders/first
+    - name: 'Converted files: Windows Arm64 with Windows x64'
+      if: ${{ !cancelled() }}
       run: |-
-        mkdir cases
-        for f in polyphone-x64-renders/*.wav; do cp "tests/render/cases/$(basename "$f" .wav).txt" cases/; done
-        echo "With the limit of the project, meant for files from the same compiler:"
-        python3 tests/render/compare.py polyphone-x64-renders polyphone-arm64-renders --cases cases || true
-        echo "With a limit of -60 dBFS, for GCC on x64 and Clang on arm64:"
-        python3 tests/render/compare.py polyphone-x64-renders polyphone-arm64-renders --cases cases --threshold -60
+        diff polyphone-x64-renders/hashes/sfark.txt polyphone-arm64-renders/hashes/sfark.txt
+        cat polyphone-x64-renders/hashes/sfark.txt
+        diff polyphone-x64-renders/hashes/formats.txt polyphone-arm64-renders/hashes/formats.txt || echo "formats differ"
+    - name: 'Sound: Windows Arm64 with Linux Arm64'
+      if: ${{ !cancelled() }}
+      run: python3 tests/render/compare.py polyphone-linux-arm64-renders/renders/first polyphone-arm64-renders/renders/first
+    - name: 'Converted files: Windows Arm64 with Linux Arm64'
+      if: ${{ !cancelled() }}
+      run: |-
+        diff polyphone-linux-arm64-renders/hashes/sfark.txt polyphone-arm64-renders/hashes/sfark.txt
+        cat polyphone-linux-arm64-renders/hashes/sfark.txt
+        diff polyphone-linux-arm64-renders/hashes/formats.txt polyphone-arm64-renders/hashes/formats.txt || echo "formats differ"
+    - name: 'Sound: Linux Arm64 with Windows x64'
+      if: ${{ !cancelled() }}
+      run: python3 tests/render/compare.py polyphone-x64-renders/renders/first polyphone-linux-arm64-renders/renders/first
+    - name: 'Converted files: Linux Arm64 with Windows x64'
+      if: ${{ !cancelled() }}
+      run: |-
+        diff polyphone-x64-renders/hashes/sfark.txt polyphone-linux-arm64-renders/hashes/sfark.txt
+        cat polyphone-x64-renders/hashes/sfark.txt
+        diff polyphone-x64-renders/hashes/formats.txt polyphone-linux-arm64-renders/hashes/formats.txt || echo "formats differ"
