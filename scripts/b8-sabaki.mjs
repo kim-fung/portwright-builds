@@ -16,7 +16,9 @@ const click = async (x, y) => {
   for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await page.ask('Input.dispatchMouseEvent', { type, ...r, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
   await wait(300);
 };
-const newGame = async () => { await app(`await s.newFile({ suppressAskForSave: true })`); await until('an empty board', async () => (await stones()) === 0); };
+// The busy screen covers the board for a moment after a game is opened
+const ready = async () => { await until('the board is ready', () => app(`return s.state.busy === 0 && !document.querySelector('#busy.show')`)); await wait(1000); };
+const newGame = async () => { await app(`await s.newFile({ suppressAskForSave: true })`); await ready(); await until('an empty board', async () => (await stones()) === 0); };
 const machine = (file) => { const b = readFileSync(file); return b.readUInt16LE(b.readUInt32LE(60) + 4).toString(16); };
 const attach = async (engine) => {
   const id = await app(`return s.attachEngines([${JSON.stringify(engine)}])[0].id`);
@@ -66,6 +68,7 @@ try {
   for (const move of ['B[dd]', 'W[pp]', 'B[pd]']) if (!sgf.includes(move)) throw new Error(`${move} is missing in the file`);
   await newGame();
   await app(`await s.loadFile(${JSON.stringify(file)}, { suppressAskForSave: true })`);
+  await ready();
   await app(`s.goToEnd()`);
   await until('the same stones after opening the saved file', async () => (await board()) === before);
 
