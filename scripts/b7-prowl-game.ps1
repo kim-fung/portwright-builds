@@ -84,10 +84,13 @@ Start-Sleep 45
 if ($game.HasExited) { throw "The game ended with $($game.ExitCode)" }
 $game.Refresh(); "Game window: '$($game.MainWindowTitle)' $($game.MainWindowHandle)"
 $game.Modules | Where-Object ModuleName -Match 'miniaudio|SDL|vulkan' | ForEach-Object { "game module $($_.FileName)" } | Tee-Object "$results\game-modules.txt"
+# On top of the windows that GitHub's machine opens by itself.
+Add-Type -Name Window -Namespace Native -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);'
+"On top: $([Native.Window]::SetWindowPos($game.MainWindowHandle, [IntPtr](-1), 0, 0, 1000, 700, 0x40))"; Start-Sleep 5
 Save-Picture 'built-game'
 # The middle of the picture must show the game: its sky and floor, not one flat color.
 $b = [Drawing.Bitmap]::new("$results\built-game.png"); $c = @{}
-for ($x = 200; $x -lt 1000; $x += 7) { for ($y = 120; $y -lt 680; $y += 7) { $c[$b.GetPixel($x, $y).ToArgb()] = 1 } }
-$b.Dispose(); "built-game: $($c.Count) colors"; if ($c.Count -lt 20) { throw 'The game window is nearly empty' }
+for ($x = 20; $x -lt 980; $x += 7) { for ($y = 50; $y -lt 680; $y += 7) { $c[$b.GetPixel($x, $y).ToArgb()] = 1 } }
+$b.Dispose(); "built-game: $($c.Count) colors"; if ($c.Count -lt 100) { throw 'The game window is nearly empty' }
 Stop-Process $game -Force
 'All passed'
