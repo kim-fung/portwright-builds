@@ -142,7 +142,7 @@ jobs:
         [Microsoft.Win32.Registry]::SetValue('HKEY_CURRENT_USER\Software\JavaSoft\Prefs\ipscan', 'show/Scan/Stats', 'false')
         [Microsoft.Win32.Registry]::SetValue('HKEY_CURRENT_USER\Software\JavaSoft\Prefs\ipscan', 'first/Run', 'false')
         Test-Session 'Scan, save and open with the dialogs of Windows' {
-          Start-App "$app\ipscan.exe" javaw -Arguments '-f:range 127.0.0.1 127.0.0.5 -s'; Start-Sleep 15; Save-Picture 'scanned'; Read-Windows 5
+          Start-App "$app\ipscan.exe" javaw -Arguments '-f:range 127.0.0.1 127.0.0.5 -s'; Start-Sleep 12; Save-Picture 'scanned'; Read-Windows 5
           Send-ToApp '^s'; Use-Dialog C:\out\saved.txt 'Export'
           Send-ToApp '^o'; Use-Dialog C:\out\saved.txt 'Load'; Save-Picture 'opened'; Read-Windows 2
           Send-ToApp '^s'; Use-Dialog C:\out\saved-again.txt 'Export'

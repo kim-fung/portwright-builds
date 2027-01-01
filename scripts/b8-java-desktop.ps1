@@ -32,10 +32,14 @@ public static class Wins {
 $CrashDir = 'C:\crash'; $null = New-Item -ItemType Directory $CrashDir -Force
 if (-not $env:RESULTS) { $env:RESULTS = 'C:\results' }; $null = New-Item -ItemType Directory $env:RESULTS -Force
 $env:JAVA_TOOL_OPTIONS = "-XX:ErrorFile=$CrashDir\hs_err_%p.log"
+# Questions of Windows that would lie on top: about the firewall, and the settings at the first login
+Set-NetFirewallProfile -All -NotifyOnListen False -ErrorAction Continue
+function Close-Setup { Get-Process StartMenuExperienceHost, WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost*, consent -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore }
+Close-Setup; Start-Sleep 3
 $Sessions = [Collections.Generic.List[object]]::new(); $App = $null; $Picture = 0
 
 function Start-App([string]$Path, [string[]]$Process, [string]$Arguments, [int]$Seconds = 90) {
-  $null = [Desk]::SetCursorPos(5, 740)
+  Close-Setup; $null = [Desk]::SetCursorPos(5, 740)
   $o = @{ FilePath = $Path; WorkingDirectory = $CrashDir }; if ($Arguments) { $o.ArgumentList = $Arguments }
   Start-Process @o
   foreach ($i in 1..$Seconds) {
