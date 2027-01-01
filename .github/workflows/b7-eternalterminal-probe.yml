@@ -1,0 +1,45 @@
+# Checks whether a Linux server can run inside WSL on GitHub's Arm64 machine, and connects the released x64 Eternal Terminal to it. Publishes nothing.
+name: Eternal Terminal, released x64 version against WSL
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b7-eternalterminal-probe.yml
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: WSL (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: State of WSL
+      shell: pwsh
+      run: |
+        $env:WSL_UTF8 = '1'
+        Get-WindowsOptionalFeature -Online | Where-Object FeatureName -Match 'Linux|VirtualMachinePlatform|Hyper-V$|OpenSSH' | Format-Table FeatureName, State
+        Get-WindowsCapability -Online | Where-Object Name -Match OpenSSH | Format-Table Name, State
+        Get-Command wsl, ssh, python, cmake, ninja, 7z, bash | Format-Table Name, Source
+        cmd /c "wsl --status <nul 2>&1"; cmd /c "wsl --version <nul 2>&1"; cmd /c "wsl -l -v <nul 2>&1"
+        exit 0
+    - name: Import a small Linux
+      timeout-minutes: 10
+      shell: pwsh
+      run: |
+        $env:WSL_UTF8 = '1'
+        Invoke-WebRequest https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts/dist-arm64v8/trixie/slim/oci/blobs/rootfs.tar.gz -OutFile rootfs.tar.gz
+        (Get-Item rootfs.tar.gz).Length; (Get-FileHash rootfs.tar.gz).Hash
+        cmd /c "wsl --import server C:\server rootfs.tar.gz --version 1 <nul 2>&1"; "code $LASTEXITCODE"
+        if ($LASTEXITCODE) {
+          cmd /c "wsl --install --no-distribution <nul 2>&1"; "install code $LASTEXITCODE"
+          cmd /c "wsl --import server C:\server rootfs.tar.gz --version 1 <nul 2>&1"; "code $LASTEXITCODE"
+        }
+        cmd /c "wsl -d server -- uname -a <nul 2>&1"; "code $LASTEXITCODE"
+        exit $LASTEXITCODE

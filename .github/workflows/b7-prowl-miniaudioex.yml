@@ -1,0 +1,50 @@
+# Builds miniaudioex.dll for Windows Arm64 from the commit that Prowl uses, with the steps of Prowl's own workflow miniaudioex.yml. Publishes nothing.
+name: miniaudioex for Prowl on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b7-prowl-miniaudioex.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    name: ${{ matrix.rid }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { rid: win-arm64, args: -A ARM64 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded }
+        - { rid: win-x64, args: -A x64 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded }
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: japajoe/miniaudioex
+        ref: 9f85b56157027cc57c7cd0a13fea7fee3f1e167e
+        persist-credentials: false
+    - name: Build
+      run: |
+        args=(${{ matrix.args }})
+        cmake -B build -DCMAKE_BUILD_TYPE=Release "${args[@]}"
+        cmake --build build --config Release --parallel
+    - name: Collect
+      run: |
+        mkdir -p out/${{ matrix.rid }}/native
+        find build -name miniaudioex.dll -exec cp {} out/${{ matrix.rid }}/native/ \;
+        ls -l out/${{ matrix.rid }}/native/*miniaudioex.*
+        sha256sum out/${{ matrix.rid }}/native/*
+        if grep -qi vcruntime out/${{ matrix.rid }}/native/*; then
+          echo "::error::miniaudioex.dll depends on the Visual C++ redistributable."
+          exit 1
+        fi
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: miniaudioex-${{ matrix.rid }}
+        path: out
+        if-no-files-found: error
+        retention-days: 5
