@@ -256,7 +256,10 @@ jobs:
     - name: Uninstall
       run: |-
         $app = "$env:LOCALAPPDATA\Programs\Prism Desktop"
-        Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$app*" } | ForEach-Object { "Still open: $($_.ProcessId) $($_.CommandLine), started $($_.CreationDate)" }
+        # This machine has just been started, so Windows still starts Prism by itself (task "Start with Windows"). Wait for that, or it happens while the files are deleted.
+        for ($i = 0; $i -lt 120 -and !(Get-Process PrismDesktop -ErrorAction Ignore); $i++) { Start-Sleep 1 }
+        $p = Get-Process PrismDesktop -ErrorAction Ignore
+        if ($p) { "Windows started Prism after $i seconds, from $((Get-Process -Id $p[0].Parent.Id).ProcessName)"; Start-Sleep 5; $p | Stop-Process -Force; Start-Sleep 3 }
         Start-Process "$app\unins000.exe" -ArgumentList /VERYSILENT, /SUPPRESSMSGBOXES, /NORESTART, "/LOG=$env:RUNNER_TEMP\uninstall.log" -Wait
         for ($i = 0; $i -lt 60 -and (Test-Path $app); $i++) { Start-Sleep 1 }
         $files = @(Get-ChildItem $app -Recurse -File -ErrorAction Ignore)
