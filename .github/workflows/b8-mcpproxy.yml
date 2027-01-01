@@ -8,7 +8,7 @@ name: MCPProxy in MXC on Windows
 permissions:
   contents: read
 env:
-  TREE: 5eeb74e5587ff4b0722fd1dff8689cc107b46437
+  TREE: ab375ea8fc1739b2a9b620cc544f844b4a55fd4c
   MAIN: b647ddebb5128684ffe78d5fcacaea30fccc1d4b
   CHANGED: ./internal/logs ./internal/sandbox ./internal/upstream/... ./internal/security/scanner
   SKIP: E2E|Binary|MCPProtocol|TestInfoEndpoint|TestGracefulShutdownNoPanic|TestSocketInfoEndpoint

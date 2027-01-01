@@ -93,7 +93,7 @@ index 6c5946c6e..2189f361b 100644
  	// Create lumberjack logger for log rotation
  	return &rotatingSink{Logger: &lumberjack.Logger{
 diff --git a/internal/sandbox/mxc_windows.go b/internal/sandbox/mxc_windows.go
-index 3e2524fae..c34c6d43a 100644
+index 3e2524fae..35c28f683 100644
 --- a/internal/sandbox/mxc_windows.go
 +++ b/internal/sandbox/mxc_windows.go
 @@ -126,6 +126,9 @@ func WrapMXC(ctx context.Context, spec MXCSpec) (*MXCCommand, error) {
@@ -127,12 +127,13 @@ index 3e2524fae..c34c6d43a 100644
  	}
  	extensions := lookup("PATHEXT")
  	if extensions == "" {
-@@ -180,6 +188,17 @@ func findMXCProgram(command, cwd string, env []string) string {
+@@ -180,6 +188,18 @@ func findMXCProgram(command, cwd string, env []string) string {
  	return ""
  }
  
 +// onLocalDrive is false for a network share, a mapped network drive and a
-+// device path. It looks only at the name, so it never contacts another machine.
++// device path. It asks Windows only for the type of a drive letter and does not
++// open the path itself.
 +func onLocalDrive(path string) bool {
 +	volume := strings.TrimPrefix(filepath.VolumeName(filepath.FromSlash(path)), `\\?\`)
 +	if len(volume) != 2 || volume[1] != ':' {
