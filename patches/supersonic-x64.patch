@@ -1,8 +1,8 @@
 diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
-index 9f56888..860e5ed 100644
+index 9f56888..f7ffdc1 100644
 --- a/.github/workflows/ci.yml
 +++ b/.github/workflows/ci.yml
-@@ -52,15 +52,18 @@ jobs:
+@@ -52,15 +52,19 @@ jobs:
        - name: Install Dependencies
          run: >
            pacman -Syu &&
@@ -12,6 +12,7 @@ index 9f56888..860e5ed 100644
 +      - name: Download mpv dll
 +        run: >
 +          wget https://downloads.sourceforge.net/project/mpv-player-windows/libmpv/mpv-dev-x86_64-20260607-git-71ebd08.7z &&
++          echo "faa0be46643cd889a1d816696f60b9962d7bb70e9d9d6e619da368d0b22211d6  mpv-dev-x86_64-20260607-git-71ebd08.7z" | sha256sum -c - &&
 +          7z x mpv-dev-x86_64-20260607-git-71ebd08.7z &&
 +          cp -r include/mpv /mingw64/include/ &&
 +          cp libmpv.dll.a /mingw64/lib/
@@ -27,10 +28,10 @@ index 9f56888..860e5ed 100644
          run: >
            wget https://github.com/supersonic-app/smtc-dll/releases/download/v0.1.2/SMTC.dll
 diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
-index 6241e47..b8c3610 100644
+index 6241e47..3092f8b 100644
 --- a/.github/workflows/release.yml
 +++ b/.github/workflows/release.yml
-@@ -32,15 +32,18 @@ jobs:
+@@ -32,15 +32,19 @@ jobs:
        - name: Install Dependencies
          run: >
            pacman -Syu &&
@@ -40,6 +41,7 @@ index 6241e47..b8c3610 100644
 +      - name: Download mpv dll
 +        run: >
 +          wget https://downloads.sourceforge.net/project/mpv-player-windows/libmpv/mpv-dev-x86_64-20260607-git-71ebd08.7z &&
++          echo "faa0be46643cd889a1d816696f60b9962d7bb70e9d9d6e619da368d0b22211d6  mpv-dev-x86_64-20260607-git-71ebd08.7z" | sha256sum -c - &&
 +          7z x mpv-dev-x86_64-20260607-git-71ebd08.7z &&
 +          cp -r include/mpv /mingw64/include/ &&
 +          cp libmpv.dll.a /mingw64/lib/

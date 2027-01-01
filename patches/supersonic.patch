@@ -1,8 +1,8 @@
 diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
-index 9f56888..7d22eef 100644
+index f7ffdc1..d465a12 100644
 --- a/.github/workflows/ci.yml
 +++ b/.github/workflows/ci.yml
-@@ -84,6 +84,67 @@ jobs:
+@@ -88,6 +88,69 @@ jobs:
            name: Supersonic_windows_x64_installer.exe
            path: Supersonic_windows_x64_installer.exe
  
@@ -32,16 +32,18 @@ index 9f56888..7d22eef 100644
 +      - name: Install Dependencies
 +        run: >
 +          pacman -Syu &&
-+          pacman --noconfirm -S mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-mpv
++          pacman --noconfirm -S mingw-w64-clang-aarch64-toolchain
++      - name: Download mpv dll
++        run: >
++          wget https://downloads.sourceforge.net/project/mpv-player-windows/libmpv/mpv-dev-aarch64-20260607-git-71ebd08.7z &&
++          echo "a8d373b07082fc0b0d82e61eb3a67660ddad258a2fecf4899e946544baebd93d  mpv-dev-aarch64-20260607-git-71ebd08.7z" | sha256sum -c - &&
++          7z x mpv-dev-aarch64-20260607-git-71ebd08.7z &&
++          cp -r include/mpv /clangarm64/include/ &&
++          cp libmpv.dll.a /clangarm64/lib/
 +      - name: Install Fyne tool
 +        run: go install fyne.io/fyne/v2/cmd/fyne@latest
 +      - name: Package
 +        run: make package_windows_arm64
-+      # SourceForge keeps older builds, the GitHub releases of mpv-winbuild-cmake get deleted
-+      - name: Download mpv dll
-+        run: >
-+          wget https://downloads.sourceforge.net/project/mpv-player-windows/libmpv/mpv-dev-aarch64-20260607-git-71ebd08.7z &&
-+          7z x mpv-dev-aarch64-20260607-git-71ebd08.7z
 +      - name: Download smtc dll
 +        run: >
 +          wget https://github.com/supersonic-app/smtc-dll/releases/download/v0.1.2/SMTC_arm64.dll &&
@@ -71,10 +73,10 @@ index 9f56888..7d22eef 100644
      name: Build macOS arm64
      runs-on: macos-15
 diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
-index 6241e47..5ba1fb4 100644
+index 3092f8b..f0a7c6b 100644
 --- a/.github/workflows/release.yml
 +++ b/.github/workflows/release.yml
-@@ -64,6 +64,69 @@ jobs:
+@@ -68,6 +68,71 @@ jobs:
            name: Supersonic_windows_x64_installer.exe
            path: Supersonic_windows_x64_installer.exe
  
@@ -106,16 +108,18 @@ index 6241e47..5ba1fb4 100644
 +      - name: Install Dependencies
 +        run: >
 +          pacman -Syu &&
-+          pacman --noconfirm -S mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-mpv
++          pacman --noconfirm -S mingw-w64-clang-aarch64-toolchain
++      - name: Download mpv dll
++        run: >
++          wget https://downloads.sourceforge.net/project/mpv-player-windows/libmpv/mpv-dev-aarch64-20260607-git-71ebd08.7z &&
++          echo "a8d373b07082fc0b0d82e61eb3a67660ddad258a2fecf4899e946544baebd93d  mpv-dev-aarch64-20260607-git-71ebd08.7z" | sha256sum -c - &&
++          7z x mpv-dev-aarch64-20260607-git-71ebd08.7z &&
++          cp -r include/mpv /clangarm64/include/ &&
++          cp libmpv.dll.a /clangarm64/lib/
 +      - name: Install Fyne tool
 +        run: go install fyne.io/fyne/v2/cmd/fyne@latest
 +      - name: Package
 +        run: make package_windows_arm64
-+      # SourceForge keeps older builds, the GitHub releases of mpv-winbuild-cmake get deleted
-+      - name: Download mpv dll
-+        run: >
-+          wget https://downloads.sourceforge.net/project/mpv-player-windows/libmpv/mpv-dev-aarch64-20260607-git-71ebd08.7z &&
-+          7z x mpv-dev-aarch64-20260607-git-71ebd08.7z
 +      - name: Download smtc dll
 +        run: >
 +          wget https://github.com/supersonic-app/smtc-dll/releases/download/v0.1.2/SMTC_arm64.dll &&
@@ -144,7 +148,7 @@ index 6241e47..5ba1fb4 100644
    build-macos-arm64:
      name: Build macOS arm64
      runs-on: macos-15
-@@ -235,6 +298,7 @@ jobs:
+@@ -239,6 +304,7 @@ jobs:
      name: Create Draft Release
      needs:
        - build-windows

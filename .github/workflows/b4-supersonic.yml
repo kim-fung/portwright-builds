@@ -1,4 +1,4 @@
-# Builds Supersonic for Arm64 from a pinned commit with the change in patches/, with the steps of its changed release workflow. Then installs it, starts it and plays sounds. Publishes nothing.
+# Builds Supersonic for Arm64 from a pinned commit with the changes in patches/ (the x64 repair, then Arm64), with the steps of its changed release workflow. Then installs it, starts it and plays sounds. Publishes nothing.
 name: b4-supersonic
 'on':
   workflow_dispatch: null
@@ -30,9 +30,10 @@ jobs:
       with:
         persist-credentials: false
         path: tools
-    - name: Apply the patch
+    - name: Apply the x64 repair and the Arm64 patch
       shell: bash
       run: |
+        git apply --verbose tools/patches/supersonic-x64.patch
         git apply --verbose tools/patches/supersonic.patch
         git diff --stat
     - name: Set up Go
@@ -40,17 +41,17 @@ jobs:
       with:
         go-version: stable
     - name: Install Dependencies
-      run: 'pacman -Syu && pacman --noconfirm -S mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-mpv
+      run: 'pacman -Syu && pacman --noconfirm -S mingw-w64-clang-aarch64-toolchain
+
+        '
+    - name: Download mpv dll
+      run: 'wget https://downloads.sourceforge.net/project/mpv-player-windows/libmpv/mpv-dev-aarch64-20260607-git-71ebd08.7z && echo "a8d373b07082fc0b0d82e61eb3a67660ddad258a2fecf4899e946544baebd93d  mpv-dev-aarch64-20260607-git-71ebd08.7z" | sha256sum -c - && 7z x mpv-dev-aarch64-20260607-git-71ebd08.7z && cp -r include/mpv /clangarm64/include/ && cp libmpv.dll.a /clangarm64/lib/
 
         '
     - name: Install Fyne tool
       run: go install fyne.io/fyne/v2/cmd/fyne@latest
     - name: Package
       run: make package_windows_arm64
-    - name: Download mpv dll
-      run: 'wget https://downloads.sourceforge.net/project/mpv-player-windows/libmpv/mpv-dev-aarch64-20260607-git-71ebd08.7z && 7z x mpv-dev-aarch64-20260607-git-71ebd08.7z
-
-        '
     - name: Download smtc dll
       run: 'wget https://github.com/supersonic-app/smtc-dll/releases/download/v0.1.2/SMTC_arm64.dll && mv SMTC_arm64.dll SMTC.dll
 
@@ -90,10 +91,11 @@ jobs:
     - name: Go tests
       if: ${{ !cancelled() }}
       run: |
-        CC=clang CXX=clang++ CGO_LDFLAGS=-lgdi32 go test -tags migrated_fynedo ./backend/... ./sharedutil/...
+        PATH="$PWD:$PATH" CC=clang CXX=clang++ CGO_LDFLAGS=-lgdi32 go test -tags migrated_fynedo ./backend/... ./sharedutil/...
     - name: Build a small player with the mpv package of the app, and make test sounds
       if: ${{ !cancelled() }}
       run: |
+        pacman --noconfirm -S mingw-w64-clang-aarch64-ffmpeg > /dev/null
         mkdir -p playtest sound music
         cp tools/scripts/supersonic-play.go.txt playtest/main.go
         CC=clang CXX=clang++ go build -o sound/playtest.exe ./playtest
@@ -270,9 +272,10 @@ jobs:
       with:
         persist-credentials: false
         path: tools
-    - name: Apply the patch
+    - name: Apply the x64 repair and the Arm64 patch
       shell: bash
       run: |
+        git apply --verbose tools/patches/supersonic-x64.patch
         git apply --verbose tools/patches/supersonic.patch
         git diff --stat
     - name: Take the program files of the released x64 app
@@ -328,9 +331,10 @@ jobs:
       with:
         persist-credentials: false
         path: tools
-    - name: Apply the patch
+    - name: Apply the x64 repair and the Arm64 patch
       shell: bash
       run: |
+        git apply --verbose tools/patches/supersonic-x64.patch
         git apply --verbose tools/patches/supersonic.patch
         git diff --stat
     - name: Compare actionlint before and after
