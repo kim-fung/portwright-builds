@@ -1,0 +1,119 @@
+# Builds INAV Configurator from a pinned commit with the change in patches/, with the steps of its own build workflow, then uses the ZIP files. Publishes nothing.
+name: INAV Configurator on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-inav-configurator.yml
+permissions:
+  contents: read
+env:
+  REF: 7f6a442f5460053c317ad3180412e8eb7d4691eb
+jobs:
+  build:
+    name: The Windows job of ci.yml
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: iNavFlight/inav-configurator
+        ref: ${{ env.REF }}
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      run: |-
+        git apply --verbose pw/patches/inav-configurator.patch
+        mv pw ../pw
+        git diff --stat
+    - uses: actions/setup-node@v6
+      with:
+        node-version: '22'
+    - run: python -m pip install -q pyyaml
+    - name: Setup environment
+      run: |-
+        python ../pw/scripts/b6-p-step.py .github/workflows/ci.yml build-windows 'Setup environment' github.event.pull_request.head.sha= "github.sha=$REF"
+    - name: Names of the uploaded files
+      run: echo "$BUILD_NAMEx64 $BUILD_NAMEarm64"; [[ "$BUILD_NAMEarm64" == inav-configurator_WindowsArm64_10.0.0_ci-* ]]
+    - name: WiX, which the project gets with an action
+      run: |-
+        curl -fsSL --retry 3 -o wix.zip https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip
+        mkdir ../wix && unzip -q wix.zip -d ../wix && rm wix.zip
+        cygpath -w "$PWD/../wix" >> $GITHUB_PATH
+    - name: Install deps
+      run: yarn install --foreground-scripts
+    - name: Build Win x64
+      run: |-
+        python ../pw/scripts/b6-p-step.py .github/workflows/ci.yml build-windows 'Build Win x64'
+        find out/make -type f | sort | xargs -d '\n' sha256sum | tee ../before.txt
+    - name: Build Win arm64
+      run: python ../pw/scripts/b6-p-step.py .github/workflows/ci.yml build-windows 'Build Win arm64'
+    - name: The x64 files are the same as before, and only the Arm64 ZIP is new
+      run: |-
+        find out/make -type f | sort | xargs -d '\n' sha256sum > ../after.txt
+        diff ../before.txt ../after.txt | tee ../diff.txt || true
+        [ "$(grep -c '^<' ../diff.txt)" = 0 ]
+        [ "$(grep '^>' ../diff.txt | sed 's/.*[ *]out/out/')" = "out/make/zip/win32/arm64/INAV-Configurator_WinArm64_10.0.0.zip" ]
+    - name: Architecture of each file
+      run: |-
+        cat > ../machine.cjs <<'EOF'
+        const fs = require('fs'), path = require('path')
+        const [dir, want] = process.argv.slice(2)
+        for (const f of fs.readdirSync(dir, { recursive: true }).filter((f) => /\.(exe|dll|node)$/i.test(f))) {
+          const b = fs.readFileSync(path.join(dir, f))
+          console.log(b.toString('latin1', 0, 2) === 'MZ' ? b.readUInt16LE(b.readUInt32LE(60) + 4).toString(16) : 'not for Windows', f)
+        }
+        EOF
+        for a in arm64 x64; do echo "== $a"; node ../machine.cjs "out/INAV Configurator-win32-$a"; done
+    - name: Inspect
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect out/make/zip/win32/arm64/*.zip || true
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: inav
+        path: out/make/zip/win32/*/*.zip
+        if-no-files-found: error
+        retention-days: 5
+  use:
+    name: Use the ZIP (${{ matrix.arch }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { arch: arm64, os: windows-11-arm }
+        - { arch: x64, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: inav
+        path: build
+    - uses: actions/setup-node@v6
+      with:
+        node-version: '24'
+    - uses: ./pw/start-test
+      with:
+        path: build/${{ matrix.arch }}/*.zip
+        main: inav-configurator.exe
+        expect: ${{ matrix.arch }}
+        seconds: '20'
+        arguments: --remote-debugging-port=9222
+        script: |-
+          node "$env:GITHUB_WORKSPACE\pw\scripts\b8-inav.mjs"
+          $code = $LASTEXITCODE
+          Get-Process inav* | Group-Object Path | ForEach-Object { "$($_.Count) x $($_.Name)" }
+          if ($code) { throw 'The test failed' }
+        artifact: inav-start-${{ matrix.arch }}

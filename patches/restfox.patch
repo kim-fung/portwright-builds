@@ -1,0 +1,38 @@
+diff --git a/.github/workflows/main.yml b/.github/workflows/main.yml
+index d2c842a..275b550 100644
+--- a/.github/workflows/main.yml
++++ b/.github/workflows/main.yml
+@@ -66,6 +66,20 @@ jobs:
+         run: |
+           npm ci
+           npm run publish
++      # Zip only: update.electronjs.org reads one RELEASES file per release, so an Arm64 installer would get x64 updates
++      - name: Build windows arm64 zip
++        id: arm64
++        continue-on-error: true
++        timeout-minutes: 30
++        working-directory: ./packages/electron
++        shell: bash
++        run: npm run make -- --arch=arm64 --targets=@electron-forge/maker-zip
++      - name: Upload windows arm64 zip to GitHub release
++        if: steps.arm64.outcome == 'success'
++        continue-on-error: true
++        timeout-minutes: 10
++        shell: bash
++        run: node scripts/upload-file-to-latest-draft-release.js ./packages/electron/out/make/zip/win32/arm64/*.zip
+   build-electron-mac:
+     if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.job-to-run == 'build-electron-mac' || github.event.inputs.job-to-run == '' }}
+     runs-on: ${{ matrix.os }}
+diff --git a/README.md b/README.md
+index 5aa019b..f29344d 100644
+--- a/README.md
++++ b/README.md
+@@ -32,7 +32,7 @@ There are precompiled binaries in the [releases](https://github.com/flawiddsouza
+ scoop bucket add extras
+ scoop install restfox
+ ```
+-There are also precompiled binaries in the [releases](https://github.com/flawiddsouza/Restfox/releases) page.
++There are also precompiled binaries in the [releases](https://github.com/flawiddsouza/Restfox/releases) page. For Windows on Arm, use the `win32-arm64` zip there. It does not update itself.
+ 
+ ### [Docker](https://hub.docker.com/r/flawiddsouza/restfox)
+ ```

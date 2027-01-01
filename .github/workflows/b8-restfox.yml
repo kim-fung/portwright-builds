@@ -1,0 +1,162 @@
+# Builds Restfox from a pinned commit with the change in patches/, with the steps of its own release workflow, then uses the ZIP files. Publishes nothing.
+name: Restfox on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-restfox.yml
+permissions:
+  contents: read
+env:
+  REF: 7984a758f2672cbc3c9b293c9a6e1c233d6f35b6
+jobs:
+  tests:
+    name: Tests of the desktop app (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: flawiddsouza/Restfox
+        ref: ${{ env.REF }}
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      run: |-
+        git apply --verbose pw/patches/restfox.patch
+        mv pw ../pw
+        git diff --stat
+    - uses: actions/setup-node@v6
+      with:
+        node-version: '24'
+    - name: npm ci and vitest
+      run: |-
+        (cd packages/ui && npm ci)
+        cd packages/electron
+        npm ci
+        npx vitest run
+  build:
+    name: The Windows job of main.yml, without publishing
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: flawiddsouza/Restfox
+        ref: ${{ env.REF }}
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      run: |-
+        git apply --verbose pw/patches/restfox.patch
+        mv pw ../pw
+        git diff --stat
+    - uses: actions/setup-node@v6
+      with:
+        node-version: '24'
+    - run: python -m pip install -q pyyaml
+    - name: Build UI
+      run: cd packages/ui && python ../../../pw/scripts/b6-p-step.py ../../.github/workflows/main.yml build-electron-windows 'Build UI'
+    - name: Build windows installer, with make instead of publish
+      run: |-
+        cd packages/electron
+        npm ci
+        npm run make
+        find out/make -type f | sort | xargs -d '\n' sha256sum | tee ../../../before.txt
+    - name: Build windows arm64 zip
+      run: cd packages/electron && python ../../../pw/scripts/b6-p-step.py ../../.github/workflows/main.yml build-electron-windows 'Build windows arm64 zip'
+    - name: The x64 files are the same as before, and only the Arm64 ZIP is new
+      run: |-
+        cd packages/electron
+        find out/make -type f | sort | xargs -d '\n' sha256sum > ../../../after.txt
+        diff ../../../before.txt ../../../after.txt | tee ../../../diff.txt || true
+        [ "$(grep -c '^<' ../../../diff.txt)" = 0 ]
+        [ "$(grep '^>' ../../../diff.txt | sed 's/.*[ *]out/out/')" = "out/make/zip/win32/arm64/Restfox-win32-arm64-0.42.0.zip" ]
+    - name: Upload step, with a stand-in for GitHub's server
+      run: |-
+        cat > ../github.cjs <<'EOF'
+        const https = require('https'), { EventEmitter } = require('events')
+        https.request = (o, cb) => {
+          const req = new EventEmitter(); let size = 0
+          req.write = (b) => { size += b.length }
+          req.end = () => {
+            const res = Object.assign(new EventEmitter(), { statusCode: 200, headers: {} })
+            console.log('REQUEST', o.method, o.hostname + o.path, size, 'bytes'); cb(res)
+            res.emit('data', o.method === 'GET' ? '[{"id":1,"draft":true}]' : '{}'); res.emit('end')
+          }
+          return req
+        }
+        EOF
+        NODE_OPTIONS="--require $(cygpath -m "$PWD/../github.cjs")" python ../pw/scripts/b6-p-step.py .github/workflows/main.yml build-electron-windows 'Upload windows arm64 zip to GitHub release' | tee ../upload.txt
+        grep -F 'assets?name=Restfox-win32-arm64-0.42.0.zip' ../upload.txt
+    - name: Architecture of each file
+      run: |-
+        cat > ../machine.cjs <<'EOF'
+        const fs = require('fs'), path = require('path')
+        const [dir, want] = process.argv.slice(2)
+        for (const f of fs.readdirSync(dir, { recursive: true }).filter((f) => /\.(exe|dll|node)$/i.test(f))) {
+          const b = fs.readFileSync(path.join(dir, f))
+          console.log(b.toString('latin1', 0, 2) === 'MZ' ? b.readUInt16LE(b.readUInt32LE(60) + 4).toString(16) : 'not for Windows', f)
+        }
+        EOF
+        for a in arm64 x64; do echo "== $a"; node ../machine.cjs packages/electron/out/Restfox-win32-$a; done
+    - name: Inspect
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect packages/electron/out/make/zip/win32/arm64/*.zip || true
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: restfox
+        path: packages/electron/out/make/zip/win32/*/*.zip
+        if-no-files-found: error
+        retention-days: 5
+  use:
+    name: Use the ZIP (${{ matrix.arch }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { arch: arm64, os: windows-11-arm }
+        - { arch: x64, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: restfox
+        path: build
+    - uses: actions/setup-node@v6
+      with:
+        node-version: '24'
+    - uses: ./pw/start-test
+      with:
+        path: build/${{ matrix.arch }}/*.zip
+        main: Restfox.exe
+        expect: ${{ matrix.arch }}
+        seconds: '20'
+        arguments: --remote-debugging-port=9222
+        script: |-
+          node "$env:GITHUB_WORKSPACE\pw\scripts\b8-restfox.mjs"
+          if ($LASTEXITCODE) { throw 'The test failed' }
+        artifact: restfox-start-${{ matrix.arch }}
