@@ -1,4 +1,4 @@
-# Builds Lepton from a pinned commit with the change in patches/, with the steps of its release workflow, then installs it, signs in to a local server and saves a snippet. Publishes nothing.
+# Builds Lepton from a pinned commit with the change in patches/, with the steps of its release workflow, then installs the files, signs in to a local server and saves a snippet. Publishes nothing.
 name: Lepton on Windows Arm64
 'on':
   workflow_dispatch: null

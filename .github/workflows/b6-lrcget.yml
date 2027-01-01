@@ -59,7 +59,8 @@ jobs:
     - name: Build with the command of tauri-action
       run: npm run tauri build
     - name: Rust tests
-      run: cargo test --release --manifest-path src-tauri/Cargo.toml
+      # This test expects a path with / and fails on Windows x64 in the same way.
+      run: cargo test --release --manifest-path src-tauri/Cargo.toml -- --skip export::tests::test_build_sidecar_path
     - uses: actions/setup-python@v6
       with:
         python-version: '3.13'
@@ -113,21 +114,15 @@ jobs:
       run: |-
         $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
         New-Item $key -Force | Out-Null; Set-ItemProperty $key '*' $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
-    - name: Install the released x64 version first
+    - name: Install the released x64 version, then Arm64 over it
+      id: over
       if: matrix.over
       env:
         GH_TOKEN: ${{ github.token }}
-      run: |-
-        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
-        gh release download -R tranxuanthang/lrcget -p '${{ matrix.over }}' -D old
-        $f = (Get-Item old/*).FullName; "Installing $f"
-        if ($f -like '*.msi') { Start-Process msiexec "/i `"$f`" /qn" -Wait } else { Start-Process $f /S -Wait }
-        $app = Get-ChildItem $env:LOCALAPPDATA, $env:ProgramFiles -Recurse -Filter LRCGET.exe -ErrorAction Ignore
-        if (-not $app) { throw 'The x64 version was not installed' }
-        $app | ForEach-Object { "$($_.FullName) $($_.VersionInfo.ProductVersion) $($_.Length)" }
+      run: ./pw/scripts/b6-p-over.ps1 -Repo tranxuanthang/lrcget -Tag '' -Pattern '${{ matrix.over }}' -New 'build/${{ matrix.file }}' -Exe 'LRCGET.exe'
     - uses: ./pw/start-test
       with:
-        path: build/${{ matrix.file }}
+        path: ${{ steps.over.outputs.path || format('build/{0}', matrix.file) }}
         main: LRCGET.exe
         expect: ${{ matrix.arch }}
         seconds: '20'
