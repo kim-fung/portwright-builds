@@ -193,7 +193,7 @@ jobs:
           Get-ChildItem $root, $root\bin | Format-Table Name, Length
           (New-Object -ComObject Shell.Application).MinimizeAll()
           Add-Type -AssemblyName System.Drawing
-          Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra); [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type);'
+          Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra); [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);'
           function Save-Picture($name) {
             $b = [Drawing.Bitmap]::new(1024, 768); $g = [Drawing.Graphics]::FromImage($b)
             $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\pictures\$name.png"); $g.Dispose(); $b.Dispose()
@@ -205,15 +205,28 @@ jobs:
           if (!(Test-Path "$root\data\$level")) { throw "No $level" }
           $game = Start-Process $root\bin\supertux2.exe -ArgumentList '--window', '--geometry', '800x600', '--show-fps', '--show-pos', '--userdir', "$PWD\user", $level -PassThru
           Start-Sleep 25
-          "Window in front: $((New-Object -ComObject WScript.Shell).AppActivate($game.Id))"
-          Start-Sleep 2
-          Save-Picture '1-start'
+          $game.Refresh(); $window = $game.MainWindowHandle
+          # A new machine first shows the privacy settings of Windows over everything
+          foreach ($i in 1..40) {
+            $null = [W.K]::SetWindowPos($window, [IntPtr]-1, 0, 0, 0, 0, 3)
+            $null = (New-Object -ComObject WScript.Shell).AppActivate($game.Id)
+            Start-Sleep 3
+            if ([W.K]::GetForegroundWindow() -eq $window) { $inFront++ } else { $inFront = 0 }
+            if ($inFront -ge 5) { break }
+          }
+          "Window in front for 15 seconds: $($inFront -ge 5), after $i tries"
+          Save-Picture '1-title'
+          Key 0x20 $false; Start-Sleep -Milliseconds 200; Key 0x20 $true
+          Start-Sleep 4
+          Save-Picture '2-start'
           Key 0x27 $false
-          foreach ($i in 1..6) { Start-Sleep -Milliseconds 900; Key 0x20 $false; Start-Sleep -Milliseconds 350; Key 0x20 $true }
-          Save-Picture '2-walking'
-          Key 0x27 $true
+          Start-Sleep -Milliseconds 1200
+          Save-Picture '3-walking'
+          Key 0x20 $false; Start-Sleep -Milliseconds 300
+          Save-Picture '4-jumping'
+          Key 0x20 $true; Key 0x27 $true
           Start-Sleep 2
-          Save-Picture '3-stopped'
+          Save-Picture '5-stopped'
           if ($game.HasExited) { "The game ended with code $($game.ExitCode)"; $failed = $true } else { Stop-Process $game }
           Get-Content $logs\console.out, $logs\console.err | Select-Object -Last 40
           if ($failed) { exit 1 }
