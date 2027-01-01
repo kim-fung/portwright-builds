@@ -53,12 +53,12 @@ jobs:
         sleep 45
         if [ '${{ matrix.os }}' = ubuntu ]; then import -window root screen.png
         else powershell -Command "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; \$b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; \$p = New-Object Drawing.Bitmap \$b.Width, \$b.Height; [Drawing.Graphics]::FromImage(\$p).CopyFromScreen(0, 0, 0, 0, \$p.Size); \$p.Save('$(cygpath -w "$PWD/screen.png")')"; fi
-        kill %1 || true
+        kill $! || true
         grep -m1 -A22 'Assembler6502TokenMaker.zzScanError' jadx.log || true
         echo "Lines with 'could not match input': $(grep -c 'could not match input' jadx.log)"
         echo "Lines with LinesWithContentFoldParser: $(grep -c LinesWithContentFoldParser jadx.log)"
         echo "Other errors: $(grep -E '^ERROR|^[a-z.]+(Exception|Error)' jadx.log | grep -vc 'could not match input\|Process tokens failed')"
-        grep -E '^ERROR|^WARN|^[a-z.]+(Exception|Error)' jadx.log | sort | uniq -c | sort -rn | head -12
+        grep -E '^ERROR|^WARN|^[a-z.]+(Exception|Error)' jadx.log | sort | uniq -c | sort -rn | head -12 || true
         if grep -q 'could not match input' jadx.log; then got=yes; else got=no; fi
         echo "Error: $got. Expected: ${{ matrix.error }}."; [ $got = ${{ matrix.error }} ]
     - name: Unit tests of jadx-gui
