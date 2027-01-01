@@ -1,0 +1,68 @@
+# Checks whether the native modules of the unchanged Zettlr build for Windows Arm64, cross-compiled and on an Arm64 machine. Publishes nothing.
+name: Zettlr native modules on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b7-zettlr-probe.yml
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: Native modules (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      npm_config_arch: arm64
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: Zettlr/Zettlr
+        ref: 2621c06b3f80a6bec133bfddeae11ea8ff3f0f5c
+        persist-credentials: false
+    - uses: actions/setup-node@v6
+      with:
+        node-version: '22'
+    - name: Enable Yarn 4.x
+      run: corepack enable
+    - name: Activate Yarn from package.json (Windows)
+      run: corepack prepare "$(jq -r '.packageManager' package.json)" --activate
+    - name: Set up build environment
+      run: yarn install --immutable
+    - name: Native files after the installation
+      if: ${{ !cancelled() }}
+      run: |-
+        cat > machine.cjs <<'EOF'
+        const fs = require('fs')
+        for (const f of process.argv.slice(2)) {
+          const b = fs.readFileSync(f)
+          console.log(b.length > 64 && b.toString('latin1', 0, 2) === 'MZ' ? b.readUInt16LE(b.readUInt32LE(60) + 4).toString(16) : 'no PE', f)
+        }
+        EOF
+        find node_modules -name '*.node' -print0 | xargs -0 node machine.cjs
+        find node_modules -name 'binding.gyp' -not -path '*/test/*'
+        node -p 'process.arch + " " + process.version'
+    - name: Package for Arm64, unchanged project
+      run: |-
+        yarn package:win-arm
+        find out -name '*.node' -o -name 'Zettlr.exe' -o -name 'pandoc*' | xargs -d '\n' node machine.cjs
+        ls out/*/resources
+    - name: Installer with the unchanged command (--ia32 --arm64), without signing
+      if: ${{ !cancelled() }}
+      run: |-
+        python - <<'EOF'
+        import re
+        t = open('electron-builder.yml', encoding='utf-8').read()
+        n = re.sub(r'  azureSignOptions:\n(    .*\n)+', '', t)
+        assert n != t
+        open('electron-builder.yml', 'w', encoding='utf-8', newline='\n').write(n)
+        EOF
+        yarn release:win-arm
+        ls -l release
