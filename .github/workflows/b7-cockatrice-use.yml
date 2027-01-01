@@ -21,7 +21,10 @@ jobs:
         - arch: x64
           runner: windows-2025
           update: -Win10.exe
-    name: Use it with a deck, a game and a server (${{ matrix.arch }})
+        - arch: x64
+          runner: windows-11-arm
+          update: -Win10.exe
+    name: Use it with a deck, a game and a server (${{ matrix.arch }}, ${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     steps:
@@ -53,6 +56,6 @@ jobs:
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       if: ${{ !cancelled() }}
       with:
-        name: cockatrice-use-${{ matrix.arch }}
+        name: cockatrice-use-${{ matrix.arch }}-${{ matrix.runner }}
         path: results
         retention-days: 5

@@ -16,6 +16,12 @@ def check(name, ok, more=''):
     print(('ok      ' if ok else 'FAILED  ') + name, more, flush=True)
     if not ok: bad.append(name)
 
+def press(*keys):
+    """Presses the keys together, as virtual key codes"""
+    for k in keys: ctypes.windll.user32.keybd_event(k, ctypes.windll.user32.MapVirtualKeyW(k, 0), 0, 0); time.sleep(0.05)
+    for k in reversed(keys): ctypes.windll.user32.keybd_event(k, ctypes.windll.user32.MapVirtualKeyW(k, 0), 2, 0); time.sleep(0.05)
+ENTER, CTRL, S, D = 13, 17, 83, 68
+
 def log(): return log_file.read_text('utf-8', 'replace') if log_file.exists() else ''
 
 def start(*args, seconds=25):
@@ -27,8 +33,10 @@ def start(*args, seconds=25):
     return p
 
 def main(p):
-    w = Application(backend='uia').connect(process=p.pid).top_window()
-    w.set_focus(); return w
+    for n in range(6):
+        try: w = Application(backend='uia').connect(process=p.pid).top_window(); w.set_focus(); w.descendants(control_type='TabItem'); return w
+        except Exception as e: print('Window not ready:', repr(e)[:150], flush=True); time.sleep(5)
+    raise SystemExit('No window')
 
 def tidy():
     """The Arm64 machine starts with a full-screen window about privacy settings"""
@@ -51,7 +59,7 @@ def close(p, name):
     for _ in range(4):
         try: code = p.wait(5); break
         except subprocess.TimeoutExpired:
-            code = 'still open'; picture(name + '-closing'); keyboard.send_keys('{ENTER}')
+            code = 'still open'; picture(name + '-closing'); press(ENTER)
     check(f'{name}: closes', code == 0, code)
     if code == 'still open': p.kill(); p.wait()
 
@@ -97,13 +105,13 @@ if search:
     # A window of the machine itself can take the keyboard, so try again when a key didn't arrive
     changed = lambda: any(t.window_text().startswith('* Deck') for t in w.descendants(control_type='TabItem'))
     for n in range(4):
-        keyboard.send_keys('{ENTER}'); time.sleep(3)
+        press(ENTER) if n else keyboard.send_keys('{ENTER}'); time.sleep(3)
         print(f'Enter {n + 1}: deck changed: {changed()}', flush=True)
         if changed(): break
         tidy(); w.set_focus(); search[0].click_input(); time.sleep(1)
     picture('3-deck-changed')
     for n in range(4):
-        keyboard.send_keys('^s'); time.sleep(5)
+        press(CTRL, S); time.sleep(5)
         if not changed(): break
         tidy(); w.set_focus(); search[0].click_input(); time.sleep(1)
 picture('4-deck-saved')
@@ -115,7 +123,7 @@ close(p, 'deck')
 ini('debug.ini', 'localgame', onStartup='true', playerCount='1', **{'deck__Player%201': str(deck).replace('\\', '/')})
 p = start(seconds=30); w = main(p); dialogs(p); picture('5-game')
 check('local game', any('game' in (t.window_text() or '').lower() for t in w.descendants(control_type='TabItem')), [t.window_text() for t in w.descendants(control_type='TabItem')])
-keyboard.send_keys('^d'); time.sleep(2); keyboard.send_keys('^d'); time.sleep(3); picture('6-game-two-cards')
+press(CTRL, D); time.sleep(2); press(CTRL, D); time.sleep(3); picture('6-game-two-cards')
 close(p, 'game')
 ini('debug.ini', 'localgame', onStartup='false')
 
