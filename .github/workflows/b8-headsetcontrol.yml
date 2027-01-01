@@ -42,6 +42,8 @@ jobs:
         run: |
           git apply --verbose pw-tools/patches/headsetcontrol.patch
           git diff --stat
+          # The continuous release lists x64 before Arm64
+          git grep -n 'x86_64-setup.exe artifacts' -- .github/workflows/continuos-release.yml
           Get-Content CMakePresets.json -Raw | ConvertFrom-Json | Out-Null
       - name: Setup vcpkg (Windows)
         uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11.6
@@ -152,7 +154,7 @@ jobs:
       - name: Install the released x64 version first
         run: |
           Start-Process -Wait released/headsetcontrol-windows-x86_64-setup.exe /S
-          Get-ChildItem "$env:ProgramFiles\headsetcontrol*\*" -Recurse -File | ForEach-Object { '{0} {1}' -f $_.FullName, $_.Length }
+          Get-ChildItem -LiteralPath (Get-ChildItem $env:ProgramFiles -Directory | Where-Object Name -like 'headsetcontrol*').FullName -Recurse -File | ForEach-Object { '{0} {1}' -f $_.FullName, $_.Length }
       - name: Install this version over it and run it
         uses: ./pw-tools/start-test
         with:
@@ -166,7 +168,7 @@ jobs:
       - name: What is installed now
         if: ${{ !cancelled() }}
         run: |
-          $files = Get-ChildItem "$env:ProgramFiles\headsetcontrol*\*" -Recurse -File
+          $files = Get-ChildItem -LiteralPath (Get-ChildItem $env:ProgramFiles -Directory | Where-Object Name -like 'headsetcontrol*').FullName -Recurse -File
           $files | ForEach-Object { '{0} {1}' -f $_.FullName, $_.Length }
           Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* |
             Where-Object DisplayName -Match HeadsetControl | Format-List DisplayName, DisplayVersion, UninstallString, PSPath
