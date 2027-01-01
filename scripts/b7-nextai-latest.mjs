@@ -33,7 +33,7 @@ const good = await release(files);
 assert.ifError(good.error);
 assert.deepEqual(good.calls, ['delete latest.json', 'upload latest.json']);
 const old = JSON.parse(before), now = JSON.parse(good.latest);
-const added = Object.keys(now.platforms).filter((k) => !(k in old.platforms));
+const added = Object.keys(now.platforms).filter((k) => !(k in old.platforms)).sort();
 console.log('Added:', added, now.platforms['windows-aarch64'].url);
 assert.deepEqual(added, ['windows-aarch64', 'windows-aarch64-nsis']);
 for (const k of added) {
