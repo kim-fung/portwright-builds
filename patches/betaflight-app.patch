@@ -1,0 +1,82 @@
+diff --git a/.github/workflows/tauri-nightly.yml b/.github/workflows/tauri-nightly.yml
+index abfa2663..cb2e7695 100644
+--- a/.github/workflows/tauri-nightly.yml
++++ b/.github/workflows/tauri-nightly.yml
+@@ -86,7 +86,13 @@ jobs:
+           - os: windows-latest
+             label: windows
+             target: ''
++          - os: windows-latest
++            label: windows-arm64
++            target: aarch64-pc-windows-msvc
+     runs-on: ${{ matrix.os }}
++    # A failed Windows Arm64 build does not hold back the other downloads.
++    continue-on-error: ${{ matrix.label == 'windows-arm64' }}
++    timeout-minutes: ${{ matrix.label == 'windows-arm64' && 120 || 360 }}
+     permissions:
+       contents: read
+     steps:
+@@ -185,6 +191,7 @@ jobs:
+           echo "enabled=true" >> "$GITHUB_OUTPUT"
+ 
+       - name: Build Tauri bundle
++        timeout-minutes: ${{ matrix.label == 'windows-arm64' && 60 || 360 }}
+         shell: bash
+         env:
+           LINUXDEPLOY_EXCLUDED_LIBRARIES: "libwayland-*"
+@@ -316,7 +323,7 @@ jobs:
+               let label;
+               if (file.endsWith('.exe')) {
+                   group = 'windows';
+-                  label = 'Windows installer (x64)';
++                  label = platform === 'windows-arm64' ? 'Windows installer (Arm64)' : 'Windows installer (x64)';
+               } else if (file.endsWith('.dmg')) {
+                   group = 'macos';
+                   label = platform === 'macos-arm64' ? 'macOS (Apple Silicon)' : 'macOS (Intel)';
+diff --git a/.github/workflows/tauri-release-assets.yml b/.github/workflows/tauri-release-assets.yml
+index 5bf6a95c..2d56c148 100644
+--- a/.github/workflows/tauri-release-assets.yml
++++ b/.github/workflows/tauri-release-assets.yml
+@@ -72,7 +72,13 @@ jobs:
+           - os: windows-latest
+             label: windows
+             target: ''
++          - os: windows-latest
++            label: windows-arm64
++            target: aarch64-pc-windows-msvc
+     runs-on: ${{ matrix.os }}
++    # A failed Windows Arm64 build does not hold back the other downloads.
++    continue-on-error: ${{ matrix.label == 'windows-arm64' }}
++    timeout-minutes: ${{ matrix.label == 'windows-arm64' && 120 || 360 }}
+     permissions:
+       contents: read
+     steps:
+@@ -206,6 +212,7 @@ jobs:
+           echo "enabled=true" >> "$GITHUB_OUTPUT"
+ 
+       - name: Build Tauri bundle
++        timeout-minutes: ${{ matrix.label == 'windows-arm64' && 60 || 360 }}
+         shell: bash
+         env:
+           LINUXDEPLOY_EXCLUDED_LIBRARIES: "libwayland-*"
+diff --git a/scripts/generate-downloads-index.mjs b/scripts/generate-downloads-index.mjs
+index 82b52224..f51b1c3b 100644
+--- a/scripts/generate-downloads-index.mjs
++++ b/scripts/generate-downloads-index.mjs
+@@ -270,7 +270,7 @@ function classifyAsset(name) {
+         return "android";
+     }
+     if (n.endsWith(".exe") || n.endsWith(".msi")) {
+-        return "windows";
++        return /aarch64|arm64/.test(n) ? "windows-arm64" : "windows";
+     }
+     if (n.endsWith(".dmg") || n.endsWith(".app.tar.gz")) {
+         if (/aarch64|arm64/.test(n)) {
+@@ -291,6 +291,7 @@ function classifyAsset(name) {
+ // carries no arch token; the arch-specific buckets are preferred.
+ const DOWNLOAD_PLATFORMS = [
+     { key: "windows", title: "Windows" },
++    { key: "windows-arm64", title: "Windows (Arm64)" },
+     { key: "macos-arm64", title: "macOS (Apple Silicon)" },
+     { key: "macos-x64", title: "macOS (Intel)" },
+     { key: "macos", title: "macOS" },

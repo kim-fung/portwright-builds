@@ -1,0 +1,159 @@
+# Builds Betaflight App for Arm64 and x64 from a pinned commit with the change in patches/, with the steps of its own release workflow, then installs and uses it. Publishes nothing.
+name: Betaflight App on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-betaflight-app.yml
+permissions:
+  contents: read
+env:
+  REF: a0170c405d433ee4fdecea5242101bd35138d76c
+jobs:
+  build:
+    name: Build (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { label: windows-arm64, target: aarch64-pc-windows-msvc }
+        - { label: windows, target: '' }
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: betaflight/betaflight-app
+        ref: ${{ env.REF }}
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        path: pw-tools
+        persist-credentials: false
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        mv pw-tools ../pw
+        git apply --verbose ../pw/patches/betaflight-app.patch
+        git diff --stat
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.13'
+    - run: python -m pip install -q pyyaml "git+https://github.com/kim-fung/portwright@v0.11.0"
+    - uses: actions/setup-node@v5
+      with:
+        node-version-file: .nvmrc
+        cache: npm
+    - uses: dtolnay/rust-toolchain@e081816240890017053eacbb1bdf337761dc5582
+      with:
+        targets: ${{ matrix.target }}
+    - name: The release workflow's own steps
+      run: python ../pw/scripts/b8-steps.py .github/workflows/tauri-release-assets.yml desktop matrix.label=${{ matrix.label }} -- 'Install dependencies' 'Sync bundle version to package.json' 'Build Tauri bundle' 'Stage desktop bundles'
+    - name: Inspect
+      run: |-
+        Get-ChildItem staging | Format-Table Name, Length
+        python -m portwright inspect (Get-Item staging/*.exe).FullName
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: release-desktop-${{ matrix.label }}
+        path: staging/*
+        if-no-files-found: error
+        retention-days: 5
+  use:
+    name: Install and use (${{ matrix.label }} on ${{ matrix.os }})
+    needs: build
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { label: windows-arm64, os: windows-11-arm, arch: arm64 }
+        - { label: windows, os: windows-latest, arch: x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        path: pw
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: release-desktop-${{ matrix.label }}
+        path: dist
+    - uses: actions/setup-node@v6
+      with:
+        node-version: 24
+    - name: Debugging port for the test
+      run: |-
+        $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+        New-Item $key -Force | Out-Null; Set-ItemProperty $key 'betaflight-app.exe' '--remote-debugging-port=9222 --remote-allow-origins=*'
+    - uses: ./pw/start-test
+      with:
+        path: dist/*.exe
+        main: betaflight-app.exe
+        window: 'true'
+        seconds: '20'
+        expect: ${{ matrix.arch }}
+        artifact: betaflight-start-${{ matrix.arch }}
+    - name: Serial ports, a TCP connection, and the tabs with the virtual flight controller
+      run: |-
+        Stop-Process -Name betaflight-app -Force -ErrorAction SilentlyContinue; Start-Sleep 5
+        function Find { Get-ChildItem $env:LOCALAPPDATA, $env:ProgramFiles -Recurse -Filter betaflight-app.exe -ErrorAction SilentlyContinue | Select-Object -First 1 }
+        $exe = Find
+        if (!$exe) { Start-Process (Get-Item dist/*.exe).FullName '/S' -Wait; Start-Sleep 5; $exe = Find }
+        $exe.FullName
+        node pw/scripts/b8-betaflight.mjs $exe.FullName results
+        if ($LASTEXITCODE) { throw 'The test failed' }
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: always()
+      with:
+        name: betaflight-use-${{ matrix.arch }}
+        path: results
+        if-no-files-found: warn
+        retention-days: 5
+  downloads-page:
+    name: The downloads page with and without Arm64
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: betaflight/betaflight-app
+        ref: ${{ env.REF }}
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        path: pw
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        path: release-assets
+        pattern: release-desktop-*
+        merge-multiple: true
+    - env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        set -euo pipefail
+        ls -l release-assets
+        gh api 'repos/betaflight/betaflight-app/releases?per_page=100' > releases.json
+        page() { node scripts/generate-downloads-index.mjs --manifest manifest.json --releases "$1" --output "$2" > /dev/null; }
+        echo '{"generatedAt":"2027-01-01T00:00:00Z","nightly":{"date":"2027-01-01","commit":"a0170c40","version":"0","desktop":{"windows":[{"label":"Windows installer (x64)","url":"https://example.com/x64.exe","size":1},{"label":"Windows installer (Arm64)","url":"https://example.com/arm64.exe","size":1}],"macos":[],"linux":[]},"android":null}}' > manifest.json
+        # The newest release with desktop files also gets the Arm64 file
+        node -e '
+          const fs = require("fs"), list = JSON.parse(fs.readFileSync("releases.json"));
+          const r = list.find(r => r.assets.some(a => a.name.endsWith(".exe")));
+          const x64 = r.assets.find(a => a.name.endsWith(".exe")), name = fs.readdirSync("release-assets").find(n => /arm64/.test(n));
+          if (!name) throw new Error("No Arm64 file");
+          console.log("Release:", r.tag_name, "x64 file:", x64.name, "Arm64 file:", name);
+          r.assets.unshift({ ...x64, name, browser_download_url: x64.browser_download_url.replace(x64.name, name) });
+          fs.writeFileSync("with.json", JSON.stringify(list));'
+        page releases.json before
+        git apply pw/patches/betaflight-app.patch
+        page releases.json after; page with.json with
+        echo 'Releases of today: is the page the same as before the change?'; diff -r before after && echo yes
+        echo 'With an Arm64 file in the newest release:'
+        diff <(sed 's/></>\n</g' after/index.html) <(sed 's/></>\n</g' with/index.html) || true
+        grep -c 'Windows (Arm64)' with/index.html
