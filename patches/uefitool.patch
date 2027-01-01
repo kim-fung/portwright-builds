@@ -12,7 +12,7 @@ index b701f30..d7bc4a0 100644
    - `s390x_system`, which isn't one of CI's: a big-endian Linux with CMake, Ninja and Qt 6.
  - **Trying a fix there:** the folder of a job stays as a ready build, with the sources in `UEFITool/` and the
 diff --git a/.claude/skills/uefitool-harness/scripts/platforms.py b/.claude/skills/uefitool-harness/scripts/platforms.py
-index 5a5c1f8..f56de63 100644
+index 5a5c1f8..6d56ee8 100644
 --- a/.claude/skills/uefitool-harness/scripts/platforms.py
 +++ b/.claude/skills/uefitool-harness/scripts/platforms.py
 @@ -156,6 +156,20 @@ JOBS = {
@@ -32,15 +32,15 @@ index 5a5c1f8..f56de63 100644
 +        Step('Configure unit tests', TREE, 'cmake -A ARM64 -T v143 -S tests -B build/tests'),
 +        Step('Build unit tests', TREE, 'cmake --build build/tests --config Release --parallel 4'),
 +        Step('Run unit tests', TREE, 'ctest --test-dir build/tests -C Release --output-on-failure'),
-+    ], 'b4b5709bfa13a6390844124390f54f3d9a4b3ecbc75a216cdbad17cd84c1426c'),
++    ], 'e62a411899b287dc6a3d65ad9749e71642c0992282b8daaf0389e0c67d13cf30'),
      'build_test_linux_meson': Job('bash', {}, [
          Step('Configure build', TREE, 'mkdir build-meson && meson ./build-meson'),
          Step('Build everything', TREE, 'ninja -C build-meson'),
 diff --git a/.github/workflows/main.yml b/.github/workflows/main.yml
-index d7e05ed..7728010 100644
+index d7e05ed..92ae7c0 100644
 --- a/.github/workflows/main.yml
 +++ b/.github/workflows/main.yml
-@@ -466,6 +466,76 @@ jobs:
+@@ -466,6 +466,75 @@ jobs:
            tag: ${{ github.ref }}
            file_glob: true
  
@@ -62,8 +62,7 @@ index d7e05ed..7728010 100644
 +          host: 'windows_arm64'
 +          target: 'desktop'
 +          arch: 'win64_msvc2022_arm64'
-+      # v143 is the compiler of the x64 packages too. With the newer one of this machine, a unit test of the brute-force
-+      # search fails
++      # v143 is also the compiler of the x64 packages. With the newer default here, a brute-force unit test fails
 +      - name: Configure UEFITool
 +        run: cmake -A ARM64 -T v143 -S UEFITool -B build/UEFITool
 +      - name: Build UEFITool
