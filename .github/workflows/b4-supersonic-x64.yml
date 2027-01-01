@@ -43,7 +43,7 @@ jobs:
 
         '
     - name: Download mpv dll
-      run: 'wget https://downloads.sourceforge.net/project/mpv-player-windows/libmpv/mpv-dev-x86_64-20260607-git-71ebd08.7z && 7z x mpv-dev-x86_64-20260607-git-71ebd08.7z && cp -r include/mpv /mingw64/include/ && cp libmpv.dll.a /mingw64/lib/
+      run: 'wget https://downloads.sourceforge.net/project/mpv-player-windows/libmpv/mpv-dev-x86_64-20260607-git-71ebd08.7z && echo "faa0be46643cd889a1d816696f60b9962d7bb70e9d9d6e619da368d0b22211d6  mpv-dev-x86_64-20260607-git-71ebd08.7z" | sha256sum -c - && 7z x mpv-dev-x86_64-20260607-git-71ebd08.7z && cp -r include/mpv /mingw64/include/ && cp libmpv.dll.a /mingw64/lib/
 
         '
     - name: Install Fyne tool
@@ -202,7 +202,6 @@ jobs:
         expect: x64
         script: |
           Set-Location $env:GITHUB_WORKSPACE
-          Get-Process wsl, WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force
           Get-ChildItem $env:LOCALAPPDATA, $env:APPDATA -Recurse -Filter supersonic.log -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName; Get-Content $_ }
           function Send($a) {
             $p = Start-Process $env:APP_PATH $a -PassThru -RedirectStandardInput song.txt -RedirectStandardOutput out.txt -RedirectStandardError err.txt
@@ -261,7 +260,7 @@ jobs:
 
         '
     - name: Download mpv dll
-      run: 'wget https://downloads.sourceforge.net/project/mpv-player-windows/libmpv/mpv-dev-x86_64-20260607-git-71ebd08.7z && 7z x mpv-dev-x86_64-20260607-git-71ebd08.7z
+      run: 'wget https://downloads.sourceforge.net/project/mpv-player-windows/libmpv/mpv-dev-x86_64-20260607-git-71ebd08.7z && echo "faa0be46643cd889a1d816696f60b9962d7bb70e9d9d6e619da368d0b22211d6  mpv-dev-x86_64-20260607-git-71ebd08.7z" | sha256sum -c - && 7z x mpv-dev-x86_64-20260607-git-71ebd08.7z
 
         '
     - name: Install Fyne tool
