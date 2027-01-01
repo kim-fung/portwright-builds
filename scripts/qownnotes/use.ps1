@@ -110,11 +110,20 @@ Save-Screen 'note'
 # The app commits every 30 seconds. Git itself is only used here to check the result.
 function Commits { @(& $git -C $notes -c safe.directory=* log --format=%h -- "$($script:note.Name)" 2>$null).Count }
 foreach ($i in 1..20) { if ((Commits) -ge 1) { break }; Start-Sleep 3 }
-$before = Commits
-Keys '^{END}'; Keys ' Third version.'; Keys '^s'
-foreach ($i in 1..20) { if ((Commits) -gt $before) { break }; Start-Sleep 3 }
-"Commits of the new note: $before, then $(Commits)"
-Check 'the app commits the new note and its change' ($before -ge 1 -and (Commits) -gt $before)
+foreach ($version in 3..5) {
+  $before = Commits
+  Keys '^{END}'; Keys " Version $version."; Keys '^s'
+  foreach ($i in 1..20) { if ((Commits) -gt $before) { break }; Start-Sleep 3 }
+  "Commits of the new note: $before, then $(Commits)"
+  Check "the app commits change $version" ($before -ge 1 -and (Commits) -gt $before)
+}
+$log = @(& $git -C $notes -c safe.directory=* log --reverse '--format=%h parent:%p %s')
+$log | ForEach-Object { "History: $_" }
+$parents = @($log | ForEach-Object { ($_ -split 'parent:')[1].Split(' ')[0] })
+$linked = @(1..($log.Count - 1) | Where-Object { $parents[$_] -ne $log[$_ - 1].Split(' ')[0] }).Count -eq 0
+Check "$($log.Count) commits in a row, the first without a parent" ($log.Count -ge 5 -and $parents[0] -eq '' -and $linked)
+& $git -C $notes -c safe.directory=* fsck --strict 2>&1 | Out-Host
+Check 'Git finds no error in the repository' ($LASTEXITCODE -eq 0)
 
 # Modules of the running app: only from its folder and from Windows.
 $script:app.Refresh()

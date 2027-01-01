@@ -73,7 +73,7 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: |-
-        gh release download v26.12.11 -R pbek/QOwnNotes -p QOwnNotes.zip -D old
+        gh release download v27.1.0 -R pbek/QOwnNotes -p QOwnNotes.zip -D old
         Expand-Archive old/QOwnNotes.zip C:\qon
         python pw-tools/scripts/qownnotes/data.py C:\qon start
         $p = Start-Process C:\qon\QOwnNotes.exe -ArgumentList '--portable' -PassThru
@@ -104,7 +104,7 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: |-
-        gh release download v26.12.11 -R pbek/QOwnNotes -p QOwnNotes.zip -D old
+        gh release download v27.1.0 -R pbek/QOwnNotes -p QOwnNotes.zip -D old
         Expand-Archive old/QOwnNotes.zip released
         $a = Get-ChildItem released -Recurse -File | ForEach-Object { $_.FullName.Substring((Get-Item released).FullName.Length) }
         $b = Get-ChildItem only -Recurse -File | ForEach-Object { $_.FullName.Substring((Get-Item only).FullName.Length) }
