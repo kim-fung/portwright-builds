@@ -93,6 +93,10 @@ jobs:
         path: SavvyCAN-Windows_x64_CIBuild.zip
         retention-days: 5
         if-no-files-found: error
+    - name: No firewall questions over the app
+      shell: pwsh
+      run: |
+        Set-NetFirewallProfile -All -NotifyOnListen False
     - name: Start the packaged app
       uses: ./pw-tools/start-test
       with:
@@ -292,6 +296,10 @@ jobs:
         python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
         python -m portwright inspect SavvyCAN-Windows_ARM64_CIBuild.zip
         if ($LASTEXITCODE) { exit 1 }
+    - name: No firewall questions over the app
+      shell: pwsh
+      run: |
+        Set-NetFirewallProfile -All -NotifyOnListen False
     - name: Start the packaged app
       uses: ./pw-tools/start-test
       with:
