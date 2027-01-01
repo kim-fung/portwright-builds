@@ -1,4 +1,4 @@
-# Builds Freerouting from a pinned commit with the change in patches/, with the steps of its release and snapshot workflows. Installs the released x64 version, then the new MSI over it, routes a board from the command line and opens it in the window. Publishes nothing.
+# Builds Freerouting from a pinned commit with the change in patches/, with the steps of its release and snapshot workflows. Tries updates of installed versions, installs the new MSI, routes a board from the command line and opens it in the window. Publishes nothing.
 name: Freerouting on Windows Arm64
 'on':
   workflow_dispatch: null
@@ -70,12 +70,36 @@ jobs:
         name: freerouting-${{ matrix.arch }}
         path: scripts/build/*.msi
         retention-days: 3
-    - name: Install the released x64 version first
+    - name: Build a newer version for the update test
+      timeout-minutes: 10
       run: |-
-        $msi = "$env:RUNNER_TEMP\released.msi"
-        Invoke-WebRequest https://github.com/freerouting/freerouting/releases/download/v2.6.0/freerouting-2.6.0-windows-x64.msi -OutFile $msi
-        $p = Start-Process msiexec -ArgumentList /i, $msi, /qn, /norestart -Wait -PassThru; "Exit code $($p.ExitCode)"
-        Get-ChildItem "$env:LOCALAPPDATA\freerouting", "$env:ProgramFiles\freerouting" -Filter *.exe -ErrorAction Ignore | Format-List FullName, Length
+        Remove-Item "$env:JAVA_HOME\runtime" -Recurse -Force
+        .\scripts\build\create-distribution-windows-${{ matrix.arch }}.bat 2.7.1
+        Move-Item scripts\build\freerouting-2.7.1-windows-${{ matrix.arch }}.msi "$env:RUNNER_TEMP\newer.msi"
+    - name: Update installed versions
+      run: |-
+        $ErrorActionPreference = 'Stop'
+        $exe = "$env:LOCALAPPDATA\freerouting\freerouting.exe"
+        function Installed { Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction Ignore | Where-Object DisplayName -match '^freerouting' }
+        function State { if (Test-Path $exe) { $b = [IO.File]::ReadAllBytes($exe); $m = '{0:X4}' -f [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4) } else { $m = 'no freerouting.exe' }; "  Installed: $((Installed).DisplayVersion -join ', '), machine type: $m" }
+        function Msi($what, $file) { $p = Start-Process msiexec -ArgumentList $what, $file, /qn, /norestart -Wait -PassThru; $script:code = $p.ExitCode; "msiexec $what $(Split-Path $file -Leaf): exit code $code"; State }
+        $new = (Get-Item scripts\build\freerouting-2.7.0-windows-${{ matrix.arch }}.msi).FullName
+        $old = "$env:RUNNER_TEMP\freerouting-2.6.0-windows-x64.msi"
+        Invoke-WebRequest https://github.com/freerouting/freerouting/releases/download/v2.6.0/freerouting-2.6.0-windows-x64.msi -OutFile $old
+        '## The new version over the released x64 version'
+        Msi /i $old; if ($code) { throw 'The released version was not installed' }
+        Msi /i $new
+        if ($code) {
+          if ('${{ matrix.arch }}' -eq 'x64') { throw 'The update failed' }
+          if ((Installed).DisplayVersion -notmatch '^2\.6\.0') { throw 'The old version is gone' }
+          '## The same after uninstalling the x64 version'
+          Msi /x $old; if ($code) { throw 'The old version was not removed' }
+          Msi /i $new; if ($code) { throw 'The new version was not installed' }
+        }
+        '## A newer version over the new version'
+        Msi /i "$env:RUNNER_TEMP\newer.msi"; if ($code -or @(Installed).Count -ne 1 -or (Installed).DisplayVersion -notmatch '^2\.7\.1') { throw 'The update failed' }
+        Msi /x "$env:RUNNER_TEMP\newer.msi"; if ($code) { throw 'It was not removed' }
+        Remove-Item (Split-Path $exe) -Recurse -Force -ErrorAction Ignore
         New-Item -ItemType Directory C:\board | Out-Null
         Copy-Item fixtures\Issue508-DAC2020_bm01.dsn, fixtures\Issue957-smoke-ldo-led.dsn C:\board
     - uses: ./pw/start-test
