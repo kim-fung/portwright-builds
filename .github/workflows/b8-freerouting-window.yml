@@ -1,0 +1,57 @@
+# Uses the window of the built Freerouting on Windows Arm64 and x64: UI Automation, the open and save dialogs, and files dropped from other programs. Java 25.0.5 has a fault on Windows Arm64 (JDK-8391359). Takes the MSI from a run of b8-freerouting.yml. Publishes nothing.
+name: Freerouting on Windows Arm64, window test
+'on':
+  workflow_dispatch:
+    inputs:
+      build_run: { type: string, required: true }
+permissions:
+  contents: read
+  actions: read
+jobs:
+  window:
+    name: Window (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - {arch: arm64, runner: windows-11-arm}
+        - {arch: x64, runner: windows-latest}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: freerouting/freerouting
+        ref: 2e71fb2dff238be407acc616f888ea54f118d3ca
+        persist-credentials: false
+        path: fr
+    - uses: actions/download-artifact@v4
+      with:
+        name: freerouting-${{ matrix.arch }}
+        run-id: ${{ inputs.build_run }}
+        github-token: ${{ github.token }}
+        path: msi
+    - name: Install
+      timeout-minutes: 5
+      run: |-
+        $p = Start-Process msiexec -ArgumentList /i, (Get-Item msi\freerouting-2.7.0-windows-${{ matrix.arch }}.msi).FullName, /qn, /norestart -Wait -PassThru; "msiexec: $($p.ExitCode)"
+        $exe = (Get-ChildItem "$env:LOCALAPPDATA\freerouting", "$env:ProgramFiles\freerouting" -Filter freerouting.exe -Recurse -ErrorAction Ignore | Select-Object -First 1).FullName; $exe
+        $exe > "$env:RUNNER_TEMP\app.txt"
+        Get-Content "$(Split-Path $exe)\runtime\release" | Select-String 'JAVA_RUNTIME_VERSION|IMPLEMENTOR|OS_ARCH' | ForEach-Object { "Bundled $($_.Line)" }
+        New-Item -ItemType Directory C:\board | Out-Null
+        Copy-Item fr\fixtures\Issue508-DAC2020_bm01.dsn, fr\fixtures\Issue957-smoke-ldo-led.dsn C:\board
+    - name: Use the window
+      timeout-minutes: 25
+      run: .\scripts\b8-freerouting-window.ps1 -Path (Get-Content "$env:RUNNER_TEMP\app.txt").Trim() -Results "$PWD\results"
+    - if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: window-${{ matrix.arch }}
+        path: results
+        retention-days: 14
