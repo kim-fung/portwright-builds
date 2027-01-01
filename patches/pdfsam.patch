@@ -94,7 +94,7 @@ index 40b76bc7..b05c139e 100644
  ECHO "candle run ok"
  
 diff --git a/pdfsam-basic/src/msi/pdfsam.wxs b/pdfsam-basic/src/msi/pdfsam.wxs
-index 41c389ad..b443ce1e 100644
+index 41c389ad..cccf14a7 100644
 --- a/pdfsam-basic/src/msi/pdfsam.wxs
 +++ b/pdfsam-basic/src/msi/pdfsam.wxs
 @@ -2,8 +2,13 @@
@@ -112,6 +112,17 @@ index 41c389ad..b443ce1e 100644
  	    <Media Id="1" Cabinet="$(var.ProductCodeName).cab" EmbedCab="yes" />
  	    <PropertyRef Id="NETFRAMEWORK30"/>
  	    <PropertyRef Id="NETFRAMEWORK35"/>
+@@ -29,6 +34,10 @@
+ 		<CustomAction Id="SetCustomActionDataValue" Return="check" Property="CustomActions.AddLine" Value="locale=[LOCALE_CODE];updates=[CHECK_FOR_UPDATES];sounds=[PLAY_SOUNDS];news=[CHECK_FOR_NEWS];premium=[PREMIUM_MODULES];donate=[DONATE_NOTIFICATION];folder=[APPLICATIONFOLDER];compression=[PDF_COMPRESSION];overwrite=[OVERWRITE_OUTPUT];prefix=[PREFIX];pdfversion=[PDF_VERSION]" />
+ 		<CustomAction Id="CustomActions.AddLine" Return="check" Execute="deferred" BinaryKey="AddLine.dll" DllEntry="AddLine" Impersonate="no"/>
+ 		
++		<?if $(sys.BUILDARCH) = arm64 ?>
++		<!-- Replace all files when updating, also those of a newer Java runtime -->
++		<Property Id="REINSTALLMODE" Value="amus" />
++		<?endif ?>
+ 		<MajorUpgrade DowngradeErrorMessage="A newer version of PDFsam Basic is already installed. Setup will now exit." />
+         <util:CloseApplication Id='CloseApp' CloseMessage="yes" Target='pdfsam.exe' Description='PDFsam Basic is currently running, please close it to continue.' RebootPrompt='no'/>
+ 
 diff --git a/pdfsam-basic/src/msix/AppxManifest.xml b/pdfsam-basic/src/msix/AppxManifest.xml
 index 8205c183..4acfc019 100644
 --- a/pdfsam-basic/src/msix/AppxManifest.xml
