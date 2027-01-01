@@ -89,9 +89,8 @@ jobs:
         try {
           $sender = Start-Copy sender "C:\t\from\$name"
           Press $sender '^Close$' 120
-          $null = Wait-Part $sender '.' ([regex]::Escape($name))
-          $null = Wait-Part $sender 'Button' '^Clear$'
-          Press $sender '^Send$'
+          # A file given at the start is shared right away.
+          $null = Wait-Part $sender 'Text' '^Share 1 file$'
           $null = Wait-Part $sender 'Button' '^Copy code$' 120
           Set-Clipboard 'empty'; Show $sender
           Press $sender '^Copy code$'
