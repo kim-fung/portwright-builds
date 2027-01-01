@@ -152,7 +152,7 @@ jobs:
       - name: Install the released x64 version first
         run: |
           Start-Process -Wait released/headsetcontrol-windows-x86_64-setup.exe /S
-          & "C:\Program Files\HeadsetControl\bin\headsetcontrol.exe" --version
+          Get-ChildItem "$env:ProgramFiles\headsetcontrol*\*" -Recurse -File | ForEach-Object { '{0} {1}' -f $_.FullName, $_.Length }
       - name: Install this version over it and run it
         uses: ./pw-tools/start-test
         with:
@@ -166,10 +166,11 @@ jobs:
       - name: What is installed now
         if: ${{ !cancelled() }}
         run: |
-          Get-ChildItem "C:\Program Files*\HeadsetControl*" -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { '{0} {1}' -f $_.FullName, $_.Length }
+          $files = Get-ChildItem "$env:ProgramFiles\headsetcontrol*\*" -Recurse -File
+          $files | ForEach-Object { '{0} {1}' -f $_.FullName, $_.Length }
           Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* |
             Where-Object DisplayName -Match HeadsetControl | Format-List DisplayName, DisplayVersion, UninstallString, PSPath
-          & "C:\Program Files\HeadsetControl\bin\headsetcontrol.exe" --version
+          foreach ($f in $files | Where-Object Name -eq headsetcontrol.exe) { $f.FullName; & $f.FullName --version }
       - name: Every command on the project's test device
         run: |
           python pw-tools/scripts/headsetcontrol/commands.py artifacts/headsetcontrol-windows-${{ matrix.architecture }}.exe out
