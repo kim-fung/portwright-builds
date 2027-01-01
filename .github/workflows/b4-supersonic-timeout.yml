@@ -1,0 +1,102 @@
+# Does a job that only has `needs:` still run when a needed job with continue-on-error reaches its time limit, or fails?
+# Stand-ins for the jobs in Supersonic's release.yml. Builds and publishes nothing.
+name: b4-supersonic-timeout
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b4-supersonic-timeout.yml
+permissions:
+  contents: read
+jobs:
+  build-windows-arm64:
+    name: Build Windows arm64 (reaches its time limit)
+    runs-on: windows-11-arm
+    timeout-minutes: 1
+    continue-on-error: true
+    steps:
+    - name: Sleep longer than the limit
+      shell: pwsh
+      run: Start-Sleep 240
+  build-windows-arm64-fails:
+    name: Build Windows arm64 (fails)
+    runs-on: windows-11-arm
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+    - name: Fail
+      shell: pwsh
+      run: exit 1
+  build-windows:
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo ok
+  build-macos-arm64:
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo ok
+  build-macos-x64:
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo ok
+  build-macos-legacy:
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo ok
+  build-ubuntu-22:
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo ok
+  build-ubuntu-24:
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo ok
+  build-appimage:
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo ok
+  release:
+    name: Create Draft Release (after the time limit)
+    needs:
+    - build-windows
+    - build-windows-arm64
+    - build-macos-arm64
+    - build-macos-x64
+    - build-macos-legacy
+    - build-ubuntu-22
+    - build-ubuntu-24
+    - build-appimage
+    runs-on: ubuntu-latest
+    steps:
+    - name: Print the results
+      env:
+        RESULTS: ${{ join(needs.*.result, ' ') }}
+        ARM64: ${{ needs.build-windows-arm64.result }}
+      run: echo "This job runs. arm64=$ARM64 all=$RESULTS"
+  release-after-failure:
+    name: Create Draft Release (after a failure)
+    needs:
+    - build-windows
+    - build-windows-arm64-fails
+    - build-macos-arm64
+    - build-macos-x64
+    - build-macos-legacy
+    - build-ubuntu-22
+    - build-ubuntu-24
+    - build-appimage
+    runs-on: ubuntu-latest
+    steps:
+    - name: Print the results
+      env:
+        RESULTS: ${{ join(needs.*.result, ' ') }}
+        ARM64: ${{ needs.build-windows-arm64-fails.result }}
+      run: echo "This job runs. arm64=$ARM64 all=$RESULTS"
+  # Always runs, to print the results even when the jobs above are skipped.
+  results:
+    if: always()
+    needs: [build-windows-arm64, build-windows-arm64-fails, release, release-after-failure]
+    runs-on: ubuntu-latest
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+      run: echo "$NEEDS"
