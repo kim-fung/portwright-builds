@@ -76,20 +76,34 @@ jobs:
       run: |-
         python -m venv $env:RUNNER_TEMP\pwt
         & $env:RUNNER_TEMP\pwt\Scripts\python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
-        & $env:RUNNER_TEMP\pwt\Scripts\python -m portwright inspect (Get-Item dist/*.msi).FullName
+        & $env:RUNNER_TEMP\pwt\Scripts\python -m portwright inspect build/frescobaldi/windows/app/src
         exit 0
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: frescobaldi-${{ matrix.target }}
         path: dist
         retention-days: 3
-    - name: Install the released x64 version first
+    - name: Update the released x64 version with the new MSI
       shell: pwsh
       run: |-
-        $msi = "$env:RUNNER_TEMP\released.msi"
-        Invoke-WebRequest https://github.com/frescobaldi/frescobaldi/releases/download/v4.0.8/Frescobaldi-4.0.8.msi -OutFile $msi
-        $p = Start-Process msiexec -ArgumentList /i, $msi, /qn, /norestart -Wait -PassThru; "Exit code $($p.ExitCode)"
-        Get-ChildItem "$env:ProgramFiles\Frescobaldi", "$env:LOCALAPPDATA\Programs\Frescobaldi" -Filter *.exe -ErrorAction Ignore | Format-List FullName, Length
+        $ErrorActionPreference = 'Stop'
+        $exe = "$env:LOCALAPPDATA\Programs\Frescobaldi\Frescobaldi.exe"
+        function Installed { Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction Ignore | Where-Object DisplayName -match '^Frescobaldi' }
+        function Arch($f) { $b = [IO.File]::ReadAllBytes($f); '{0:X4}' -f [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4) }
+        $old = "$env:RUNNER_TEMP\released.msi"
+        Invoke-WebRequest https://github.com/frescobaldi/frescobaldi/releases/download/v4.0.8/Frescobaldi-4.0.8.msi -OutFile $old
+        foreach ($msi in $old, (Get-Item dist/*.msi).FullName) {
+          $p = Start-Process msiexec -ArgumentList /i, $msi, /qn, /norestart -Wait -PassThru; "$(Split-Path $msi -Leaf): exit code $($p.ExitCode)"
+          Installed | Format-Table DisplayName, DisplayVersion, PSChildName
+          "Frescobaldi.exe has the machine type $(Arch $exe)"
+          if ($p.ExitCode -ne 0 -or @(Installed).Count -ne 1) { throw 'The installation failed' }
+        }
+        $want = @{ arm64 = 'AA64'; x64 = '8664' }['${{ matrix.arch }}']
+        if ((Arch $exe) -ne $want) { throw 'The old version is still there' }
+        $x64 = Get-ChildItem (Split-Path $exe) -Recurse -Include *.dll, *.pyd, *.exe | Where-Object { (Arch $_.FullName) -ne $want }
+        "Files with another architecture: $(@($x64).Count)"; $x64 | Select-Object -First 30 -ExpandProperty FullName
+        $p = Start-Process msiexec -ArgumentList /x, (Installed).PSChildName, /qn, /norestart -Wait -PassThru; "Removed: exit code $($p.ExitCode)"
+        Remove-Item (Split-Path $exe) -Recurse -Force -ErrorAction Ignore
     - name: LilyPond and a small score
       shell: pwsh
       run: |-
