@@ -116,8 +116,9 @@ jobs:
       continue-on-error: true
       shell: pwsh
       run: |-
-        Update-MpSignature -ErrorAction Continue
-        Get-MpComputerStatus | Select-Object AMServiceEnabled, AntivirusEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated | Format-List
+        $ErrorActionPreference='Continue'
+        Get-Service WinDefend | Format-List Status, StartType
+        & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -SignatureUpdate
         foreach ($file in 'x86_64', 'arm64') {
           "== $file"
           & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File "$PWD\app-$file\zk.exe" -DisableRemediation
@@ -154,7 +155,8 @@ jobs:
         7z x -bso0 "$RUNNER_TEMP/llvm-mingw.zip" -o"$RUNNER_TEMP"
         export CC="$(cygpath -m "$RUNNER_TEMP")/$name/bin/${{ matrix.tool }}-w64-mingw32-clang.exe"
         go env GOARCH GOVERSION CC
-        go test -buildvcs=false -tags fts5 ./... 2>&1 | tee test.log || true
+        # TestLookupPaths writes to /tmp and ends the whole package on Windows, x64 too, so the tests after it would never run
+        go test -buildvcs=false -tags fts5 -skip '^TestLookupPaths$' ./... 2>&1 | tee test.log || true
         mkdir result
         grep -E '^\s*--- FAIL|^FAIL|^ok|^panic' test.log | sed -E 's/\(?[0-9.]+s\)?//; s/\(cached\)//; s/[[:space:]]+/ /g' | sort > result/${{ matrix.arch }}.txt
         cat result/${{ matrix.arch }}.txt
@@ -175,5 +177,8 @@ jobs:
         merge-multiple: true
     - run: |-
         ls -l *.json *.txt
-        diff x64.txt arm64.txt && echo "Same test results"
-        diff x64.json x64-on-arm64.json && diff x64.json arm64.json && echo "Same answers"
+        diff x64.txt arm64.txt
+        echo "Same test results: $(grep -c -- '--- FAIL' arm64.txt) failed tests and subtests on both, $(grep -c '^ok' arm64.txt) packages without a failure"
+        diff x64.json x64-on-arm64.json
+        diff x64.json arm64.json
+        echo "Same answers"
