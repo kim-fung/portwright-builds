@@ -1,0 +1,595 @@
+# Checks the release condition in the change for Sioyek, with its real condition and cheap jobs. Jobs fail or are cancelled on purpose; only the Check jobs must pass. Publishes nothing.
+name: Sioyek release job, stand-in
+'on':
+  workflow_dispatch: null
+permissions:
+  contents: read
+jobs:
+  all-fine-build-windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+    - run: echo file > sioyek-release-windows.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: all-fine--windows-uploads
+        path: sioyek-release-windows.zip
+        retention-days: 1
+  all-fine-build-windows-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+    - name: Build
+      run: echo ok
+      timeout-minutes: 40
+    - run: echo file > sioyek-release-windows-arm.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: all-fine--windows-arm-uploads
+        path: sioyek-release-windows-arm.zip
+        retention-days: 1
+  all-fine-build-mac:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  all-fine-build-mac-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  all-fine-build-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  all-fine-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - all-fine-build-windows
+    - all-fine-build-windows-arm
+    - all-fine-build-mac
+    - all-fine-build-mac-arm
+    - all-fine-build-linux
+    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.all-fine-build-mac.result == 'success' && needs.all-fine-build-mac-arm.result == 'success' && needs.all-fine-build-linux.result == 'success' && needs.all-fine-build-windows.result == 'success' }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: all-fine--*
+    - run: for d in all-fine--*; do mv "$d" "${d#all-fine--}"; done; ls -R
+    - id: a
+      if: ${{ hashFiles('windows-arm-uploads/*.zip') != '' }}
+      run: ls -l ./windows-arm-uploads/sioyek-release-windows-arm.zip; echo w=with >> "$GITHUB_OUTPUT"
+    - id: r
+      run: ls -l windows-uploads/sioyek-release-windows.zip; echo "released=released ${{ steps.a.outputs.w || 'without' }} arm64" >> "$GITHUB_OUTPUT"
+  all-fine-check:
+    name: Check all-fine
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - all-fine-build-windows
+    - all-fine-build-windows-arm
+    - all-fine-build-mac
+    - all-fine-build-mac-arm
+    - all-fine-build-linux
+    - all-fine-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.all-fine-release.outputs.released || 'nothing' }}
+        WANT: released with arm64
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
+  arm-failed-build-windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+    - run: echo file > sioyek-release-windows.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-failed--windows-uploads
+        path: sioyek-release-windows.zip
+        retention-days: 1
+  arm-failed-build-windows-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+    - name: Build
+      run: exit 1
+      timeout-minutes: 40
+    - run: echo file > sioyek-release-windows-arm.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-failed--windows-arm-uploads
+        path: sioyek-release-windows-arm.zip
+        retention-days: 1
+  arm-failed-build-mac:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  arm-failed-build-mac-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  arm-failed-build-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  arm-failed-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - arm-failed-build-windows
+    - arm-failed-build-windows-arm
+    - arm-failed-build-mac
+    - arm-failed-build-mac-arm
+    - arm-failed-build-linux
+    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.arm-failed-build-mac.result == 'success' && needs.arm-failed-build-mac-arm.result == 'success' && needs.arm-failed-build-linux.result == 'success' && needs.arm-failed-build-windows.result == 'success' }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: arm-failed--*
+    - run: for d in arm-failed--*; do mv "$d" "${d#arm-failed--}"; done; ls -R
+    - id: a
+      if: ${{ hashFiles('windows-arm-uploads/*.zip') != '' }}
+      run: ls -l ./windows-arm-uploads/sioyek-release-windows-arm.zip; echo w=with >> "$GITHUB_OUTPUT"
+    - id: r
+      run: ls -l windows-uploads/sioyek-release-windows.zip; echo "released=released ${{ steps.a.outputs.w || 'without' }} arm64" >> "$GITHUB_OUTPUT"
+  arm-failed-check:
+    name: Check arm-failed
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - arm-failed-build-windows
+    - arm-failed-build-windows-arm
+    - arm-failed-build-mac
+    - arm-failed-build-mac-arm
+    - arm-failed-build-linux
+    - arm-failed-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.arm-failed-release.outputs.released || 'nothing' }}
+        WANT: released without arm64
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
+  arm-step-limit-build-windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+    - run: echo file > sioyek-release-windows.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-step-limit--windows-uploads
+        path: sioyek-release-windows.zip
+        retention-days: 1
+  arm-step-limit-build-windows-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+    - name: Build
+      run: sleep 600
+      timeout-minutes: 1
+    - run: echo file > sioyek-release-windows-arm.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-step-limit--windows-arm-uploads
+        path: sioyek-release-windows-arm.zip
+        retention-days: 1
+  arm-step-limit-build-mac:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  arm-step-limit-build-mac-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  arm-step-limit-build-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  arm-step-limit-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - arm-step-limit-build-windows
+    - arm-step-limit-build-windows-arm
+    - arm-step-limit-build-mac
+    - arm-step-limit-build-mac-arm
+    - arm-step-limit-build-linux
+    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.arm-step-limit-build-mac.result == 'success' && needs.arm-step-limit-build-mac-arm.result == 'success' && needs.arm-step-limit-build-linux.result == 'success' && needs.arm-step-limit-build-windows.result == 'success' }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: arm-step-limit--*
+    - run: for d in arm-step-limit--*; do mv "$d" "${d#arm-step-limit--}"; done; ls -R
+    - id: a
+      if: ${{ hashFiles('windows-arm-uploads/*.zip') != '' }}
+      run: ls -l ./windows-arm-uploads/sioyek-release-windows-arm.zip; echo w=with >> "$GITHUB_OUTPUT"
+    - id: r
+      run: ls -l windows-uploads/sioyek-release-windows.zip; echo "released=released ${{ steps.a.outputs.w || 'without' }} arm64" >> "$GITHUB_OUTPUT"
+  arm-step-limit-check:
+    name: Check arm-step-limit
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - arm-step-limit-build-windows
+    - arm-step-limit-build-windows-arm
+    - arm-step-limit-build-mac
+    - arm-step-limit-build-mac-arm
+    - arm-step-limit-build-linux
+    - arm-step-limit-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.arm-step-limit-release.outputs.released || 'nothing' }}
+        WANT: released without arm64
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
+  arm-cancelled-build-windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+    - run: echo file > sioyek-release-windows.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-cancelled--windows-uploads
+        path: sioyek-release-windows.zip
+        retention-days: 1
+  arm-cancelled-build-windows-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    continue-on-error: true
+    steps:
+    - name: Build
+      run: sleep 600
+      timeout-minutes: 40
+    - run: echo file > sioyek-release-windows-arm.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-cancelled--windows-arm-uploads
+        path: sioyek-release-windows-arm.zip
+        retention-days: 1
+  arm-cancelled-build-mac:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  arm-cancelled-build-mac-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  arm-cancelled-build-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  arm-cancelled-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - arm-cancelled-build-windows
+    - arm-cancelled-build-windows-arm
+    - arm-cancelled-build-mac
+    - arm-cancelled-build-mac-arm
+    - arm-cancelled-build-linux
+    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.arm-cancelled-build-mac.result == 'success' && needs.arm-cancelled-build-mac-arm.result == 'success' && needs.arm-cancelled-build-linux.result == 'success' && needs.arm-cancelled-build-windows.result == 'success' }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: arm-cancelled--*
+    - run: for d in arm-cancelled--*; do mv "$d" "${d#arm-cancelled--}"; done; ls -R
+    - id: a
+      if: ${{ hashFiles('windows-arm-uploads/*.zip') != '' }}
+      run: ls -l ./windows-arm-uploads/sioyek-release-windows-arm.zip; echo w=with >> "$GITHUB_OUTPUT"
+    - id: r
+      run: ls -l windows-uploads/sioyek-release-windows.zip; echo "released=released ${{ steps.a.outputs.w || 'without' }} arm64" >> "$GITHUB_OUTPUT"
+  arm-cancelled-check:
+    name: Check arm-cancelled
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - arm-cancelled-build-windows
+    - arm-cancelled-build-windows-arm
+    - arm-cancelled-build-mac
+    - arm-cancelled-build-mac-arm
+    - arm-cancelled-build-linux
+    - arm-cancelled-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.arm-cancelled-release.outputs.released || 'nothing' }}
+        WANT: released without arm64
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
+  x64-failed-build-windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: exit 1
+    - run: echo file > sioyek-release-windows.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-failed--windows-uploads
+        path: sioyek-release-windows.zip
+        retention-days: 1
+  x64-failed-build-windows-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+    - name: Build
+      run: echo ok
+      timeout-minutes: 40
+    - run: echo file > sioyek-release-windows-arm.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-failed--windows-arm-uploads
+        path: sioyek-release-windows-arm.zip
+        retention-days: 1
+  x64-failed-build-mac:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  x64-failed-build-mac-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  x64-failed-build-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  x64-failed-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - x64-failed-build-windows
+    - x64-failed-build-windows-arm
+    - x64-failed-build-mac
+    - x64-failed-build-mac-arm
+    - x64-failed-build-linux
+    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.x64-failed-build-mac.result == 'success' && needs.x64-failed-build-mac-arm.result == 'success' && needs.x64-failed-build-linux.result == 'success' && needs.x64-failed-build-windows.result == 'success' }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: x64-failed--*
+    - run: for d in x64-failed--*; do mv "$d" "${d#x64-failed--}"; done; ls -R
+    - id: a
+      if: ${{ hashFiles('windows-arm-uploads/*.zip') != '' }}
+      run: ls -l ./windows-arm-uploads/sioyek-release-windows-arm.zip; echo w=with >> "$GITHUB_OUTPUT"
+    - id: r
+      run: ls -l windows-uploads/sioyek-release-windows.zip; echo "released=released ${{ steps.a.outputs.w || 'without' }} arm64" >> "$GITHUB_OUTPUT"
+  x64-failed-check:
+    name: Check x64-failed
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - x64-failed-build-windows
+    - x64-failed-build-windows-arm
+    - x64-failed-build-mac
+    - x64-failed-build-mac-arm
+    - x64-failed-build-linux
+    - x64-failed-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.x64-failed-release.outputs.released || 'nothing' }}
+        WANT: nothing
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
+  x64-cancelled-build-windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+    - name: Build
+      run: sleep 600
+    - run: echo file > sioyek-release-windows.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-cancelled--windows-uploads
+        path: sioyek-release-windows.zip
+        retention-days: 1
+  x64-cancelled-build-windows-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+    - name: Build
+      run: echo ok
+      timeout-minutes: 40
+    - run: echo file > sioyek-release-windows-arm.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-cancelled--windows-arm-uploads
+        path: sioyek-release-windows-arm.zip
+        retention-days: 1
+  x64-cancelled-build-mac:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  x64-cancelled-build-mac-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  x64-cancelled-build-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  x64-cancelled-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - x64-cancelled-build-windows
+    - x64-cancelled-build-windows-arm
+    - x64-cancelled-build-mac
+    - x64-cancelled-build-mac-arm
+    - x64-cancelled-build-linux
+    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.x64-cancelled-build-mac.result == 'success' && needs.x64-cancelled-build-mac-arm.result == 'success' && needs.x64-cancelled-build-linux.result == 'success' && needs.x64-cancelled-build-windows.result == 'success' }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: x64-cancelled--*
+    - run: for d in x64-cancelled--*; do mv "$d" "${d#x64-cancelled--}"; done; ls -R
+    - id: a
+      if: ${{ hashFiles('windows-arm-uploads/*.zip') != '' }}
+      run: ls -l ./windows-arm-uploads/sioyek-release-windows-arm.zip; echo w=with >> "$GITHUB_OUTPUT"
+    - id: r
+      run: ls -l windows-uploads/sioyek-release-windows.zip; echo "released=released ${{ steps.a.outputs.w || 'without' }} arm64" >> "$GITHUB_OUTPUT"
+  x64-cancelled-check:
+    name: Check x64-cancelled
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - x64-cancelled-build-windows
+    - x64-cancelled-build-windows-arm
+    - x64-cancelled-build-mac
+    - x64-cancelled-build-mac-arm
+    - x64-cancelled-build-linux
+    - x64-cancelled-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.x64-cancelled-release.outputs.released || 'nothing' }}
+        WANT: nothing
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
+  mac-failed-build-windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+    - run: echo file > sioyek-release-windows.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: mac-failed--windows-uploads
+        path: sioyek-release-windows.zip
+        retention-days: 1
+  mac-failed-build-windows-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+    - name: Build
+      run: echo ok
+      timeout-minutes: 40
+    - run: echo file > sioyek-release-windows-arm.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: mac-failed--windows-arm-uploads
+        path: sioyek-release-windows-arm.zip
+        retention-days: 1
+  mac-failed-build-mac:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: exit 1
+  mac-failed-build-mac-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  mac-failed-build-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  mac-failed-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - mac-failed-build-windows
+    - mac-failed-build-windows-arm
+    - mac-failed-build-mac
+    - mac-failed-build-mac-arm
+    - mac-failed-build-linux
+    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.mac-failed-build-mac.result == 'success' && needs.mac-failed-build-mac-arm.result == 'success' && needs.mac-failed-build-linux.result == 'success' && needs.mac-failed-build-windows.result == 'success' }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: mac-failed--*
+    - run: for d in mac-failed--*; do mv "$d" "${d#mac-failed--}"; done; ls -R
+    - id: a
+      if: ${{ hashFiles('windows-arm-uploads/*.zip') != '' }}
+      run: ls -l ./windows-arm-uploads/sioyek-release-windows-arm.zip; echo w=with >> "$GITHUB_OUTPUT"
+    - id: r
+      run: ls -l windows-uploads/sioyek-release-windows.zip; echo "released=released ${{ steps.a.outputs.w || 'without' }} arm64" >> "$GITHUB_OUTPUT"
+  mac-failed-check:
+    name: Check mac-failed
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - mac-failed-build-windows
+    - mac-failed-build-windows-arm
+    - mac-failed-build-mac
+    - mac-failed-build-mac-arm
+    - mac-failed-build-linux
+    - mac-failed-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.mac-failed-release.outputs.released || 'nothing' }}
+        WANT: nothing
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'

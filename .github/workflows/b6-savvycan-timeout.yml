@@ -1,0 +1,651 @@
+# Checks the release condition in the change for SavvyCAN, with its real condition and cheap jobs. Jobs fail or are cancelled on purpose; only the Check jobs must pass. Publishes nothing.
+name: SavvyCAN release job, stand-in
+'on':
+  workflow_dispatch: null
+permissions:
+  contents: read
+jobs:
+  all-fine-buildwindows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+    - run: echo file > x.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: all-fine--SavvyCAN-Windows_x64
+        path: x.txt
+        retention-days: 1
+  all-fine-buildwindows-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+    - name: Build
+      run: echo ok
+      timeout-minutes: 40
+    - run: echo file > a.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: all-fine--SavvyCAN-Windows_ARM64
+        path: a.txt
+        retention-days: 1
+  all-fine-buildmacos86:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  all-fine-buildmacos-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  all-fine-buildlinux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  all-fine-unittests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  all-fine-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - all-fine-buildwindows
+    - all-fine-buildwindows-arm64
+    - all-fine-buildmacos86
+    - all-fine-buildmacos-arm64
+    - all-fine-buildlinux
+    - all-fine-unittests
+    if: ${{ !cancelled() && needs.all-fine-buildwindows.result == 'success' && needs.all-fine-buildmacos86.result == 'success' && needs.all-fine-buildmacos-arm64.result == 'success' && needs.all-fine-buildlinux.result == 'success' && needs.all-fine-unittests.result == 'success' }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: all-fine--*
+    - run: for d in all-fine--*; do mv "$d" "${d#all-fine--}"; done; ls -R
+    - run: |
+        zip -r SavvyCAN-Windows_x64_CIBuild.zip SavvyCAN-Windows_x64
+        if [ -d SavvyCAN-Windows_ARM64 ]; then zip -r SavvyCAN-Windows_ARM64_CIBuild.zip SavvyCAN-Windows_ARM64; fi
+    - id: r
+      run: ls *.zip; w=without; [ -f SavvyCAN-Windows_ARM64_CIBuild.zip ] && w=with; [ -f SavvyCAN-Windows_x64_CIBuild.zip ]; echo "released=released $w arm64" >> "$GITHUB_OUTPUT"
+  all-fine-check:
+    name: Check all-fine
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - all-fine-buildwindows
+    - all-fine-buildwindows-arm64
+    - all-fine-buildmacos86
+    - all-fine-buildmacos-arm64
+    - all-fine-buildlinux
+    - all-fine-unittests
+    - all-fine-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.all-fine-release.outputs.released || 'nothing' }}
+        WANT: released with arm64
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
+  arm-failed-buildwindows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+    - run: echo file > x.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-failed--SavvyCAN-Windows_x64
+        path: x.txt
+        retention-days: 1
+  arm-failed-buildwindows-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+    - name: Build
+      run: exit 1
+      timeout-minutes: 40
+    - run: echo file > a.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-failed--SavvyCAN-Windows_ARM64
+        path: a.txt
+        retention-days: 1
+  arm-failed-buildmacos86:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  arm-failed-buildmacos-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  arm-failed-buildlinux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  arm-failed-unittests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  arm-failed-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - arm-failed-buildwindows
+    - arm-failed-buildwindows-arm64
+    - arm-failed-buildmacos86
+    - arm-failed-buildmacos-arm64
+    - arm-failed-buildlinux
+    - arm-failed-unittests
+    if: ${{ !cancelled() && needs.arm-failed-buildwindows.result == 'success' && needs.arm-failed-buildmacos86.result == 'success' && needs.arm-failed-buildmacos-arm64.result == 'success' && needs.arm-failed-buildlinux.result == 'success' && needs.arm-failed-unittests.result == 'success' }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: arm-failed--*
+    - run: for d in arm-failed--*; do mv "$d" "${d#arm-failed--}"; done; ls -R
+    - run: |
+        zip -r SavvyCAN-Windows_x64_CIBuild.zip SavvyCAN-Windows_x64
+        if [ -d SavvyCAN-Windows_ARM64 ]; then zip -r SavvyCAN-Windows_ARM64_CIBuild.zip SavvyCAN-Windows_ARM64; fi
+    - id: r
+      run: ls *.zip; w=without; [ -f SavvyCAN-Windows_ARM64_CIBuild.zip ] && w=with; [ -f SavvyCAN-Windows_x64_CIBuild.zip ]; echo "released=released $w arm64" >> "$GITHUB_OUTPUT"
+  arm-failed-check:
+    name: Check arm-failed
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - arm-failed-buildwindows
+    - arm-failed-buildwindows-arm64
+    - arm-failed-buildmacos86
+    - arm-failed-buildmacos-arm64
+    - arm-failed-buildlinux
+    - arm-failed-unittests
+    - arm-failed-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.arm-failed-release.outputs.released || 'nothing' }}
+        WANT: released without arm64
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
+  arm-step-limit-buildwindows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+    - run: echo file > x.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-step-limit--SavvyCAN-Windows_x64
+        path: x.txt
+        retention-days: 1
+  arm-step-limit-buildwindows-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+    - name: Build
+      run: sleep 600
+      timeout-minutes: 1
+    - run: echo file > a.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-step-limit--SavvyCAN-Windows_ARM64
+        path: a.txt
+        retention-days: 1
+  arm-step-limit-buildmacos86:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  arm-step-limit-buildmacos-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  arm-step-limit-buildlinux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  arm-step-limit-unittests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  arm-step-limit-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - arm-step-limit-buildwindows
+    - arm-step-limit-buildwindows-arm64
+    - arm-step-limit-buildmacos86
+    - arm-step-limit-buildmacos-arm64
+    - arm-step-limit-buildlinux
+    - arm-step-limit-unittests
+    if: ${{ !cancelled() && needs.arm-step-limit-buildwindows.result == 'success' && needs.arm-step-limit-buildmacos86.result == 'success' && needs.arm-step-limit-buildmacos-arm64.result == 'success' && needs.arm-step-limit-buildlinux.result == 'success' && needs.arm-step-limit-unittests.result == 'success' }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: arm-step-limit--*
+    - run: for d in arm-step-limit--*; do mv "$d" "${d#arm-step-limit--}"; done; ls -R
+    - run: |
+        zip -r SavvyCAN-Windows_x64_CIBuild.zip SavvyCAN-Windows_x64
+        if [ -d SavvyCAN-Windows_ARM64 ]; then zip -r SavvyCAN-Windows_ARM64_CIBuild.zip SavvyCAN-Windows_ARM64; fi
+    - id: r
+      run: ls *.zip; w=without; [ -f SavvyCAN-Windows_ARM64_CIBuild.zip ] && w=with; [ -f SavvyCAN-Windows_x64_CIBuild.zip ]; echo "released=released $w arm64" >> "$GITHUB_OUTPUT"
+  arm-step-limit-check:
+    name: Check arm-step-limit
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - arm-step-limit-buildwindows
+    - arm-step-limit-buildwindows-arm64
+    - arm-step-limit-buildmacos86
+    - arm-step-limit-buildmacos-arm64
+    - arm-step-limit-buildlinux
+    - arm-step-limit-unittests
+    - arm-step-limit-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.arm-step-limit-release.outputs.released || 'nothing' }}
+        WANT: released without arm64
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
+  arm-cancelled-buildwindows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+    - run: echo file > x.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-cancelled--SavvyCAN-Windows_x64
+        path: x.txt
+        retention-days: 1
+  arm-cancelled-buildwindows-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    continue-on-error: true
+    steps:
+    - name: Build
+      run: sleep 600
+      timeout-minutes: 40
+    - run: echo file > a.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-cancelled--SavvyCAN-Windows_ARM64
+        path: a.txt
+        retention-days: 1
+  arm-cancelled-buildmacos86:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  arm-cancelled-buildmacos-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  arm-cancelled-buildlinux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  arm-cancelled-unittests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  arm-cancelled-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - arm-cancelled-buildwindows
+    - arm-cancelled-buildwindows-arm64
+    - arm-cancelled-buildmacos86
+    - arm-cancelled-buildmacos-arm64
+    - arm-cancelled-buildlinux
+    - arm-cancelled-unittests
+    if: ${{ !cancelled() && needs.arm-cancelled-buildwindows.result == 'success' && needs.arm-cancelled-buildmacos86.result == 'success' && needs.arm-cancelled-buildmacos-arm64.result == 'success' && needs.arm-cancelled-buildlinux.result == 'success' && needs.arm-cancelled-unittests.result == 'success' }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: arm-cancelled--*
+    - run: for d in arm-cancelled--*; do mv "$d" "${d#arm-cancelled--}"; done; ls -R
+    - run: |
+        zip -r SavvyCAN-Windows_x64_CIBuild.zip SavvyCAN-Windows_x64
+        if [ -d SavvyCAN-Windows_ARM64 ]; then zip -r SavvyCAN-Windows_ARM64_CIBuild.zip SavvyCAN-Windows_ARM64; fi
+    - id: r
+      run: ls *.zip; w=without; [ -f SavvyCAN-Windows_ARM64_CIBuild.zip ] && w=with; [ -f SavvyCAN-Windows_x64_CIBuild.zip ]; echo "released=released $w arm64" >> "$GITHUB_OUTPUT"
+  arm-cancelled-check:
+    name: Check arm-cancelled
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - arm-cancelled-buildwindows
+    - arm-cancelled-buildwindows-arm64
+    - arm-cancelled-buildmacos86
+    - arm-cancelled-buildmacos-arm64
+    - arm-cancelled-buildlinux
+    - arm-cancelled-unittests
+    - arm-cancelled-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.arm-cancelled-release.outputs.released || 'nothing' }}
+        WANT: released without arm64
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
+  x64-failed-buildwindows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: exit 1
+    - run: echo file > x.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-failed--SavvyCAN-Windows_x64
+        path: x.txt
+        retention-days: 1
+  x64-failed-buildwindows-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+    - name: Build
+      run: echo ok
+      timeout-minutes: 40
+    - run: echo file > a.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-failed--SavvyCAN-Windows_ARM64
+        path: a.txt
+        retention-days: 1
+  x64-failed-buildmacos86:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  x64-failed-buildmacos-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  x64-failed-buildlinux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  x64-failed-unittests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  x64-failed-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - x64-failed-buildwindows
+    - x64-failed-buildwindows-arm64
+    - x64-failed-buildmacos86
+    - x64-failed-buildmacos-arm64
+    - x64-failed-buildlinux
+    - x64-failed-unittests
+    if: ${{ !cancelled() && needs.x64-failed-buildwindows.result == 'success' && needs.x64-failed-buildmacos86.result == 'success' && needs.x64-failed-buildmacos-arm64.result == 'success' && needs.x64-failed-buildlinux.result == 'success' && needs.x64-failed-unittests.result == 'success' }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: x64-failed--*
+    - run: for d in x64-failed--*; do mv "$d" "${d#x64-failed--}"; done; ls -R
+    - run: |
+        zip -r SavvyCAN-Windows_x64_CIBuild.zip SavvyCAN-Windows_x64
+        if [ -d SavvyCAN-Windows_ARM64 ]; then zip -r SavvyCAN-Windows_ARM64_CIBuild.zip SavvyCAN-Windows_ARM64; fi
+    - id: r
+      run: ls *.zip; w=without; [ -f SavvyCAN-Windows_ARM64_CIBuild.zip ] && w=with; [ -f SavvyCAN-Windows_x64_CIBuild.zip ]; echo "released=released $w arm64" >> "$GITHUB_OUTPUT"
+  x64-failed-check:
+    name: Check x64-failed
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - x64-failed-buildwindows
+    - x64-failed-buildwindows-arm64
+    - x64-failed-buildmacos86
+    - x64-failed-buildmacos-arm64
+    - x64-failed-buildlinux
+    - x64-failed-unittests
+    - x64-failed-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.x64-failed-release.outputs.released || 'nothing' }}
+        WANT: nothing
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
+  x64-cancelled-buildwindows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+    - name: Build
+      run: sleep 600
+    - run: echo file > x.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-cancelled--SavvyCAN-Windows_x64
+        path: x.txt
+        retention-days: 1
+  x64-cancelled-buildwindows-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+    - name: Build
+      run: echo ok
+      timeout-minutes: 40
+    - run: echo file > a.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-cancelled--SavvyCAN-Windows_ARM64
+        path: a.txt
+        retention-days: 1
+  x64-cancelled-buildmacos86:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  x64-cancelled-buildmacos-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  x64-cancelled-buildlinux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  x64-cancelled-unittests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  x64-cancelled-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - x64-cancelled-buildwindows
+    - x64-cancelled-buildwindows-arm64
+    - x64-cancelled-buildmacos86
+    - x64-cancelled-buildmacos-arm64
+    - x64-cancelled-buildlinux
+    - x64-cancelled-unittests
+    if: ${{ !cancelled() && needs.x64-cancelled-buildwindows.result == 'success' && needs.x64-cancelled-buildmacos86.result == 'success' && needs.x64-cancelled-buildmacos-arm64.result == 'success' && needs.x64-cancelled-buildlinux.result == 'success' && needs.x64-cancelled-unittests.result == 'success' }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: x64-cancelled--*
+    - run: for d in x64-cancelled--*; do mv "$d" "${d#x64-cancelled--}"; done; ls -R
+    - run: |
+        zip -r SavvyCAN-Windows_x64_CIBuild.zip SavvyCAN-Windows_x64
+        if [ -d SavvyCAN-Windows_ARM64 ]; then zip -r SavvyCAN-Windows_ARM64_CIBuild.zip SavvyCAN-Windows_ARM64; fi
+    - id: r
+      run: ls *.zip; w=without; [ -f SavvyCAN-Windows_ARM64_CIBuild.zip ] && w=with; [ -f SavvyCAN-Windows_x64_CIBuild.zip ]; echo "released=released $w arm64" >> "$GITHUB_OUTPUT"
+  x64-cancelled-check:
+    name: Check x64-cancelled
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - x64-cancelled-buildwindows
+    - x64-cancelled-buildwindows-arm64
+    - x64-cancelled-buildmacos86
+    - x64-cancelled-buildmacos-arm64
+    - x64-cancelled-buildlinux
+    - x64-cancelled-unittests
+    - x64-cancelled-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.x64-cancelled-release.outputs.released || 'nothing' }}
+        WANT: nothing
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
+  mac-failed-buildwindows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+    - run: echo file > x.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: mac-failed--SavvyCAN-Windows_x64
+        path: x.txt
+        retention-days: 1
+  mac-failed-buildwindows-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+    - name: Build
+      run: echo ok
+      timeout-minutes: 40
+    - run: echo file > a.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: mac-failed--SavvyCAN-Windows_ARM64
+        path: a.txt
+        retention-days: 1
+  mac-failed-buildmacos86:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: exit 1
+  mac-failed-buildmacos-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  mac-failed-buildlinux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  mac-failed-unittests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Build
+      run: echo ok
+  mac-failed-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - mac-failed-buildwindows
+    - mac-failed-buildwindows-arm64
+    - mac-failed-buildmacos86
+    - mac-failed-buildmacos-arm64
+    - mac-failed-buildlinux
+    - mac-failed-unittests
+    if: ${{ !cancelled() && needs.mac-failed-buildwindows.result == 'success' && needs.mac-failed-buildmacos86.result == 'success' && needs.mac-failed-buildmacos-arm64.result == 'success' && needs.mac-failed-buildlinux.result == 'success' && needs.mac-failed-unittests.result == 'success' }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: mac-failed--*
+    - run: for d in mac-failed--*; do mv "$d" "${d#mac-failed--}"; done; ls -R
+    - run: |
+        zip -r SavvyCAN-Windows_x64_CIBuild.zip SavvyCAN-Windows_x64
+        if [ -d SavvyCAN-Windows_ARM64 ]; then zip -r SavvyCAN-Windows_ARM64_CIBuild.zip SavvyCAN-Windows_ARM64; fi
+    - id: r
+      run: ls *.zip; w=without; [ -f SavvyCAN-Windows_ARM64_CIBuild.zip ] && w=with; [ -f SavvyCAN-Windows_x64_CIBuild.zip ]; echo "released=released $w arm64" >> "$GITHUB_OUTPUT"
+  mac-failed-check:
+    name: Check mac-failed
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - mac-failed-buildwindows
+    - mac-failed-buildwindows-arm64
+    - mac-failed-buildmacos86
+    - mac-failed-buildmacos-arm64
+    - mac-failed-buildlinux
+    - mac-failed-unittests
+    - mac-failed-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.mac-failed-release.outputs.released || 'nothing' }}
+        WANT: nothing
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'

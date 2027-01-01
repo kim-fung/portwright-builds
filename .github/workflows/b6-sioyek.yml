@@ -1,0 +1,293 @@
+# Builds Sioyek for Arm64 and x64 from a pinned commit with the change in patches/, with the build steps of its own workflow, starts it, reads and searches a PDF. Publishes nothing.
+name: Sioyek on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-sioyek.yml
+permissions:
+  contents: read
+jobs:
+  build-x64:
+    name: Build and test (x64)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+    - name: Clone
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: ahrm/sioyek
+        ref: 4b39c1302d6f931b480bde67c4c53887025da3a4
+        persist-credentials: false
+        submodules: recursive
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - name: Apply the patch
+      shell: bash
+      run: |
+        git apply --verbose pw-tools/patches/sioyek.patch
+        git diff --stat
+    - name: Install Qt
+      uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06
+      with:
+        version: 6.12.1
+        arch: win64_msvc2022_64
+        aqtsource: git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4
+        modules: qtmultimedia qtspeech
+        cache: true
+    - name: Add MSBuild to PATH
+      uses: microsoft/setup-msbuild@v1.0.2
+    - name: Add msvc-dev-cmd
+      uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+    - name: Build Sioyek
+      run: .\build_windows.bat non_portable
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: sioyek-x64
+        path: sioyek-release-windows.zip
+        retention-days: 5
+        if-no-files-found: error
+    - name: Unpack, and add a software OpenGL for the test
+      shell: pwsh
+      run: |
+        # GitHub's machines have no graphics driver, and Sioyek draws with OpenGL. For the test only, put Mesa's software OpenGL next to it.
+        $ErrorActionPreference = 'Stop'
+        Expand-Archive sioyek-release-windows.zip unpacked
+        Get-ChildItem unpacked -Recurse -File | ForEach-Object { $_.FullName.Replace("$PWD\unpacked\", '') } | Sort-Object | Set-Content files.txt
+        Get-Content files.txt
+        Invoke-WebRequest https://github.com/mmozeiko/build-mesa/releases/download/26.3.3/mesa-llvmpipe-x64-26.3.3.7z -OutFile mesa.7z
+        if ((Get-FileHash mesa.7z).Hash -ne '4c4480b7378bc82658dcc7c78a8e0a2cff74490f7738e06771678b3f897fae47') { throw 'Wrong checksum' }
+        7z x mesa.7z -omesa | Out-Null
+        $folder = (Get-ChildItem unpacked -Recurse -Filter sioyek.exe).DirectoryName
+        Get-ChildItem mesa -Recurse -File -Filter *.dll | ForEach-Object { $_.Name; Copy-Item $_ $folder }
+        "FOLDER=$folder" >> $env:GITHUB_ENV
+    - name: Start the packaged app
+      uses: ./pw-tools/start-test
+      with:
+        path: ${{ env.FOLDER }}
+        main: sioyek.exe
+        window: 'true'
+        seconds: '30'
+        expect: x64
+        artifact: sioyek-x64-start
+    - name: Read and search a PDF
+      if: ${{ !cancelled() }}
+      timeout-minutes: 15
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        New-Item -ItemType Directory results -Force | Out-Null
+        Add-Type -AssemblyName System.Drawing
+        Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);'
+        function Save-Picture($app, $name) {
+          Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force
+          $app.Refresh(); $null = [W.K]::SetWindowPos($app.MainWindowHandle, [IntPtr]-1, 0, 0, 1020, 740, 0x40); Start-Sleep 3
+          $b = [Drawing.Bitmap]::new(1024, 768); $g = [Drawing.Graphics]::FromImage($b)
+          $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\results\$name.png"); $g.Dispose(); $b.Dispose()
+        }
+        $exe = (Get-ChildItem unpacked -Recurse -Filter sioyek.exe).FullName
+        function Sioyek($command, $data) {
+          $arguments = @('--execute-command', $command, '--wait-for-response')
+          if ($data) { $arguments += '--execute-command-data', "`"$data`"" }
+          $run = Start-Process $exe -ArgumentList $arguments -PassThru -RedirectStandardOutput answer.txt -RedirectStandardError answer.err
+          if (!$run.WaitForExit(60000)) { $run.Kill(); throw "$command hangs" }
+          (Get-Content answer.txt -Raw)
+        }
+        Get-Process sioyek -ErrorAction SilentlyContinue | Stop-Process
+        $app = Start-Process $exe -ArgumentList '--reuse-instance', "`"$PWD\tutorial.pdf`"" -PassThru
+        Start-Sleep 20
+        $null = Sioyek 'fit_to_page_width'
+        foreach ($page in 1, 5, 12) {
+          $null = Sioyek 'goto_page_with_page_number' $page
+          $null = Sioyek 'wait_for_renders_to_finish'
+          Start-Sleep 2
+          $null = Sioyek 'framebuffer_screenshot' "$PWD\results\page-$page.png"
+        }
+        $null = Sioyek 'wait_for_indexing_to_finish'
+        $null = Sioyek 'search' 'portal'
+        $null = Sioyek 'wait_for_search_to_finish'
+        Start-Sleep 2
+        $null = Sioyek 'framebuffer_screenshot' "$PWD\results\search.png"
+        $state = Sioyek 'get_state_json'
+        $state
+        $s = ($state | ConvertFrom-Json)[0]
+        "Search results: $($s.num_search_results), page $($s.page_number)"
+        $null = Sioyek 'copy_all_text'
+        Start-Sleep 2
+        Get-Clipboard -Raw | Set-Content results\text.txt
+        "num_search_results: $($s.num_search_results)`npage: $($s.page_number)`nchecksum: $($s.document_checksum)" | Set-Content results\state.txt
+        Save-Picture $app 'window'
+        Get-ChildItem results | Format-Table Name, Length
+        if ($app.HasExited) { "The app ended with code $($app.ExitCode)"; exit 1 }
+        Stop-Process $app
+        if (!$s.num_search_results -or (Get-ChildItem results\*.png).Count -ne 5) { exit 1 }
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: sioyek-results-x64
+        path: |
+          results
+          files.txt
+        retention-days: 5
+  build-arm64:
+    name: Build and test (arm64)
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    steps:
+    - name: Clone
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: ahrm/sioyek
+        ref: 4b39c1302d6f931b480bde67c4c53887025da3a4
+        persist-credentials: false
+        submodules: recursive
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - name: Apply the patch
+      shell: bash
+      run: |
+        git apply --verbose pw-tools/patches/sioyek.patch
+        git diff --stat
+    - name: Install Qt
+      uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06
+      with:
+        version: 6.12.1
+        host: windows_arm64
+        arch: win64_msvc2022_arm64
+        aqtsource: git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4
+        modules: qtmultimedia qtspeech
+        cache: true
+    - name: Add MSBuild to PATH
+      uses: microsoft/setup-msbuild@v1.0.2
+    - name: Add msvc-dev-cmd
+      uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+      with:
+        arch: arm64
+    - name: Build Sioyek
+      timeout-minutes: 60
+      run: |
+        .\build_windows.bat non_portable
+        mv sioyek-release-windows.zip sioyek-release-windows-arm.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: sioyek-arm64
+        path: sioyek-release-windows-arm.zip
+        retention-days: 5
+        if-no-files-found: error
+    - name: Inspect
+      shell: pwsh
+      run: |
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        python -m portwright inspect sioyek-release-windows-arm.zip
+        if ($LASTEXITCODE) { exit 1 }
+    - name: Unpack, and add a software OpenGL for the test
+      shell: pwsh
+      run: |
+        # GitHub's machines have no graphics driver, and Sioyek draws with OpenGL. For the test only, put Mesa's software OpenGL next to it.
+        $ErrorActionPreference = 'Stop'
+        Expand-Archive sioyek-release-windows-arm.zip unpacked
+        Get-ChildItem unpacked -Recurse -File | ForEach-Object { $_.FullName.Replace("$PWD\unpacked\", '') } | Sort-Object | Set-Content files.txt
+        Get-Content files.txt
+        Invoke-WebRequest https://github.com/mmozeiko/build-mesa/releases/download/26.3.3/mesa-llvmpipe-arm64-26.3.3.7z -OutFile mesa.7z
+        if ((Get-FileHash mesa.7z).Hash -ne '90145336fa754b454938318b8f2d9f58cc121ec7f27eed25eb4da387bad26ca8') { throw 'Wrong checksum' }
+        7z x mesa.7z -omesa | Out-Null
+        $folder = (Get-ChildItem unpacked -Recurse -Filter sioyek.exe).DirectoryName
+        Get-ChildItem mesa -Recurse -File -Filter *.dll | ForEach-Object { $_.Name; Copy-Item $_ $folder }
+        "FOLDER=$folder" >> $env:GITHUB_ENV
+    - name: Start the packaged app
+      uses: ./pw-tools/start-test
+      with:
+        path: ${{ env.FOLDER }}
+        main: sioyek.exe
+        window: 'true'
+        seconds: '30'
+        expect: arm64
+        artifact: sioyek-arm64-start
+    - name: Read and search a PDF
+      if: ${{ !cancelled() }}
+      timeout-minutes: 15
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        New-Item -ItemType Directory results -Force | Out-Null
+        Add-Type -AssemblyName System.Drawing
+        Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);'
+        function Save-Picture($app, $name) {
+          Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force
+          $app.Refresh(); $null = [W.K]::SetWindowPos($app.MainWindowHandle, [IntPtr]-1, 0, 0, 1020, 740, 0x40); Start-Sleep 3
+          $b = [Drawing.Bitmap]::new(1024, 768); $g = [Drawing.Graphics]::FromImage($b)
+          $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\results\$name.png"); $g.Dispose(); $b.Dispose()
+        }
+        $exe = (Get-ChildItem unpacked -Recurse -Filter sioyek.exe).FullName
+        function Sioyek($command, $data) {
+          $arguments = @('--execute-command', $command, '--wait-for-response')
+          if ($data) { $arguments += '--execute-command-data', "`"$data`"" }
+          $run = Start-Process $exe -ArgumentList $arguments -PassThru -RedirectStandardOutput answer.txt -RedirectStandardError answer.err
+          if (!$run.WaitForExit(60000)) { $run.Kill(); throw "$command hangs" }
+          (Get-Content answer.txt -Raw)
+        }
+        Get-Process sioyek -ErrorAction SilentlyContinue | Stop-Process
+        $app = Start-Process $exe -ArgumentList '--reuse-instance', "`"$PWD\tutorial.pdf`"" -PassThru
+        Start-Sleep 20
+        $null = Sioyek 'fit_to_page_width'
+        foreach ($page in 1, 5, 12) {
+          $null = Sioyek 'goto_page_with_page_number' $page
+          $null = Sioyek 'wait_for_renders_to_finish'
+          Start-Sleep 2
+          $null = Sioyek 'framebuffer_screenshot' "$PWD\results\page-$page.png"
+        }
+        $null = Sioyek 'wait_for_indexing_to_finish'
+        $null = Sioyek 'search' 'portal'
+        $null = Sioyek 'wait_for_search_to_finish'
+        Start-Sleep 2
+        $null = Sioyek 'framebuffer_screenshot' "$PWD\results\search.png"
+        $state = Sioyek 'get_state_json'
+        $state
+        $s = ($state | ConvertFrom-Json)[0]
+        "Search results: $($s.num_search_results), page $($s.page_number)"
+        $null = Sioyek 'copy_all_text'
+        Start-Sleep 2
+        Get-Clipboard -Raw | Set-Content results\text.txt
+        "num_search_results: $($s.num_search_results)`npage: $($s.page_number)`nchecksum: $($s.document_checksum)" | Set-Content results\state.txt
+        Save-Picture $app 'window'
+        Get-ChildItem results | Format-Table Name, Length
+        if ($app.HasExited) { "The app ended with code $($app.ExitCode)"; exit 1 }
+        Stop-Process $app
+        if (!$s.num_search_results -or (Get-ChildItem results\*.png).Count -ne 5) { exit 1 }
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: sioyek-results-arm64
+        path: |
+          results
+          files.txt
+        retention-days: 5
+  compare:
+    name: Compare Arm64 with x64
+    needs:
+    - build-x64
+    - build-arm64
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: sioyek-results-x64
+        path: x64
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: sioyek-results-arm64
+        path: arm64
+    - name: Compare the text, the search results and the pages
+      run: |
+        sudo apt-get install -y -qq imagemagick > /dev/null
+        diff x64/files.txt arm64/files.txt && echo 'Same files in both ZIPs'
+        wc x64/results/text.txt
+        test -s x64/results/text.txt
+        diff x64/results/text.txt arm64/results/text.txt && echo 'Same text'
+        diff x64/results/state.txt arm64/results/state.txt && echo 'Same search results'
+        for p in page-1 page-5 page-12 search; do identify x64/results/$p.png arm64/results/$p.png; echo "$p: difference (RMSE) $(compare -metric RMSE x64/results/$p.png arm64/results/$p.png null: 2>&1 || true)"; done

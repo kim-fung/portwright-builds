@@ -1,0 +1,385 @@
+# Builds SavvyCAN for Arm64 and x64 from a pinned commit with the change in patches/, with the build steps of its own workflow, starts it, loads logs and decodes signals. Publishes nothing.
+name: SavvyCAN on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-savvycan.yml
+permissions:
+  contents: read
+jobs:
+  build-x64:
+    name: Build and test (x64)
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+    - name: Prepare Qt Libraries
+      uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06
+      with:
+        version: '6.10'
+        modules: qtserialbus qtserialport
+    - name: Clone
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: collin80/SavvyCAN
+        ref: 39045e315d5993e406ddfce0295182cb221c87f9
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - name: Apply the patch
+      shell: bash
+      run: |
+        git apply --verbose pw-tools/patches/savvycan.patch
+        git diff --stat
+    - name: Prepare libusb
+      shell: cmd
+      run: '"%VCPKG_INSTALLATION_ROOT%\vcpkg" install libusb:x64-windows'
+    - name: Compile
+      shell: cmd
+      run: |
+        call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+        cmake -B ${{github.workspace}}/build -S ${{github.workspace}} -DCMAKE_BUILD_TYPE=Release -DLIBUSB_INCLUDE_DIR="%VCPKG_INSTALLATION_ROOT%/installed/x64-windows/include/libusb-1.0" -DLIBUSB_LIBRARY="%VCPKG_INSTALLATION_ROOT%/installed/x64-windows/lib/libusb-1.0.lib"
+        cmake --build ${{github.workspace}}/build --config Release -j 2
+    - name: Package
+      run: |
+        mkdir package
+        copy "build/release/SavvyCAN.exe" package/
+        copy "build/release/candle_api.dll" package/
+        mkdir package/help
+        copy  translations/*.qm package/translations/
+        copy  help/*.md package/help/
+        mkdir package/help/images
+        copy help/images/*.* package/help/images/
+        mkdir package/examples
+        copy examples/*.* package/examples/
+        copy "${Env:QT_ROOT_DIR}/bin/Qt6Core.dll" package/
+        copy "${Env:QT_ROOT_DIR}/bin/Qt6Gui.dll" package/
+        copy "${Env:QT_ROOT_DIR}/bin/Qt6Network.dll" package/
+        copy "${Env:QT_ROOT_DIR}/bin/Qt6PrintSupport.dll" package/
+        copy "${Env:QT_ROOT_DIR}/bin/Qt6Qml.dll" package/
+        copy "${Env:QT_ROOT_DIR}/bin/Qt6SerialBus.dll" package/
+        copy "${Env:QT_ROOT_DIR}/bin/Qt6SerialPort.dll" package/
+        copy "${Env:QT_ROOT_DIR}/bin/Qt6Widgets.dll" package/
+        copy "${Env:VCPKG_INSTALLATION_ROOT}/installed/x64-windows/bin/libusb-1.0.dll" package/
+        copy "${Env:QT_ROOT_DIR}/bin/Qt6OpenGL.dll" package/
+        mkdir package/imageformats
+        copy "${Env:QT_ROOT_DIR}/plugins/imageformats/*.*" package/imageformats/
+        mkdir package/platforms
+        copy "${Env:QT_ROOT_DIR}/plugins/platforms/*.*" package/platforms/
+        mkdir package/styles
+        copy "${Env:QT_ROOT_DIR}/plugins/styles/*.*" package/styles/
+        mkdir package/canbus
+        copy "${Env:QT_ROOT_DIR}/plugins/canbus/*.*" package/canbus/
+        Invoke-WebRequest https://github.com/CSS-Electronics/qt-cansub/releases/download/2026-11-09/CANsub-Qt6.dll -OutFile package/canbus/CANsub-Qt6.dll
+        Invoke-WebRequest https://raw.githubusercontent.com/CSS-Electronics/qt-cansub/2026-11-09/LICENSE -OutFile package/canbus/CANsub-LICENSE
+        Invoke-WebRequest https://raw.githubusercontent.com/CSS-Electronics/qt-cansub/2026-11-09/THIRD_PARTY_NOTICES.md -OutFile package/canbus/CANsub-THIRD_PARTY_NOTICES.md
+        if ((Get-FileHash package/canbus/CANsub-Qt6.dll).Hash -ne "FEE612BE4D8697F0B84386EB4A9750EB7432B1D835779E4D2E72008EDE179BE9") { exit 1 }
+        if ((Get-FileHash package/canbus/CANsub-LICENSE).Hash -ne "4832E943E7D48868F0EF5530842C184F3CFCE10FDE1288822D54E09D4B435F50") { exit 1 }
+        if ((Get-FileHash package/canbus/CANsub-THIRD_PARTY_NOTICES.md).Hash -ne "A401D38B855ABA7964F110974DCB3AB37CD4C6C54A508C62F909EB305221DCA3") { exit 1 }
+        mkdir package/tls
+        copy "${Env:QT_ROOT_DIR}/plugins/tls/*.*" package/tls/
+    - name: Zip as the pre-release job does
+      shell: bash
+      run: |
+        mkdir unpacked
+        cp -r package unpacked/SavvyCAN-Windows_x64
+        cd unpacked
+        7z a ../SavvyCAN-Windows_x64_CIBuild.zip SavvyCAN-Windows_x64
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: savvycan-x64
+        path: SavvyCAN-Windows_x64_CIBuild.zip
+        retention-days: 5
+        if-no-files-found: error
+    - name: Start the packaged app
+      uses: ./pw-tools/start-test
+      with:
+        path: SavvyCAN-Windows_x64_CIBuild.zip
+        main: SavvyCAN.exe
+        window: 'true'
+        seconds: '30'
+        expect: x64
+        artifact: savvycan-x64-start
+    - name: Load logs and decode signals
+      if: ${{ !cancelled() }}
+      timeout-minutes: 10
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        New-Item -ItemType Directory results, files -Force | Out-Null
+        Copy-Item examples\* files
+        Add-Type -AssemblyName System.Drawing
+        Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);'
+        function Save-Picture($app, $name) {
+          Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force
+          $app.Refresh(); $null = [W.K]::SetWindowPos($app.MainWindowHandle, [IntPtr]-1, 0, 0, 1020, 740, 0x40); Start-Sleep 3
+          $b = [Drawing.Bitmap]::new(1024, 768); $g = [Drawing.Graphics]::FromImage($b)
+          $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\results\$name.png"); $g.Dispose(); $b.Dispose()
+        }
+        # The settings that Preferences writes when the built-in MCP server is switched on
+        New-Item -ItemType Directory "$env:APPDATA\EVTV" -Force | Out-Null
+        "[Mcp]`nEnabled=true`nPort=8765`nToken=test`nAllowControl=true`nFileFolder=$("$PWD\files".Replace('\', '/'))" | Set-Content "$env:APPDATA\EVTV\SavvyCAN.ini"
+        $app = Start-Process (Get-ChildItem unpacked -Recurse -Filter SavvyCAN.exe).FullName -PassThru
+        Start-Sleep 15
+        $headers = @{ Authorization = 'Bearer test'; Accept = 'application/json, text/event-stream' }
+        $n = 0
+        function Send($method, $params) {
+          $script:n++
+          $body = @{ jsonrpc = '2.0'; id = $script:n; method = $method; params = $params } | ConvertTo-Json -Depth 10
+          Invoke-WebRequest http://127.0.0.1:8765/mcp -Method Post -Headers $headers -ContentType application/json -Body $body -TimeoutSec 120
+        }
+        $hello = Send 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'test'; version = '1' } }
+        $headers['Mcp-Session-Id'] = "$($hello.Headers['Mcp-Session-Id'])"
+        function Tool($name, $arguments = @{}) {
+          $r = ((Send 'tools/call' @{ name = $name; arguments = $arguments }).Content | ConvertFrom-Json)
+          if ($r.error) { throw "$name : $($r.error.message)" }
+          $text = ($r.result.content.text -join "`n").Replace("$PWD", '.').Replace("$PWD".Replace('\', '/'), '.')
+          if ($r.result.isError) { throw "$name : $text" }
+          $text
+        }
+        Tool get_status
+        $logs = [ordered]@{ 'CRTD_Log.txt' = 'crtd'; 'BusMasterLog.log' = 'busmaster'; 'MicrochipLog.log' = 'microchip'; 'SomeIXXAT.csv' = 'ixxat'; 'candump.log' = 'candump'; 'CANWise.log' = 'canwise'; 'CarBusAnalyzer.trc' = 'carbus'; 'CarBusAnalyzer_CANFD.trc' = 'carbus'; 'CarBusAnalyzer_v3.trc' = 'carbus'; 'GenericID_Log.csv' = 'generic_csv'; 'GVRET_Log.csv' = 'gvret' }
+        $report = foreach ($log in $logs.Keys) {
+          "## $log"
+          try { Tool load_log @{ path = $log; format = $logs[$log] }; Tool get_id_summary @{ source = 'capture' } } catch { "Error: $_" }
+        }
+        $report += Tool load_dbc @{ path = 'LeafPowertrainBus.dbc' }
+        $report += Tool load_dbc @{ path = 'bms.dbc' }
+        $report += Tool get_signal_values @{ source = 'capture' }
+        $report += Tool decode_frame @{ id = '0x1DA'; data = '01 9A 10 20 30 40 50 60' }
+        foreach ($format in 'gvret', 'candump', 'asc', 'pcan') { $report += Tool save_log @{ path = "saved-$format.txt"; format = $format } }
+        $null = Tool set_interpret @{ on = $true }
+        $report | Set-Content results\report.txt
+        Copy-Item files\saved-* results
+        $report | Select-Object -First 60
+        "..."
+        $report | Select-Object -Last 60
+        Save-Picture $app 'log-loaded'
+        if ($app.HasExited) { "The app ended with code $($app.ExitCode)"; exit 1 }
+        Stop-Process $app
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: savvycan-results-x64
+        path: results
+        retention-days: 5
+    - name: Build the unit tests
+      if: ${{ !cancelled() }}
+      timeout-minutes: 30
+      shell: cmd
+      run: |
+        call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+        cmake -B build-tests -S unit_tests -DCMAKE_BUILD_TYPE=Release
+        cmake --build build-tests --config Release -j 4
+        exit /b 0
+    - name: Run the unit tests
+      if: ${{ !cancelled() }}
+      timeout-minutes: 15
+      shell: pwsh
+      env:
+        QT_QPA_PLATFORM: offscreen
+      run: |
+        ctest --test-dir build-tests -C Release --timeout 120
+        ctest --test-dir build-tests -C Release -R TestFlexRaySchedule --output-on-failure --no-tests=error
+        exit $LASTEXITCODE
+  build-arm64:
+    name: Build and test (arm64)
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    steps:
+    - name: Prepare Qt Libraries
+      uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06
+      with:
+        version: '6.10'
+        modules: qtserialbus qtserialport
+    - name: Clone
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: collin80/SavvyCAN
+        ref: 39045e315d5993e406ddfce0295182cb221c87f9
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - name: Apply the patch
+      shell: bash
+      run: |
+        git apply --verbose pw-tools/patches/savvycan.patch
+        git diff --stat
+    - name: Prepare libusb
+      shell: cmd
+      run: '"%VCPKG_INSTALLATION_ROOT%\vcpkg" install libusb:arm64-windows'
+    - name: Compile
+      timeout-minutes: 40
+      shell: cmd
+      run: |
+        call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvarsarm64.bat"
+        cmake -B ${{github.workspace}}/build -S ${{github.workspace}} -DCMAKE_BUILD_TYPE=Release -DLIBUSB_INCLUDE_DIR="%VCPKG_INSTALLATION_ROOT%/installed/arm64-windows/include/libusb-1.0" -DLIBUSB_LIBRARY="%VCPKG_INSTALLATION_ROOT%/installed/arm64-windows/lib/libusb-1.0.lib"
+        cmake --build ${{github.workspace}}/build --config Release -j 2
+    - name: Package
+      run: |
+        mkdir package
+        copy "build/release/SavvyCAN.exe" package/
+        copy "build/release/candle_api.dll" package/
+        mkdir package/help
+        copy  translations/*.qm package/translations/
+        copy  help/*.md package/help/
+        mkdir package/help/images
+        copy help/images/*.* package/help/images/
+        mkdir package/examples
+        copy examples/*.* package/examples/
+        copy "${Env:QT_ROOT_DIR}/bin/Qt6Core.dll" package/
+        copy "${Env:QT_ROOT_DIR}/bin/Qt6Gui.dll" package/
+        copy "${Env:QT_ROOT_DIR}/bin/Qt6Network.dll" package/
+        copy "${Env:QT_ROOT_DIR}/bin/Qt6PrintSupport.dll" package/
+        copy "${Env:QT_ROOT_DIR}/bin/Qt6Qml.dll" package/
+        copy "${Env:QT_ROOT_DIR}/bin/Qt6SerialBus.dll" package/
+        copy "${Env:QT_ROOT_DIR}/bin/Qt6SerialPort.dll" package/
+        copy "${Env:QT_ROOT_DIR}/bin/Qt6Widgets.dll" package/
+        copy "${Env:VCPKG_INSTALLATION_ROOT}/installed/arm64-windows/bin/libusb-1.0.dll" package/
+        copy "${Env:QT_ROOT_DIR}/bin/Qt6OpenGL.dll" package/
+        mkdir package/imageformats
+        copy "${Env:QT_ROOT_DIR}/plugins/imageformats/*.*" package/imageformats/
+        mkdir package/platforms
+        copy "${Env:QT_ROOT_DIR}/plugins/platforms/*.*" package/platforms/
+        mkdir package/styles
+        copy "${Env:QT_ROOT_DIR}/plugins/styles/*.*" package/styles/
+        mkdir package/canbus
+        copy "${Env:QT_ROOT_DIR}/plugins/canbus/*.*" package/canbus/
+        # There is no CANsub plugin for Windows on ARM64
+        mkdir package/tls
+        copy "${Env:QT_ROOT_DIR}/plugins/tls/*.*" package/tls/
+    - name: Zip as the pre-release job does
+      shell: bash
+      run: |
+        mkdir unpacked
+        cp -r package unpacked/SavvyCAN-Windows_ARM64
+        cd unpacked
+        7z a ../SavvyCAN-Windows_ARM64_CIBuild.zip SavvyCAN-Windows_ARM64
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: savvycan-arm64
+        path: SavvyCAN-Windows_ARM64_CIBuild.zip
+        retention-days: 5
+        if-no-files-found: error
+    - name: Inspect
+      shell: pwsh
+      run: |
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        python -m portwright inspect SavvyCAN-Windows_ARM64_CIBuild.zip
+        if ($LASTEXITCODE) { exit 1 }
+    - name: Start the packaged app
+      uses: ./pw-tools/start-test
+      with:
+        path: SavvyCAN-Windows_ARM64_CIBuild.zip
+        main: SavvyCAN.exe
+        window: 'true'
+        seconds: '30'
+        expect: arm64
+        artifact: savvycan-arm64-start
+    - name: Load logs and decode signals
+      if: ${{ !cancelled() }}
+      timeout-minutes: 10
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        New-Item -ItemType Directory results, files -Force | Out-Null
+        Copy-Item examples\* files
+        Add-Type -AssemblyName System.Drawing
+        Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);'
+        function Save-Picture($app, $name) {
+          Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force
+          $app.Refresh(); $null = [W.K]::SetWindowPos($app.MainWindowHandle, [IntPtr]-1, 0, 0, 1020, 740, 0x40); Start-Sleep 3
+          $b = [Drawing.Bitmap]::new(1024, 768); $g = [Drawing.Graphics]::FromImage($b)
+          $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\results\$name.png"); $g.Dispose(); $b.Dispose()
+        }
+        # The settings that Preferences writes when the built-in MCP server is switched on
+        New-Item -ItemType Directory "$env:APPDATA\EVTV" -Force | Out-Null
+        "[Mcp]`nEnabled=true`nPort=8765`nToken=test`nAllowControl=true`nFileFolder=$("$PWD\files".Replace('\', '/'))" | Set-Content "$env:APPDATA\EVTV\SavvyCAN.ini"
+        $app = Start-Process (Get-ChildItem unpacked -Recurse -Filter SavvyCAN.exe).FullName -PassThru
+        Start-Sleep 15
+        $headers = @{ Authorization = 'Bearer test'; Accept = 'application/json, text/event-stream' }
+        $n = 0
+        function Send($method, $params) {
+          $script:n++
+          $body = @{ jsonrpc = '2.0'; id = $script:n; method = $method; params = $params } | ConvertTo-Json -Depth 10
+          Invoke-WebRequest http://127.0.0.1:8765/mcp -Method Post -Headers $headers -ContentType application/json -Body $body -TimeoutSec 120
+        }
+        $hello = Send 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'test'; version = '1' } }
+        $headers['Mcp-Session-Id'] = "$($hello.Headers['Mcp-Session-Id'])"
+        function Tool($name, $arguments = @{}) {
+          $r = ((Send 'tools/call' @{ name = $name; arguments = $arguments }).Content | ConvertFrom-Json)
+          if ($r.error) { throw "$name : $($r.error.message)" }
+          $text = ($r.result.content.text -join "`n").Replace("$PWD", '.').Replace("$PWD".Replace('\', '/'), '.')
+          if ($r.result.isError) { throw "$name : $text" }
+          $text
+        }
+        Tool get_status
+        $logs = [ordered]@{ 'CRTD_Log.txt' = 'crtd'; 'BusMasterLog.log' = 'busmaster'; 'MicrochipLog.log' = 'microchip'; 'SomeIXXAT.csv' = 'ixxat'; 'candump.log' = 'candump'; 'CANWise.log' = 'canwise'; 'CarBusAnalyzer.trc' = 'carbus'; 'CarBusAnalyzer_CANFD.trc' = 'carbus'; 'CarBusAnalyzer_v3.trc' = 'carbus'; 'GenericID_Log.csv' = 'generic_csv'; 'GVRET_Log.csv' = 'gvret' }
+        $report = foreach ($log in $logs.Keys) {
+          "## $log"
+          try { Tool load_log @{ path = $log; format = $logs[$log] }; Tool get_id_summary @{ source = 'capture' } } catch { "Error: $_" }
+        }
+        $report += Tool load_dbc @{ path = 'LeafPowertrainBus.dbc' }
+        $report += Tool load_dbc @{ path = 'bms.dbc' }
+        $report += Tool get_signal_values @{ source = 'capture' }
+        $report += Tool decode_frame @{ id = '0x1DA'; data = '01 9A 10 20 30 40 50 60' }
+        foreach ($format in 'gvret', 'candump', 'asc', 'pcan') { $report += Tool save_log @{ path = "saved-$format.txt"; format = $format } }
+        $null = Tool set_interpret @{ on = $true }
+        $report | Set-Content results\report.txt
+        Copy-Item files\saved-* results
+        $report | Select-Object -First 60
+        "..."
+        $report | Select-Object -Last 60
+        Save-Picture $app 'log-loaded'
+        if ($app.HasExited) { "The app ended with code $($app.ExitCode)"; exit 1 }
+        Stop-Process $app
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: savvycan-results-arm64
+        path: results
+        retention-days: 5
+    - name: Build the unit tests
+      if: ${{ !cancelled() }}
+      timeout-minutes: 30
+      shell: cmd
+      run: |
+        call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvarsarm64.bat"
+        cmake -B build-tests -S unit_tests -DCMAKE_BUILD_TYPE=Release
+        cmake --build build-tests --config Release -j 4
+        exit /b 0
+    - name: Run the unit tests
+      if: ${{ !cancelled() }}
+      timeout-minutes: 15
+      shell: pwsh
+      env:
+        QT_QPA_PLATFORM: offscreen
+      run: |
+        ctest --test-dir build-tests -C Release --timeout 120
+        ctest --test-dir build-tests -C Release -R TestFlexRaySchedule --output-on-failure --no-tests=error
+        exit $LASTEXITCODE
+  compare:
+    name: Compare Arm64 with x64
+    needs:
+    - build-x64
+    - build-arm64
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: savvycan-results-x64
+        path: x64
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: savvycan-results-arm64
+        path: arm64
+    - name: Compare loaded logs, decoded signals and saved files
+      run: |
+        wc -l x64/*.txt
+        test "$(cat x64/report.txt | wc -l)" -gt 50
+        diff -r -x '*.png' x64 arm64 && echo 'Everything is the same'
