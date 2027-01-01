@@ -92,16 +92,16 @@ jobs:
       run: python ../pw/scripts/b8-steps.py .github/workflows/updater-release.yml build-tauri matrix.platform=windows-latest "matrix.target=${{ matrix.target }}" "needs.create-release.outputs.tag=$env:RELEASE" -- 'Create portable Windows zip'
     - name: Files and architectures
       run: |-
-        New-Item -ItemType Directory dist | Out-Null
+        New-Item -ItemType Directory files | Out-Null
         $out = 'src-tauri/target/${{ matrix.target }}/release/bundle'
-        Copy-Item $out/nsis/*-setup.exe*, $out/msi/*.msi*, *-portable.zip dist
-        Get-ChildItem dist | Format-Table Name, Length
-        Get-ChildItem dist -Include *.exe, *.msi, *.zip -Recurse | ForEach-Object { python -m portwright inspect $_.FullName }
+        Copy-Item $out/nsis/*-setup.exe*, $out/msi/*.msi*, *-portable.zip files
+        Get-ChildItem files | Format-Table Name, Length
+        Get-ChildItem files -Include *.exe, *.msi, *.zip -Recurse | ForEach-Object { python -m portwright inspect $_.FullName }
         exit 0
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: omnilogue-${{ matrix.arch }}
-        path: dist
+        path: files
         if-no-files-found: error
         retention-days: 5
   latest-json:
