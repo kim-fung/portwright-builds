@@ -63,18 +63,14 @@ jobs:
         New-Item -ItemType Directory test | Out-Null
         Copy-Item ${{ matrix.file }}, default.sf2 test
         @'
-        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-        function Picture($name) { $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $p = [Drawing.Bitmap]::new($b.Width, $b.Height); $g = [Drawing.Graphics]::FromImage($p); $g.CopyFromScreen(0, 0, 0, 0, $p.Size); $p.Save("$env:RESULTS/$name.png") }
-        $shell = New-Object -ComObject WScript.Shell
-        # The Arm64 machine opens a window about WSL updates, which would get the key
-        Get-Process wsl, WindowsTerminal -ErrorAction Ignore | Stop-Process -Force; Start-Sleep 2
-        Write-Host "Window in front: $($shell.AppActivate([int]$env:APP_PROCESS_ID))"; Start-Sleep 2
-        Picture menu
-        $shell.SendKeys('{ENTER}'); Start-Sleep 8
-        Picture playing
+        . ./tools/scripts/b6-window.ps1
+        Set-Front ([int]$env:APP_PROCESS_ID)
+        Save-Screen "$env:RESULTS/menu.png"
+        Send-Keys '{ENTER}'; Start-Sleep 8
+        Save-Screen "$env:RESULTS/playing.png"
         python tools/scripts/b6-record.py 8 "$env:RESULTS/music.wav"
         if ($LASTEXITCODE) { throw 'No music was heard' }
-        Picture later
+        Save-Screen "$env:RESULTS/later.png"
         '@ | Set-Content play.ps1
     - uses: ./tools/start-test
       env:
