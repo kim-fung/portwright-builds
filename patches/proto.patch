@@ -1,0 +1,34 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index b9d95353..18f33cb1 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -22,6 +22,12 @@
+ - [Zig](https://github.com/titon/plugins/blob/master/tools/zig/CHANGELOG.md)
+ - [ZLS](https://github.com/titon/plugins/blob/master/tools/zig-ls/CHANGELOG.md)
+ 
++## Unreleased
++
++#### 🚀 Updates
++
++- Added a prebuilt Windows arm64 binary, which the PowerShell installer now uses on those machines. Previously, they got the x64 binary, which also installed x64 tools.
++
+ ## 0.66.0
+ 
+ #### 💥 Breaking
+diff --git a/dist-workspace.toml b/dist-workspace.toml
+index d578c363..b671bee4 100644
+--- a/dist-workspace.toml
++++ b/dist-workspace.toml
+@@ -11,6 +11,7 @@ targets = [
+ 	"x86_64-apple-darwin",
+ 	"aarch64-unknown-linux-musl",
+ 	"x86_64-unknown-linux-musl",
++	"aarch64-pc-windows-msvc",
+ 	"x86_64-pc-windows-msvc",
+ ]
+ installers = ["shell", "powershell"]
+@@ -25,3 +26,4 @@ x86_64-unknown-linux-gnu = "depot-ubuntu-22.04-4"
+ x86_64-unknown-linux-musl = "depot-ubuntu-22.04-4"
+ aarch64-unknown-linux-gnu = "depot-ubuntu-22.04-arm-4"
+ aarch64-unknown-linux-musl = "depot-ubuntu-22.04-arm-4"
++aarch64-pc-windows-msvc = "windows-11-arm"

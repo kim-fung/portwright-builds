@@ -1,0 +1,231 @@
+# Builds cargo-vet's Windows files with the steps of its own release workflow (cargo-dist), from a pinned commit with the change in patches/, then uses them on a Windows Arm64 machine. Publishes nothing.
+name: cargo-vet on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-cargo-vet.yml
+permissions:
+  contents: read
+env:
+  REF: 540fa98fcd22e9a4b5af77fc8be75ddaa4408145
+defaults:
+  run:
+    working-directory: app
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: mozilla/cargo-vet
+        ref: ${{ env.REF }}
+        persist-credentials: false
+        path: app
+    - name: Install dist
+      run: curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.sh | sh
+    - name: Does the change need a new release.yml?
+      run: |-
+        sed -i '/^allow-dirty/d' dist-workspace.toml
+        dist generate --mode ci && cp .github/workflows/release.yml ../before.yml
+        git checkout -q .
+        git apply --verbose ../pw-tools/patches/cargo-vet.patch
+        git diff --stat
+        sed -i '/^allow-dirty/d' dist-workspace.toml
+        dist generate --mode ci && cp .github/workflows/release.yml ../after.yml
+        git checkout -q .
+        diff ../before.yml ../after.yml && echo "release.yml is the same with and without the change"
+    - id: plan
+      name: Plan
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        git apply ../pw-tools/patches/cargo-vet.patch
+        dist plan --output-format=json > plan-dist-manifest.json
+        jq '.ci.github.artifacts_matrix.include[] | {targets, runner, host, container, install_dist, packages_install, dist_args}' plan-dist-manifest.json
+        echo "matrix=$(jq -c '{include: [.ci.github.artifacts_matrix.include[] | select(.targets[0] | endswith("windows-msvc"))]}' plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: artifacts-plan-dist-manifest
+        path: app/plan-dist-manifest.json
+        retention-days: 5
+  build:
+    name: Build (${{ join(matrix.targets, ', ') }})
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container && matrix.container.image || null }}
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD_MANIFEST_NAME: target/distrib/${{ join(matrix.targets, '-') }}-dist-manifest.json
+    steps:
+    - name: enable windows longpaths
+      working-directory: .
+      run: git config --global core.longpaths true
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: mozilla/cargo-vet
+        ref: ${{ env.REF }}
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      run: |-
+        git apply --verbose ../pw-tools/patches/cargo-vet.patch
+        git diff --stat
+    - name: Install dist
+      run: ${{ matrix.install_dist.run }}
+    - name: Fetch local artifacts
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: artifacts-*
+        path: app/target/distrib/
+        merge-multiple: true
+    - name: Install dependencies
+      run: |
+        ${{ matrix.packages_install }}
+    - name: Build artifacts
+      run: |
+        dist build --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
+        echo "dist ran successfully"
+    - id: cargo-dist
+      name: Post-build
+      shell: bash
+      run: |
+        echo "paths<<EOF" >> "$GITHUB_OUTPUT"
+        dist print-upload-files-from-manifest --manifest dist-manifest.json | tee -a "$GITHUB_OUTPUT"
+        echo "EOF" >> "$GITHUB_OUTPUT"
+        cp dist-manifest.json "$BUILD_MANIFEST_NAME"
+        cp dist-manifest.json "$BUILD_MANIFEST_NAME"
+        rm -rf ../out && mkdir ../out && cp target/distrib/*windows-msvc*.zip target/distrib/*windows-msvc*.zip.sha256 "$BUILD_MANIFEST_NAME" ../out/ && ls -l ../out
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: artifacts-build-local-${{ join(matrix.targets, '_') }}
+        path: out
+        retention-days: 5
+        if-no-files-found: error
+  use:
+    name: Use it (${{ matrix.arch }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { os: windows-11-arm, arch: arm64, file: aarch64 }
+        - { os: windows-latest, arch: x64, file: x86_64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: .
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: mozilla/cargo-vet
+        ref: ${{ env.REF }}
+        persist-credentials: false
+        path: app
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: artifacts-build-*
+        path: files
+        merge-multiple: true
+    - uses: ./start-test
+      with:
+        path: files/cargo-vet-${{ matrix.file }}-pc-windows-msvc.zip
+        main: cargo-vet.exe
+        arguments: vet --version
+        window: 'false'
+        expect: ${{ matrix.arch }}
+        seconds: '10'
+        artifact: start-${{ matrix.arch }}
+    - name: Check dependencies of cargo-vet itself and of a new project
+      shell: pwsh
+      run: |-
+        Expand-Archive files/cargo-vet-${{ matrix.file }}-pc-windows-msvc.zip bin
+        $exe=(Get-ChildItem bin -Recurse -Filter cargo-vet.exe).FullName; $env:PATH="$(Split-Path $exe);$env:PATH"
+        $old="$env:USERPROFILE\.cargo\bin\cargo-vet.exe"; if(Test-Path $old){ Remove-Item $old }
+        New-Item -ItemType Directory answers | Out-Null; $out="$PWD\answers\${{ matrix.arch }}.txt"
+        function Say($name,$text){ "== $name"; $text | Out-String; "== $name","$($text | Out-String)" | Add-Content $out -Encoding utf8 }
+        cargo vet --version
+        Push-Location app
+        Say 'its own dependencies, without network changes' (cargo vet --locked 2>&1 | ForEach-Object { "$_" }); if($LASTEXITCODE){ exit 1 }
+        Say 'its own dependencies, as JSON' (cargo vet --locked --output-format=json 2>$null); if($LASTEXITCODE){ exit 1 }
+        Pop-Location
+        cargo new --quiet demo; Push-Location demo
+        Add-Content Cargo.toml "itoa = `"=1.0.11`"`nsmallvec = `"=1.13.2`""
+        cargo generate-lockfile
+        cargo vet init; if($LASTEXITCODE){ exit 1 }
+        Say 'new project' (cargo vet 2>&1 | ForEach-Object { "$_" }); if($LASTEXITCODE){ exit 1 }
+        cargo vet import mozilla; if($LASTEXITCODE){ exit 1 }
+        Say 'new project with the audits of Mozilla' (cargo vet 2>&1 | ForEach-Object { "$_" }); if($LASTEXITCODE){ exit 1 }
+        cargo vet regenerate exemptions; if($LASTEXITCODE){ exit 1 }
+        # A missing exemption has to fail
+        (Get-Content supply-chain/config.toml -Raw) -replace '(?s)\[\[exemptions\.itoa\]\].*?(?=\n\[\[|\z)','' | Set-Content supply-chain/config.toml -NoNewline
+        $text = cargo vet 2>&1 | ForEach-Object { "$_" }; $code=$LASTEXITCODE
+        Say "without one exemption (exit $code)" ($text -replace '\s+$','')
+        Say 'difference of two versions' (cargo vet diff itoa 1.0.10 1.0.11 --mode local 2>&1 | ForEach-Object { "$_" } | Select-Object -Last 30)
+        Say 'config' (Get-Content supply-chain/config.toml)
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: answers-${{ matrix.arch }}
+        path: answers
+        retention-days: 5
+    - name: Inspect
+      if: matrix.arch == 'arm64'
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect files/cargo-vet-aarch64-pc-windows-msvc.zip
+        exit 0
+  tests:
+    name: Run its tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: mozilla/cargo-vet
+        ref: ${{ env.REF }}
+        persist-credentials: false
+        path: app
+    - name: Run cargo test
+      run: cargo test --workspace --all-targets
+  compare:
+    name: Same answers as x64
+    needs: use
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: answers-*
+        merge-multiple: true
+    - run: |-
+        wc -l *.txt
+        diff x64.txt arm64.txt && echo "Same answers"

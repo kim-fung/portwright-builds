@@ -1,0 +1,27 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 8782fb9..f384354 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -35,6 +35,10 @@ jobs:
+           - os: "windows-2022"
+             target: "x86_64-pc-windows-msvc"
+             arch: "x86_64"
++          # Cross-compiled; `arch: x86_64` skips the Linux cross setup.
++          - os: "windows-2022"
++            target: "aarch64-pc-windows-msvc"
++            arch: "x86_64"
+           # macOs
+           - os: "macos-15"
+             target: "aarch64-apple-darwin"
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index f0cdeea..3b733cd 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ - The monitor warns when a device connected over USB-Serial-JTAG boots into download mode, and explains that resets over USB-Serial-JTAG cannot leave it if the boot pin was low at the last power-on or EN reset (#1132)
+ - `IdfBootloaderFormat::from_bytes` takes the partition table and the bootloader as bytes instead of paths, for callers without a file system, e.g. in WebAssembly (#1162)
+ - `MonitorConfigArgs::no_reset` is public (#1149)
++- Prebuilt `espflash` and `cargo-espflash` binaries for Windows on Arm64 (`aarch64-pc-windows-msvc`)
+ 
+ ### Changed
+ 

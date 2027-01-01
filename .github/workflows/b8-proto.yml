@@ -1,0 +1,304 @@
+# Builds proto's Windows files with the steps of its own release workflow (cargo-dist), from a pinned commit with the change in patches/, then uses them on a Windows Arm64 machine. Publishes nothing.
+name: proto on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-proto.yml
+permissions:
+  contents: read
+env:
+  REF: 9a42f61817da16fa65317a08c933e5bf24106331
+defaults:
+  run:
+    working-directory: app
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: titon/proto
+        ref: ${{ env.REF }}
+        persist-credentials: false
+        path: app
+    - name: Install dist
+      run: curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.sh | sh
+    - name: Does the change need a new release.yml?
+      run: |-
+        sed -i '/^allow-dirty/d' dist-workspace.toml
+        dist generate --mode ci && cp .github/workflows/release.yml ../before.yml
+        git checkout -q .
+        git apply --verbose ../pw-tools/patches/proto.patch
+        git diff --stat
+        sed -i '/^allow-dirty/d' dist-workspace.toml
+        dist generate --mode ci && cp .github/workflows/release.yml ../after.yml
+        git checkout -q .
+        diff ../before.yml ../after.yml && echo "release.yml is the same with and without the change"
+    - id: plan
+      name: Plan
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        git apply ../pw-tools/patches/proto.patch
+        dist plan --output-format=json > plan-dist-manifest.json
+        jq '.ci.github.artifacts_matrix.include[] | {targets, runner, host, container, install_dist, packages_install, dist_args}' plan-dist-manifest.json
+        echo "matrix=$(jq -c '{include: [.ci.github.artifacts_matrix.include[] | select(.targets[0] | endswith("windows-msvc"))]}' plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: artifacts-plan-dist-manifest
+        path: app/plan-dist-manifest.json
+        retention-days: 5
+  build:
+    name: Build (${{ join(matrix.targets, ', ') }})
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container && matrix.container.image || null }}
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD_MANIFEST_NAME: target/distrib/${{ join(matrix.targets, '-') }}-dist-manifest.json
+    steps:
+    - name: enable windows longpaths
+      working-directory: .
+      run: git config --global core.longpaths true
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: titon/proto
+        ref: ${{ env.REF }}
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      run: |-
+        git apply --verbose ../pw-tools/patches/proto.patch
+        git diff --stat
+    - name: Install dist
+      run: ${{ matrix.install_dist.run }}
+    - name: Fetch local artifacts
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: artifacts-*
+        path: app/target/distrib/
+        merge-multiple: true
+    - name: Install dependencies
+      run: |
+        ${{ matrix.packages_install }}
+    - name: Build artifacts
+      run: |
+        dist build --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
+        echo "dist ran successfully"
+    - id: cargo-dist
+      name: Post-build
+      shell: bash
+      run: |
+        echo "paths<<EOF" >> "$GITHUB_OUTPUT"
+        dist print-upload-files-from-manifest --manifest dist-manifest.json | tee -a "$GITHUB_OUTPUT"
+        echo "EOF" >> "$GITHUB_OUTPUT"
+        cp dist-manifest.json "$BUILD_MANIFEST_NAME"
+        cp dist-manifest.json "$BUILD_MANIFEST_NAME"
+        rm -rf ../out && mkdir ../out && cp target/distrib/*windows-msvc*.zip target/distrib/*windows-msvc*.zip.sha256 "$BUILD_MANIFEST_NAME" ../out/ && ls -l ../out
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: artifacts-build-local-${{ join(matrix.targets, '_') }}
+        path: out
+        retention-days: 5
+        if-no-files-found: error
+  global:
+    name: Make the installers
+    needs: [plan, build]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: titon/proto
+        ref: ${{ env.REF }}
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
+      run: git apply --verbose ../pw-tools/patches/proto.patch
+    - name: Install dist
+      run: curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.sh | sh
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: artifacts-*
+        path: app/target/distrib/
+        merge-multiple: true
+    - name: Build global artifacts
+      run: |-
+        dist build --output-format=json "--artifacts=global" > dist-manifest.json
+        ls -l target/distrib
+        cat target/distrib/sha256.sum || true
+        mkdir ../out && cp target/distrib/*installer* target/distrib/sha256.sum ../out/
+        grep -n -A3 '"aarch64-pc-windows-msvc"' ../out/*installer.ps1
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: artifacts-build-global
+        path: out
+        retention-days: 5
+  installer:
+    name: What the installers choose (${{ matrix.os }})
+    needs: global
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: .
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: artifacts-build-*
+        path: files
+        merge-multiple: true
+    - name: Start a download server with the new files
+      shell: pwsh
+      run: |-
+        Start-Process python -ArgumentList '-m','http.server','8765','--bind','127.0.0.1','--directory','files' -WindowStyle Hidden -RedirectStandardError server.log
+        Start-Sleep 4; Get-ChildItem files | Format-Table Name, Length
+    - name: Installers in each shell
+      shell: pwsh
+      env:
+        WANT: ${{ matrix.os == 'windows-11-arm' && 'aarch64' || 'x86_64' }}
+      run: |-
+        $env:INSTALLER_DOWNLOAD_URL='http://127.0.0.1:8765'
+        $bad=0
+        $shells=[ordered]@{
+          'Windows PowerShell'="$env:windir\System32\WindowsPowerShell\v1.0\powershell.exe"
+          'Windows PowerShell 32-bit'="$env:windir\SysWOW64\WindowsPowerShell\v1.0\powershell.exe"
+          'PowerShell 7'=(Get-Command pwsh).Source }
+        foreach($s in $shells.Keys){
+          $dir="$env:RUNNER_TEMP\proto-$($s -replace '\W')"
+          $env:PROTO_CLI_UNMANAGED_INSTALL=$dir; $env:PROTO_CLI_INSTALL_DIR=$dir
+          "== $s"
+          $text = & $shells[$s] -NoProfile -ExecutionPolicy Bypass -c "irm http://127.0.0.1:8765/proto_cli-installer.ps1 | iex" 2>&1 | Out-String
+          $text
+          if($text -notmatch "\($env:WANT-pc-windows-msvc\)" ){ "NOT $env:WANT in $s"; if($s -ne 'Windows PowerShell 32-bit'){ $bad++ } }
+          & "$dir\proto.exe" --version
+        }
+        '== Git Bash'
+        $env:PROTO_CLI_UNMANAGED_INSTALL="$env:RUNNER_TEMP\proto-bash"; $env:PROTO_CLI_INSTALL_DIR=$env:PROTO_CLI_UNMANAGED_INSTALL
+        & 'C:\Program Files\Git\bin\bash.exe' -c 'uname -sm; command -v unzip; curl -LsSf http://127.0.0.1:8765/proto_cli-installer.sh | sh; find "$(cygpath "$PROTO_CLI_INSTALL_DIR")" -type f | xargs file' 2>&1
+        Get-Content server.log | Select-String 'GET'
+        exit $bad
+    - uses: ./start-test
+      with:
+        path: files/proto_cli-${{ matrix.os == 'windows-11-arm' && 'aarch64' || 'x86_64' }}-pc-windows-msvc.zip
+        main: proto.exe
+        arguments: --version
+        window: 'false'
+        expect: ${{ matrix.os == 'windows-11-arm' && 'arm64' || 'x64' }}
+        seconds: '10'
+        artifact: start-${{ matrix.os }}
+    - name: Inspect
+      if: matrix.os == 'windows-11-arm'
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect files/proto_cli-aarch64-pc-windows-msvc.zip
+        exit 0
+  tools:
+    name: Install tools with both builds
+    needs: global
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: .
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      PROTO_TELEMETRY: 'false'
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: titon/proto
+        ref: ${{ env.REF }}
+        persist-credentials: false
+        path: app
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: artifacts-build-*
+        path: files
+        merge-multiple: true
+    - name: Unpack the released x64 version and the new one
+      shell: pwsh
+      run: |-
+        $u='https://github.com/titon/proto/releases/download/v0.66.0/proto_cli-x86_64-pc-windows-msvc.zip'
+        Invoke-WebRequest $u -OutFile old.zip; Invoke-WebRequest "$u.sha256" -OutFile old.sha256
+        $want=((Get-Content old.sha256 -Raw) -split '\s')[0]; if((Get-FileHash old.zip).Hash -ne $want){ throw 'wrong checksum' }
+        Expand-Archive old.zip old; Expand-Archive files/proto_cli-aarch64-pc-windows-msvc.zip new
+        Get-ChildItem old,new
+    - name: Change an existing x64 installation to Arm64
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Continue'
+        $env:PROTO_HOME="$env:RUNNER_TEMP\switch"; $env:PROTO_YES='true'; $env:PROTO_LOG='error'; $env:NO_COLOR='1'; $env:PROTO_REPORTER='text'
+        New-Item -ItemType Directory "$env:PROTO_HOME\bin",project -Force | Out-Null
+        $env:PATH="$env:PROTO_HOME\shims;$env:PROTO_HOME\bin;$env:PATH"
+        Copy-Item old\*.exe "$env:PROTO_HOME\bin"
+        Set-Location project
+        Set-Content .prototools "node = `"24.10.0`"`ngo = `"1.25.3`"`nmoon = `"2.0.0`"`n`n[settings]`nlockfile = true"
+        '== with the released x64 version'
+        proto install; "exit $LASTEXITCODE"
+        node -p 'process.version+" "+process.arch'; go version; moon --version
+        Get-Content .protolock
+        '== the same folder with the new Arm64 version'
+        Copy-Item ..\new\*.exe "$env:PROTO_HOME\bin" -Force
+        proto --version
+        node -p 'process.version+" "+process.arch'; "exit $LASTEXITCODE"
+        go version; "exit $LASTEXITCODE"; moon --version; "exit $LASTEXITCODE"
+        '-- proto install again'; proto install; "exit $LASTEXITCODE"
+        '-- proto status'; proto status; "exit $LASTEXITCODE"
+        node -p 'process.version+" "+process.arch'
+        '-- install with the immutable lockfile'; proto install --immutable-lockfile; "exit $LASTEXITCODE"
+        '-- a newer Node.js'; proto install node 24.11.0 --pin; "exit $LASTEXITCODE"; node -p 'process.version+" "+process.arch'
+        '-- the same Node.js again with --force'; proto install node 24.10.0 --force; "exit $LASTEXITCODE"; proto run node 24.10.0 -- -p 'process.version+" "+process.arch'
+        '-- a newer moon'; proto install moon 2.1.0; "exit $LASTEXITCODE"
+        '-- lockfile'; Get-Content .protolock
+        '-- proto upgrade'; proto upgrade --check; "exit $LASTEXITCODE"; proto upgrade 0.65.3; "exit $LASTEXITCODE"; proto --version
+        '== proto upgrade with the x64 version'
+        Copy-Item ..\old\*.exe "$env:PROTO_HOME\bin" -Force
+        proto upgrade 0.65.3; "exit $LASTEXITCODE"; proto --version
+        exit 0
+    - name: Install tools with both builds
+      shell: pwsh
+      env:
+        PYTHONUTF8: '1'
+        REGISTRY: app/registry/data/third-party.json
+      run: python scripts/b8-proto-tools.py old new tools.json
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: tools
+        path: tools.json
+        retention-days: 5

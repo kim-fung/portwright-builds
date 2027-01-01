@@ -1,0 +1,28 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index d75c9b6..271ba88 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,6 +1,7 @@
+ # Unreleased
+ 
+ * `cargo vet suggest --locked` no longer panics while fetching registry audits. (#706)
++* Releases now include a build for Windows on Arm64 (`aarch64-pc-windows-msvc`). (#668)
+ 
+ # Version 0.10.5 (2026-12-09)
+ 
+diff --git a/dist-workspace.toml b/dist-workspace.toml
+index 8dd909f..8d9361b 100644
+--- a/dist-workspace.toml
++++ b/dist-workspace.toml
+@@ -10,6 +10,10 @@ ci = "github"
+ # The installers to generate for each app
+ installers = []
+ # Target platforms to build apps for (Rust target-triple syntax)
+-targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
++targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-pc-windows-msvc", "x86_64-pc-windows-msvc"]
+ # Which actions to run on pull requests
+ pr-run-mode = "plan"
++
++# Build for Windows Arm64 on a native runner, instead of cross-compiling from Linux
++[dist.github-custom-runners]
++aarch64-pc-windows-msvc = "windows-11-arm"

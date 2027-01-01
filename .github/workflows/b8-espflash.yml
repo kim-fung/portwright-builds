@@ -1,0 +1,170 @@
+# Builds espflash's Windows files with the steps of its own release workflow, from a pinned commit with the change in patches/, then makes firmware images with them on a Windows Arm64 machine and compares them with x64. No board is connected. Publishes nothing.
+name: espflash on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-espflash.yml
+permissions:
+  contents: read
+env:
+  REF: 542b54c248cc1c9d96b3accb7503fa53eb033c00
+jobs:
+  entries:
+    name: Read the Windows entries of release.yml
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.read.outputs.matrix }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: esp-rs/espflash
+        ref: ${{ env.REF }}
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - id: read
+      run: |-
+        git apply --verbose pw-tools/patches/espflash.patch
+        git diff --stat
+        python -c "import yaml,json; f=yaml.safe_load(open('.github/workflows/release.yml')); print('matrix='+json.dumps({'platform':[p for p in f['jobs']['release']['strategy']['matrix']['platform'] if 'windows' in p['target']]}))" | tee -a "$GITHUB_OUTPUT"
+  build:
+    name: Build ${{ matrix.platform.target }}
+    needs: entries
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.entries.outputs.matrix) }}
+    runs-on: ${{ matrix.platform.os }}
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: esp-rs/espflash
+        ref: ${{ env.REF }}
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - name: Apply the patch
+      run: git apply --verbose pw-tools/patches/espflash.patch
+    - name: Install toolchain
+      shell: bash
+      run: |-
+        rustup toolchain install stable --profile minimal --target ${{ matrix.platform.target }} --no-self-update
+        rustup default stable
+        rustc -vV
+    # The next two steps are copied from .github/actions/package
+    - name: Build
+      shell: bash
+      run: |
+        cargo build --release --all --target ${{ matrix.platform.target }}
+    - name: Compress (Windows)
+      if: ${{ matrix.platform.os == 'windows-2022' }}
+      shell: bash
+      run: |
+        7z a -tzip cargo-espflash-${{ matrix.platform.target }}.zip ./target/${{ matrix.platform.target }}/release/cargo-espflash.exe
+        7z a -tzip espflash-${{ matrix.platform.target }}.zip ./target/${{ matrix.platform.target }}/release/espflash.exe
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: files-${{ matrix.platform.target }}
+        path: '*.zip'
+        retention-days: 5
+        if-no-files-found: error
+  use:
+    name: Use it (${{ matrix.arch }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { os: windows-11-arm, arch: arm64, file: aarch64 }
+        - { os: windows-latest, arch: x64, file: x86_64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: esp-rs/espflash
+        ref: ${{ env.REF }}
+        persist-credentials: false
+        path: app
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: files-*
+        path: files
+        merge-multiple: true
+    - uses: ./start-test
+      with:
+        path: files/espflash-${{ matrix.file }}-pc-windows-msvc.zip
+        main: espflash.exe
+        arguments: --version
+        window: 'false'
+        expect: ${{ matrix.arch }}
+        seconds: '10'
+        artifact: start-${{ matrix.arch }}
+    - name: Make images from the test programs in the repository
+      shell: pwsh
+      env:
+        ESPFLASH_SKIP_UPDATE_CHECK: 'true'
+      run: |-
+        $ErrorActionPreference='Continue'
+        Expand-Archive files/espflash-${{ matrix.file }}-pc-windows-msvc.zip bin; Expand-Archive files/cargo-espflash-${{ matrix.file }}-pc-windows-msvc.zip bin
+        New-Item -ItemType Directory result | Out-Null; $log="$PWD\result\log.txt"
+        Get-Item bin\*.exe | Format-Table Name, Length
+        bin\cargo-espflash.exe espflash --version; if($LASTEXITCODE){ exit 1 }
+        $made=0
+        foreach($elf in Get-ChildItem app\espflash\tests\data -File | Where-Object { $_.Name -notmatch '\.' } | Sort-Object Name){
+          $chip=([regex]::Match($elf.Name,'^esp32[a-z0-9]*')).Value; if(-not $chip){ continue }
+          foreach($merge in $false,$true){
+            $o="result\$($elf.Name)$(if($merge){'-merged'}).bin"; $a=@('save-image','--chip',$chip); if($merge){ $a+='--merge' }
+            $text=bin\espflash.exe @a $elf.FullName $o 2>&1 | ForEach-Object { "$_" }; $code=$LASTEXITCODE
+            if(Test-Path $o){ $made++ }
+            "$($elf.Name) merge=$merge exit=$code" | Tee-Object -Append $log
+            if($code){ ($text -join "`n") -replace [regex]::Escape("$PWD"),'' | Add-Content $log }
+          }
+        }
+        "$made images"; if($made -lt 4){ exit 1 }
+        bin\espflash.exe list-ports 2>&1 | ForEach-Object { "$_" }
+        '== flash without a board'
+        bin\espflash.exe board-info --port COM99 --non-interactive 2>&1 | ForEach-Object { "$_" }; "exit $LASTEXITCODE"
+        foreach($s in 'powershell','bash'){ bin\espflash.exe completions $s | Set-Content "result\completions-$s.txt" }
+        Get-ChildItem result -Filter *.bin | Get-FileHash | ForEach-Object { "$($_.Hash)  $(Split-Path $_.Path -Leaf)" } | Tee-Object result\hashes.txt
+        exit 0
+    - name: The project's tests without a board
+      shell: bash
+      run: |-
+        rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+        cd app
+        cargo run -p xtask -- run-tests offline --chip esp32c6 --espflash ../bin/espflash.exe
+        cargo test --lib
+    - name: Inspect
+      if: matrix.arch == 'arm64'
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        foreach($f in 'espflash','cargo-espflash'){ python -m portwright inspect files/$f-aarch64-pc-windows-msvc.zip }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: result-${{ matrix.arch }}
+        path: result
+        retention-days: 5
+  compare:
+    name: Same images as x64
+    needs: use
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: result-*
+    - run: |-
+        diff -r result-x64 result-arm64
+        echo "Same: $(ls result-arm64/*.bin | wc -l) images, byte for byte"
