@@ -66,7 +66,7 @@ index 9fcd856..1670a07 100644
  If you are unsure which one to choose, start with the `web` + `win10` package on Windows 10 or newer. Use `text` if you prefer a lighter build or you have RSS Guard crashing, and use `win7` when compatibility with older Windows matters more. See more [here](features/article-display).
  ```
 diff --git a/resources/scripts/github-actions/build-windows.ps1 b/resources/scripts/github-actions/build-windows.ps1
-index f819f1b..e6a3dfc 100755
+index f819f1b..54911d7 100755
 --- a/resources/scripts/github-actions/build-windows.ps1
 +++ b/resources/scripts/github-actions/build-windows.ps1
 @@ -14,6 +14,9 @@ $devbuild_opt = if ($is_devbuild) { "ON" } else { "OFF" }
@@ -79,7 +79,7 @@ index f819f1b..e6a3dfc 100755
  # Functions.
  function Fetch-Latest-Release([string]$OrgRepo, [string]$NameRegex) {
    $releases_url = "https://api.github.com/repos/" + $OrgRepo + "/releases"
-@@ -91,23 +94,33 @@ function Test-MsvcRuntimeImports([string]$Stage, [string[]]$RuntimeFiles) {
+@@ -91,26 +94,40 @@ function Test-MsvcRuntimeImports([string]$Stage, [string[]]$RuntimeFiles) {
  # Prepare environment.
  Install-Module Pscx -Scope CurrentUser -AllowClobber -Force
  Install-Module VSSetup -Scope CurrentUser -AllowClobber -Force
@@ -122,8 +122,16 @@ index f819f1b..e6a3dfc 100755
 +  throw "Expected one release MSVC CRT directory in '$msvc_redist', found $($msvc_crt_dirs.Count)."
  }
  $msvc_crt_dir = $msvc_crt_dirs[0].FullName
- $msvc_runtime_files = @('msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
-@@ -126,21 +139,25 @@ if ($use_qt5 -eq "ON") {
+-$msvc_runtime_files = @('msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
++$msvc_runtime_files = @('msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'vcruntime140.dll')
++if (!$is_arm64) {
++  # Arm64 code does not use this one.
++  $msvc_runtime_files += 'vcruntime140_1.dll'
++}
+ Write-Host "MSVC toolset: $msvc_toolset. MSVC runtime source: $msvc_crt_dir"
+ 
+ $AllProtocols = [System.Net.SecurityProtocolType]'Tls11,Tls12'
+@@ -126,21 +143,25 @@ if ($use_qt5 -eq "ON") {
    $use_libmpv = "OFF"
    $use_qtmultimedia = "ON"
    $use_xmpp = "OFF"
@@ -152,7 +160,7 @@ index f819f1b..e6a3dfc 100755
  $is_qt_6 = $qt_version.StartsWith("6")
  $qt_arch = "win64_" + $qt_arch_base
  
-@@ -148,7 +165,8 @@ $maria_version = "11.8.8"
+@@ -148,7 +169,8 @@ $maria_version = "11.8.8"
  $maria_link = "https://archive.mariadb.org/mariadb-$maria_version/winx64-packages/mariadb-$maria_version-winx64.zip"
  $maria_output = "maria.zip"
  
@@ -162,7 +170,7 @@ index f819f1b..e6a3dfc 100755
  $cmake_version = $cmake_asset.tag_name
  $cmake_link = $cmake_asset.browser_download_url
  $cmake_output = "cmake.zip"
-@@ -158,8 +176,10 @@ $zlib_version = $zlib_asset.tag_name
+@@ -158,8 +180,10 @@ $zlib_version = $zlib_asset.tag_name
  $zlib_link = $zlib_asset.browser_download_url
  $zlib_output = "zlib.zip"
  
@@ -175,7 +183,7 @@ index f819f1b..e6a3dfc 100755
  
  Invoke-WebRequest -Uri "$cmake_link" -OutFile "$cmake_output"
  & "$7za" x "$cmake_output"
-@@ -180,13 +200,28 @@ if ($use_libmpv -eq "ON") {
+@@ -180,13 +204,28 @@ if ($use_libmpv -eq "ON") {
    Invoke-WebRequest -Uri "$ytdlp_link" -OutFile "$ytdlp_output"
  }
  
@@ -205,7 +213,7 @@ index f819f1b..e6a3dfc 100755
  # Download Qt itself.
  $qt_path = "$old_pwd\qt"
  
-@@ -195,7 +230,7 @@ python -m pip install -U pip
+@@ -195,7 +234,7 @@ python -m pip install -U pip
  python -m pip install -I git+https://github.com/miurahr/aqtinstall
  
  if ($is_qt_6) {
@@ -214,7 +222,7 @@ index f819f1b..e6a3dfc 100755
    aqt install-src -O "$qt_path" windows desktop $qt_version --archives qtbase
  }
  else {
-@@ -230,8 +265,14 @@ $qt_qmake = "$qt_path\$qt_version\$qt_arch_base\bin\qmake.exe"
+@@ -230,8 +269,14 @@ $qt_qmake = "$qt_path\$qt_version\$qt_arch_base\bin\qmake.exe"
  $env:PATH = "$qt_path\$qt_version\$qt_arch_base\bin\;" + $env:PATH
  
  # Download openssl 3.x.
@@ -231,7 +239,7 @@ index f819f1b..e6a3dfc 100755
  
  # Build dependencies.
  
-@@ -239,15 +280,17 @@ $openssl_base_path = "$qt_path\Tools\OpenSSLv3\Win_x64"
+@@ -239,15 +284,17 @@ $openssl_base_path = "$qt_path\Tools\OpenSSLv3\Win_x64"
  $maria_path = "$old_pwd\mariadb-$maria_version-winx64"
  $qt_sqldrivers_path = "$qt_path\$qt_version\Src\qtbase\src\plugins\sqldrivers"
  
@@ -257,7 +265,7 @@ index f819f1b..e6a3dfc 100755
  }
  
  # zlib
-@@ -280,8 +323,8 @@ foreach ($file in $msvc_runtime_files) {
+@@ -280,8 +327,8 @@ foreach ($file in $msvc_runtime_files) {
    $runtime = Get-Item -LiteralPath (Join-Path $msvc_crt_dir $file)
    $version = $runtime.VersionInfo
    if ($version.FileMajorPart -ne $msvc_toolset.Major -or $version.FileMinorPart -ne $msvc_toolset.Minor -or
@@ -268,7 +276,7 @@ index f819f1b..e6a3dfc 100755
    }
    Copy-Item -LiteralPath $runtime.FullName -Destination '.\app\'
    Write-Host "Staged $file $($version.FileVersion)"
-@@ -308,9 +351,11 @@ else {
+@@ -308,9 +355,11 @@ else {
  }
  
  
