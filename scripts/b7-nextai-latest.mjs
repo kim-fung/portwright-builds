@@ -9,11 +9,12 @@ const run = Object.getPrototypeOf(async () => {}).constructor('github', 'context
 // GitHub replaces spaces in file names with dots
 const sigName = basename(sig).replaceAll(' ', '.');
 
-async function release(files, failUpload = false) {
+async function release(files, { failUpload = false, draft = true } = {}) {
   let assets = Object.entries(files).map(([name, data], i) => ({ id: i + 1, name, data }));
   const calls = [];
   const check = (o) => { assert.equal(o.owner, 'nextai-translator'); assert.equal(o.repo, 'nextai-translator'); };
   const repos = {
+    getRelease: async (o) => { check(o); assert.equal(o.release_id, '42'); return { data: { id: 42, draft } }; },
     listReleaseAssets: async (o) => { check(o); assert.equal(o.release_id, '42'); return { data: assets.map(({ id, name }) => ({ id, name })) }; },
     getReleaseAsset: async (o) => { check(o); assert.equal(o.headers.accept, 'application/octet-stream'); const b = Buffer.from(assets.find((a) => a.id === o.asset_id).data); return { data: b.buffer.slice(b.byteOffset, b.byteOffset + b.length) }; },
     deleteReleaseAsset: async (o) => { check(o); calls.push('delete ' + assets.find((a) => a.id === o.asset_id).name); assets = assets.filter((a) => a.id !== o.asset_id); },
@@ -55,7 +56,24 @@ assert.deepEqual(none.calls, ['warning']);
 assert.equal(none.latest, before);
 console.log('OK: without an Arm64 signature nothing changes');
 
-const failed = await release(files, true);
+const failed = await release(files, { failUpload: true });
 assert(failed.error);
 assert.equal(failed.log.at(-1), good.latest);
 console.log('OK: a failed upload stops the job, and the log has the new file');
+
+const { 'latest.json': __, ...deleted } = files;
+const broken = await release(deleted);
+assert(broken.error);
+assert.deepEqual(broken.calls, []);
+console.log('OK: after such a failure a re-run stops with an error and changes nothing:', broken.error.message);
+
+const repaired = await release({ ...deleted, 'latest.json': failed.log.at(-1) });
+assert.ifError(repaired.error);
+assert.equal(repaired.latest, good.latest);
+console.log('OK: with the file from the log in place, a re-run works');
+
+const published = await release(files, { draft: false });
+assert.ifError(published.error);
+assert.deepEqual(published.calls, ['warning']);
+assert.equal(published.latest, before);
+console.log('OK: on a public release nothing is deleted or uploaded');

@@ -11,8 +11,11 @@ permissions:
 jobs:
   create-release:
     runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.create-release.outputs.id }}
     steps:
-    - run: echo release
+    - id: create-release
+      run: echo "id=made-in-attempt-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
   build-tauri-renderer:
     needs: create-release
     runs-on: ubuntu-latest
@@ -39,7 +42,7 @@ jobs:
     - name: Build Tauri App
       timeout-minutes: ${{ inputs.arm64 == 'limit' && 1 || 5 }}
       run: |-
-        case '${{ inputs.arm64 }}' in failed) exit 1;; limit|cancelled) sleep 280;; esac
+        case '${{ inputs.arm64 }}-${{ github.run_attempt }}' in failed-once-1|failed-[0-9]) exit 1;; limit-*|cancelled-*) sleep 280;; esac
   build-clip-extension:
     needs: create-release
     runs-on: ubuntu-latest
@@ -55,12 +58,19 @@ jobs:
     if: ${{ !cancelled() && needs.build-tauri.result == 'success' && needs.build-clip-extension.result == 'success' && needs.build-browser-extension.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
-    - run: echo released-without-arm64 > result
+    - run: |-
+        echo released-without-arm64 > result
+        echo "attempt $GITHUB_RUN_ATTEMPT, release $RELEASE_ID" | tee ids
+      env:
+        RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
     - name: add Windows Arm64 to latest.json
       if: needs.build-tauri-windows-arm64.result == 'success'
       run: echo released-with-arm64 > result
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: ${{ inputs.case }}
-        path: result
+        path: |
+          result
+          ids
+        overwrite: true
         retention-days: 1

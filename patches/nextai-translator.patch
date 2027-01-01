@@ -1,8 +1,8 @@
 diff --git a/.github/workflows/release.yaml b/.github/workflows/release.yaml
-index e92807b..1c5ce4d 100644
+index e92807b..34947e8 100644
 --- a/.github/workflows/release.yaml
 +++ b/.github/workflows/release.yaml
-@@ -193,6 +193,71 @@ jobs:
+@@ -193,6 +193,70 @@ jobs:
            tauriScript: cargo tauri
            updaterJsonPreferNsis: true
  
@@ -11,7 +11,6 @@ index e92807b..1c5ce4d 100644
 +    needs: [create-release, build-tauri-renderer]
 +    permissions:
 +      contents: write
-+      packages: write
 +    runs-on: windows-11-arm
 +    timeout-minutes: 60
 +    steps:
@@ -74,7 +73,7 @@ index e92807b..1c5ce4d 100644
    build-clip-extension:
      runs-on: ubuntu-22.04
  
-@@ -322,9 +387,43 @@ jobs:
+@@ -322,9 +386,46 @@ jobs:
      permissions:
        contents: write
      runs-on: ubuntu-22.04
@@ -92,6 +91,9 @@ index e92807b..1c5ce4d 100644
 +          retries: 3
 +          script: |
 +            const { owner, repo } = context.repo
++            const { data: release } = await github.rest.repos.getRelease({ owner, repo, release_id: process.env.release_id })
++            if (!release.draft) return core.warning('The release is already public, so latest.json stays as it is')
++
 +            const { data: assets } = await github.rest.repos.listReleaseAssets({
 +              owner, repo, release_id: process.env.release_id, per_page: 100
 +            })

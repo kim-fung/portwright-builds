@@ -1,0 +1,27 @@
+# Checks what "Re-run failed jobs" does in the changed release workflow of NextAI Translator, with stand-ins for the builds. The Arm64 build fails in the first attempt, on purpose. Publishes nothing.
+name: NextAI Translator on Windows Arm64, re-run of the Arm64 build
+'on':
+  workflow_dispatch: null
+permissions:
+  contents: read
+jobs:
+  release:
+    name: release
+    uses: ./.github/workflows/b7-nextai-translator-release.yml
+    with:
+      case: rerun
+      arm64: failed-once
+  check:
+    name: Check
+    needs: release
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: rerun
+    - run: |-
+        cat result ids
+        want=released-without-arm64; if [ "$GITHUB_RUN_ATTEMPT" = 2 ]; then want=released-with-arm64; fi
+        [ "$(cat result)" = "$want" ]
+        [ "$(cat ids)" = "attempt $GITHUB_RUN_ATTEMPT, release made-in-attempt-1" ]
