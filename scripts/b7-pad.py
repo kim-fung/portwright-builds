@@ -71,7 +71,11 @@ for hwnd in windows: user32.PostMessageW(wintypes.HWND(hwnd), 0x10, 0, 0)
 try: print('Closed the window, exit code', p.wait(30))
 except subprocess.TimeoutExpired: print('The app still runs 30 seconds after its window was closed'); p.kill()
 
+lines = log.read_text('utf-8', 'replace').splitlines() if log.exists() else []
+print('\n'.join(dict.fromkeys(l.strip()[:200] for l in lines if any(x in l for x in ('TLS', 'REST', 'SSL', 'Latest version', 'Update to')))))
+
 good = [(False, True, False)] * 3
 ok = all(results[n] == good for n in list(results)[:3]) and results['Y, not in the profile'] == [(False, False, False)] * 3
+if len(sys.argv) > 4 and not any('Latest version' in l or 'status code:  403' in l or 'status code: 403' in l for l in lines): print('The update check did not work'); ok = False
 print('PASSED' if ok else 'FAILED')
 sys.exit(not ok)

@@ -221,7 +221,7 @@ jobs:
       shell: pwsh
       run: |
         Expand-Archive (Get-Item packages/*Portable*.zip).FullName arm64
-        python pw-tools/scripts/b7-pad.py (Get-ChildItem arm64 -Recurse -Filter antimicrox.exe).FullName $env:DLL results/arm64
+        python pw-tools/scripts/b7-pad.py (Get-ChildItem arm64 -Recurse -Filter antimicrox.exe).FullName $env:DLL results/arm64 check-updates
         if ($LASTEXITCODE) { exit 1 }
     - name: Use the released x64 app on the same machine
       if: ${{ !cancelled() }}
@@ -258,7 +258,7 @@ jobs:
       shell: pwsh
       env:
         GH_TOKEN: ${{ github.token }}
-      run: ./pw-tools/scripts/b6-p-over.ps1 -Repo AntiMicroX/antimicrox -Tag 3.6.2 -Pattern '*-Windows-AMD64.exe' -New (Get-Item packages/*-Windows-ARM64.exe).FullName -Exe antimicrox.exe
+      run: ./pw-tools/scripts/b7-antimicrox-over.ps1 (Get-Item packages/*-Windows-ARM64.exe).FullName
     - uses: ./pw-tools/start-test
       with:
         path: ${{ steps.over.outputs.path }}
