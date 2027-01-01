@@ -1,0 +1,117 @@
+# Builds FastFlix for Arm64 and x64 from a pinned commit with the change in patches/, with the steps of its own build workflow, then uses it: encodes videos and reads subtitles with OCR. Publishes nothing.
+name: FastFlix on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-fastflix.yml
+permissions:
+  contents: read
+env:
+  REF: 3bdcd725434b265ac5f05b38411b140074de006e
+jobs:
+  build:
+    name: Build and use (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { arch: arm64, os: windows-11-arm, job: build-windows-arm64, zip: win_arm64, installer: installer_arm64 }
+        - { arch: x64, os: windows-2022, job: build-windows-2022, zip: win64, installer: installer }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: cdgriffith/FastFlix
+        ref: ${{ env.REF }}
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        path: pw-tools
+        persist-credentials: false
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        mv pw-tools ../pw
+        git apply --verbose ../pw/patches/fastflix.patch
+        git diff --stat
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.13'
+    - run: python -m pip install -q pyyaml pywinauto pillow "git+https://github.com/kim-fung/portwright@v0.11.0"
+    - name: Where the test tools are
+      run: echo "TEST_PYTHON=$((Get-Command python).Source)" >> $env:GITHUB_ENV
+    - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+      with:
+        activate-environment: true
+        enable-cache: false
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version: '1.24'
+        cache: false
+    - name: Is the changed lock file right
+      run: uv lock --check
+    - name: The project's own build steps
+      run: |-
+        & $env:TEST_PYTHON ../pw/scripts/b8-steps.py .github/workflows/build.yaml ${{ matrix.job }} -- 'Gather build version' 'Install go-winres (icon / manifest / version resources)' 'Install Python Dependencies' 'Build distribution and installer' 'Go vet' 'Go tests' 'Test launcher' 'Package installer and portable archive'
+    - name: Files and architectures
+      run: |-
+        Get-ChildItem dist -File | Format-Table Name, Length
+        $zip = (Get-Item dist/*_${{ matrix.zip }}.zip).FullName
+        & $env:TEST_PYTHON -m portwright inspect $zip
+        & $env:TEST_PYTHON -m portwright inspect (Get-Item dist/*_${{ matrix.installer }}.exe).FullName
+        exit 0
+    - name: The project's tests
+      env:
+        PYTEST_QT_API: pyside6
+        QT_QPA_PLATFORM: offscreen
+        GITHUB_TOKEN: ${{ github.token }}
+      run: uv run --frozen pytest tests -q
+    - name: FFmpeg download and subtitle OCR with the built app
+      run: |-
+        choco install tesseract -y --no-progress | Select-Object -Last 3
+        & $env:TEST_PYTHON ../pw/scripts/b8-fastflix-sup.py subtitle.sup 'Hello from the test' 'The second line is here' 'Goodbye and thank you'
+        $app = (Resolve-Path dist/FastFlix).Path
+        $env:QT_PLUGIN_PATH = "$app/lib/PySide6/plugins"; $env:PATH = "$app/python;$app/lib/PySide6;$env:PATH"; $env:PYTHONIOENCODING = 'utf-8'
+        & $app/python/python.exe ../pw/scripts/b8-fastflix-inside.py (Resolve-Path subtitle.sup).Path 'C:/Program Files/Tesseract-OCR/tesseract.exe' 'Hello from the test' 'The second line is here' 'Goodbye and thank you'
+    - name: The project's encode tests with that FFmpeg
+      env:
+        CI: 'false'
+        QT_QPA_PLATFORM: offscreen
+      run: |-
+        $env:PATH = (Get-ChildItem $env:APPDATA -Recurse -Filter ffmpeg.exe | Select-Object -First 1).DirectoryName + ';' + $env:PATH
+        uv run --frozen pytest tests/e2e/test_e2e_encode.py -q -rs
+    - name: Settings of a user who has accepted the terms
+      shell: bash
+      run: |-
+        mkdir -p "$APPDATA/FastFlix"
+        printf 'version: "6.3.3"\nterms_accepted: true\ndisable_version_check: true\nauto_gpu_check: false\nauto_hdr10plus_check: false\nenable_history: false\n' > "$APPDATA/FastFlix/fastflix.yaml"
+        mkdir clips; cp "tests/media/Beverly Hills Duck Pond - HDR10plus - Jessica Payne.mp4" clips/clip.mp4
+    - name: Encode a video in the window of the app
+      run: '& $env:TEST_PYTHON ../pw/scripts/b8-fastflix-use.py dist/FastFlix/FastFlix.exe clips/clip.mp4 results ${{ matrix.arch }}'
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: always()
+      with:
+        name: fastflix-use-${{ matrix.arch }}
+        path: results
+        if-no-files-found: warn
+        retention-days: 5
+    - name: Install with the installer
+      run: |-
+        $p = Start-Process (Get-Item dist/*_${{ matrix.installer }}.exe).FullName -ArgumentList '--elevated-install', '--dest', '"C:\Program Files\FastFlix"' -Wait -PassThru
+        "Exit code $($p.ExitCode)"; if ($p.ExitCode) { exit 1 }
+        & 'C:\Program Files\FastFlix\FastFlix.exe' --version; if ($LASTEXITCODE) { exit 1 }
+        & 'C:\Program Files\FastFlix\FastFlix.exe' --test; if ($LASTEXITCODE) { exit 1 }
+    - name: Keep the tools next to the app
+      if: always()
+      shell: bash
+      run: mv ../pw pw
+    - uses: ./pw/start-test
+      with:
+        path: dist/*_${{ matrix.zip }}.zip
+        main: FastFlix.exe
+        window: 'true'
+        seconds: '40'
+        expect: ${{ matrix.arch }}
+        artifact: fastflix-start-${{ matrix.arch }}
