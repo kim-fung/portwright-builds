@@ -1,0 +1,35 @@
+# Checks which Python versions actions/setup-python can install next to the one that GitHub's machines already have. Publishes nothing.
+name: Nagstamon Python versions
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-nagstamon-python.yml
+permissions:
+  contents: read
+jobs:
+  python:
+    name: ${{ matrix.version }} ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - {arch: arm64, runner: windows-11-arm, version: 3.14.3}
+        - {arch: arm64, runner: windows-11-arm, version: 3.14.4}
+        - {arch: arm64, runner: windows-11-arm, version: 3.14.10}
+        - {arch: x64, runner: windows-2022, version: 3.14.3}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+    - uses: actions/setup-python@v6
+      with:
+        python-version: ${{ matrix.version }}
+        architecture: ${{ matrix.arch }}
+    - run: python -c "import sys, platform; print(sys.version, platform.machine())"
+    - name: Installer logs
+      if: failure()
+      shell: pwsh
+      run: |-
+        Get-ChildItem $env:TEMP, $env:RUNNER_TEMP -Filter 'Python*.log' -ErrorAction Ignore | Sort-Object LastWriteTime | Select-Object FullName, Length
+        Get-ChildItem $env:TEMP -Filter 'Python*.log' | Where-Object Name -notmatch '_\d{3}_' | ForEach-Object { Get-Content $_ | Select-Object -Last 60 }
+        Get-ChildItem $env:TEMP -Filter 'Python*.log' | Where-Object Name -match '_\d{3}_' | ForEach-Object { Select-String -Path $_ -Pattern 'Return value 3|error|newer' | Select-Object -First 15 }
