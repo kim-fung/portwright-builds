@@ -9,9 +9,8 @@ for($i=0; $i -lt 30; $i++){ if((Ask '1+1') -eq '2'){ break }; Start-Sleep 1 }
 "Attached window: $(Ask 'json_encode(nvim_list_uis())')"
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h); [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint p); [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, out RECT r); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, System.UIntPtr e); public struct RECT { public int L, T, R, B; }'
-# GitHub's Arm64 machine sometimes opens a window about WSL in front of the app
-Get-CimInstance Win32_Process -Filter "Name='wsl.exe'" | ForEach-Object { $parent=Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue; "Closing $($_.CommandLine), started by $($parent.Name)" }
-Get-Process wsl,WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force
+# GitHub's Arm64 machine sometimes opens a window about WSL in front of the app. Close only that one: on x64, the runner itself is in Windows Terminal.
+if(Get-Process wsl -ErrorAction SilentlyContinue){ 'Closing the WSL window'; Get-Process wsl,WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force }
 Get-Process SearchHost,StartMenuExperienceHost -ErrorAction SilentlyContinue | Stop-Process -Force
 $rect=New-Object W.U+RECT
 for($i=0; $i -lt 10; $i++){
