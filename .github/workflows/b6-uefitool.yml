@@ -220,4 +220,6 @@ jobs:
       - run: |
           wc -l results-x64/hashes.txt results-x64/ovmf.fd.report.txt
           test "$(wc -l < results-x64/hashes.txt)" -gt 100
+          # The tools show the day they were compiled
+          grep -rlE '^UEFI(Build|Extract) [0-9.]+ \(' results-* | xargs -r sed -i -E 's/^(UEFI(Build|Extract) [0-9.]+) \([A-Z][a-z]+ +[0-9]+ [0-9]+\)/\1/'
           diff -r results-x64 results-arm64 && echo "Extracted files, reports and the changed image are the same"
