@@ -56,6 +56,12 @@ jobs:
       run: Copy-Item "$env:VCToolsRedistDir\arm64\Microsoft.VC*.CRT" $env:COMPILE_RUNTIME_DIR -Recurse
     - name: Package exe
       run: bash ./.github/scripts/windows/package_exe.sh
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ksnip-arm64-build
+        path: ksnip-*-windows-arm64.zip
+        retention-days: 5
+        if-no-files-found: error
     - name: Captures at 100% and 200%
       shell: pwsh
       run: |-
@@ -63,7 +69,7 @@ jobs:
         Add-Type -Namespace W -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern bool GetCursorInfo(byte[] i); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d);'
         function Move-Mouse($x, $y) { [W.M]::SetCursorPos($x, $y) | Out-Null; [W.M]::mouse_event(1, 1, 1, 0, [UIntPtr]::Zero); [W.M]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 200 }
         function Clear-Screen {
-          Get-Process WindowsTerminal, wsl, notepad, WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Get-Process WindowsTerminal, wsl, notepad, StartMenuExperienceHost, WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 3
         }
         function Save-Screen($file) { $b = [Drawing.Bitmap]::new(1024, 768); $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save($file); $g.Dispose(); $b.Dispose() }
@@ -173,7 +179,7 @@ jobs:
         Add-Type -Namespace W -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern bool GetCursorInfo(byte[] i); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d);'
         function Move-Mouse($x, $y) { [W.M]::SetCursorPos($x, $y) | Out-Null; [W.M]::mouse_event(1, 1, 1, 0, [UIntPtr]::Zero); [W.M]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 200 }
         function Clear-Screen {
-          Get-Process WindowsTerminal, wsl, notepad, WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Get-Process WindowsTerminal, wsl, notepad, StartMenuExperienceHost, WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 3
         }
         function Save-Screen($file) { $b = [Drawing.Bitmap]::new(1024, 768); $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save($file); $g.Dispose(); $b.Dispose() }
