@@ -1,0 +1,189 @@
+# Builds Kiorg for Arm64 and x64 from a pinned commit with the change in patches/, with the build step of its own workflow, runs its tests and previews a PDF, a picture and a video. Publishes nothing.
+name: b5-kiorg
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b5-kiorg.yml
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      ARCH: aarch64
+      EXPECT: arm64
+    steps: &build
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: houqp/kiorg
+        ref: a3ac9395c3f936b3d14bb89aab7c2dce2265c9ec
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose tools/patches/kiorg.patch
+        git diff --stat
+    - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      with:
+        toolchain: stable
+    - name: Take the build step from the changed workflow
+      shell: bash
+      run: |-
+        python -m pip install -q pyyaml
+        python - <<'EOF'
+        import os, yaml
+        job = yaml.safe_load(open('.github/workflows/ci.yml', encoding='utf-8'))['jobs']['bundle-windows']
+        print(job['strategy'])
+        assert os.environ['ARCH'] in [r['arch'] for r in job['strategy']['matrix']['include']]
+        text = next(s['run'] for s in job['steps'] if s.get('name') == 'Build release binary')
+        text = text.replace('${{ matrix.arch }}', os.environ['ARCH'])
+        assert '${{' not in text
+        print(text)
+        open('build.ps1', 'w', encoding='utf-8').write("$ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true\n" + text)
+        EOF
+    - name: Build
+      shell: pwsh
+      run: |-
+        rustc -vV
+        ./build.ps1
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect "kiorg-$env:ARCH-windows.zip"
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: kiorg-build-${{ env.EXPECT }}
+        path: kiorg-${{ env.ARCH }}-windows.zip
+        retention-days: 5
+        if-no-files-found: error
+    - name: Make a PDF, a picture and a video
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        python -m pip install -q pillow
+        New-Item -ItemType Directory C:\sample\pdf, C:\sample\picture, C:\sample\video | Out-Null
+        @'
+        from PIL import Image, ImageDraw
+        im = Image.new('RGB', (640, 480), 'white')
+        d = ImageDraw.Draw(im)
+        for i, c in enumerate(['red', 'orange', 'yellow', 'green', 'blue', 'purple']):
+            d.rectangle([i * 100 + 20, 60, i * 100 + 110, 300], fill=c)
+        d.text((40, 340), 'Preview test', fill='black', font_size=60)
+        im.save('C:/sample/picture/picture.png')
+        im.save('C:/sample/pdf/document.pdf')
+        '@ | python -
+        # FFmpeg is only used to make the video. It isn't put on PATH, so the app has to get its own.
+        Invoke-WebRequest https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip -OutFile ffmpeg.zip
+        if ((Get-FileHash ffmpeg.zip).Hash -ne 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd') { throw 'Wrong checksum' }
+        Expand-Archive ffmpeg.zip ffmpeg
+        $ffmpeg = (Get-ChildItem ffmpeg -Recurse -Filter ffmpeg.exe).FullName
+        & $ffmpeg -loglevel error -f lavfi -i testsrc=duration=5:size=640x480:rate=25 -pix_fmt yuv420p C:\sample\video\video.mp4
+        Get-ChildItem C:\sample -Recurse -File | Format-Table FullName, Length
+        Get-Command ffmpeg -ErrorAction Ignore | Format-List Source
+        @'
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        Start-Sleep $env:WAIT
+        $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $p = [Drawing.Bitmap]::new($b.Width, $b.Height); $g = [Drawing.Graphics]::FromImage($p); $g.CopyFromScreen(0, 0, 0, 0, $p.Size); $p.Save("$env:RESULTS/preview.png")
+        $app = Get-Process -Id $env:APP_PROCESS_ID
+        $app.Modules | Where-Object { $_.ModuleName -match 'pdfium' -or $_.FileName -like "$env:TEMP*" } | ForEach-Object { Write-Host 'Loaded:' $_.FileName }
+        '@ | Set-Content preview.ps1
+        "PREVIEW=$PWD\preview.ps1" >> $env:GITHUB_ENV
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      env:
+        WAIT: 15
+      with:
+        path: kiorg-${{ env.ARCH }}-windows.zip
+        main: kiorg.exe
+        window: 'true'
+        seconds: '30'
+        expect: ${{ env.EXPECT }}
+        arguments: C:\sample\pdf
+        script: . $env:PREVIEW
+        artifact: kiorg-pdf-${{ env.EXPECT }}
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      env:
+        WAIT: 10
+      with:
+        path: kiorg-${{ env.ARCH }}-windows.zip
+        main: kiorg.exe
+        window: 'true'
+        seconds: '30'
+        expect: ${{ env.EXPECT }}
+        arguments: C:\sample\picture
+        script: . $env:PREVIEW
+        artifact: kiorg-picture-${{ env.EXPECT }}
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      env:
+        WAIT: 90
+      with:
+        path: kiorg-${{ env.ARCH }}-windows.zip
+        main: kiorg.exe
+        window: 'true'
+        seconds: '30'
+        expect: ${{ env.EXPECT }}
+        arguments: C:\sample\video
+        script: . $env:PREVIEW
+        artifact: kiorg-video-${{ env.EXPECT }}
+  x64:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      ARCH: x86_64
+      EXPECT: x64
+    steps: *build
+  tests:
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: houqp/kiorg
+        ref: a3ac9395c3f936b3d14bb89aab7c2dce2265c9ec
+        persist-credentials: false
+    - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      with:
+        toolchain: stable
+    - name: Tests
+      shell: pwsh
+      run: cargo test --no-fail-fast
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: houqp/kiorg
+        ref: a3ac9395c3f936b3d14bb89aab7c2dce2265c9ec
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Compare actionlint before and after
+      run: |-
+        lint() { docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -no-color -oneline -shellcheck= -ignore 'label "windows-11-arm" is unknown' .github/workflows/ci.yml | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort; }
+        lint > before.txt || true
+        git apply --verbose tools/patches/kiorg.patch
+        lint > after.txt || true
+        cat before.txt
+        diff before.txt after.txt
