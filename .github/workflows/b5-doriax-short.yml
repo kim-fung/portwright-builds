@@ -1,0 +1,269 @@
+# Short tests for the Doriax change: decodes an MP3 with its changed library, and plays a sample game with C++ scripts in an editor that was already built. Publishes nothing.
+name: b5-doriax-short
+run-name: 'Doriax: MP3 and C++ scripts'
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b5-doriax-short.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  mp3-source:
+    name: Make an MP3
+    runs-on: ubuntu-24.04
+    steps:
+    - run: |-
+        sudo apt-get update -qq && sudo apt-get install -y -qq lame > /dev/null
+        python3 - <<'EOF'
+        import array, math, random, wave
+        random.seed(1); rate = 44100; out = array.array('h'); phase = 0.0
+        for i in range(rate * 20):
+            t = i / rate; phase += 2 * math.pi * 30 * (600 ** (t / 20)) / rate
+            left = 0.55 * math.sin(phase) + 0.25 * math.sin(2 * math.pi * 440 * t)
+            right = 0.55 * math.sin(phase * 0.5) + 0.3 * random.uniform(-1, 1) * (0.5 + 0.5 * math.sin(2 * math.pi * 3 * t))
+            out.extend((int(left * 32767), int(right * 32767)))
+        w = wave.open('test.wav', 'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(rate); w.writeframes(out.tobytes()); w.close()
+        EOF
+        lame --quiet -b 192 test.wav test.mp3; ls -l test.*
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: mp3-source
+        path: test.mp3
+        retention-days: 5
+  mp3-macos:
+    name: Decode it on macOS Arm64
+    needs: mp3-source
+    runs-on: macos-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: doriaxengine/doriax
+        ref: eec367e6e5503b001b6a8d307543d1855facc3f4
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: mp3-source
+    - name: Before the patch
+      run: |-
+        uname -m; clang++ --version | head -n 1
+        build() { clang++ -O3 -DNDEBUG -std=c++17 -I engine/libs/soloud/src/audiosource/wav tools/scripts/b5-doriax-mp3.cpp engine/libs/soloud/src/audiosource/wav/dr_impl.cpp -o "$1" && "./$1" test.mp3 "$1.raw"; }
+        build macos-before
+    - name: Apply the patch
+      shell: bash
+      run: git apply --verbose tools/patches/doriax.patch
+    - name: After the patch
+      run: |-
+        clang++ -O3 -DNDEBUG -std=c++17 -I engine/libs/soloud/src/audiosource/wav tools/scripts/b5-doriax-mp3.cpp engine/libs/soloud/src/audiosource/wav/dr_impl.cpp -o macos-after
+        ./macos-after test.mp3 macos-after.raw
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: mp3-macos
+        path: '*.raw'
+        retention-days: 5
+  mp3-windows-arm64:
+    name: Decode it on Windows arm64
+    needs: mp3-source
+    runs-on: windows-11-arm
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: doriaxengine/doriax
+        ref: eec367e6e5503b001b6a8d307543d1855facc3f4
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: mp3-source
+    - name: Apply the patch
+      shell: bash
+      run: git apply --verbose tools/patches/doriax.patch
+    - name: Decode
+      shell: pwsh
+      run: |-
+        $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+        Set-Content build.cmd "@call `"$vs\VC\Auxiliary\Build\vcvarsall.bat`" arm64 || exit /b 1`r`n@where cl`r`n@echo host %VSCMD_ARG_HOST_arm64%, target %VSCMD_ARG_TGT_arm64%`r`ncl /nologo /O2 /Ob2 /DNDEBUG /MD /EHsc /std:c++17 /I engine\libs\soloud\src\audiosource\wav tools\scripts\b5-doriax-mp3.cpp engine\libs\soloud\src\audiosource\wav\dr_impl.cpp /Fe:mp3.exe || exit /b 1"
+        cmd /c build.cmd; if ($LASTEXITCODE) { exit 1 }
+        ./mp3.exe test.mp3 windows-arm64.raw; exit $LASTEXITCODE
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: mp3-windows-arm64
+        path: windows-*.raw
+        retention-days: 5
+  mp3-windows-x64:
+    name: Decode it on Windows x64
+    needs: mp3-source
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: doriaxengine/doriax
+        ref: eec367e6e5503b001b6a8d307543d1855facc3f4
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: mp3-source
+    - name: Apply the patch
+      shell: bash
+      run: git apply --verbose tools/patches/doriax.patch
+    - name: Decode
+      shell: pwsh
+      run: |-
+        $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+        Set-Content build.cmd "@call `"$vs\VC\Auxiliary\Build\vcvarsall.bat`" x64 || exit /b 1`r`n@where cl`r`n@echo host %VSCMD_ARG_HOST_x64%, target %VSCMD_ARG_TGT_x64%`r`ncl /nologo /O2 /Ob2 /DNDEBUG /MD /EHsc /std:c++17 /I engine\libs\soloud\src\audiosource\wav tools\scripts\b5-doriax-mp3.cpp engine\libs\soloud\src\audiosource\wav\dr_impl.cpp /Fe:mp3.exe || exit /b 1"
+        cmd /c build.cmd; if ($LASTEXITCODE) { exit 1 }
+        ./mp3.exe test.mp3 windows-x64.raw; exit $LASTEXITCODE
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: mp3-windows-x64
+        path: windows-*.raw
+        retention-days: 5
+  mp3-compare:
+    name: Compare the samples
+    needs:
+    - mp3-macos
+    - mp3-windows-arm64
+    - mp3-windows-x64
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        pattern: mp3-*
+        merge-multiple: true
+    - run: |-
+        python3 - <<'EOF'
+        import array, math, sys
+        def load(name):
+            a = array.array('f'); a.frombytes(open(name + '.raw', 'rb').read()); return a
+        s = {n: load(n) for n in ('macos-before', 'macos-after', 'windows-arm64', 'windows-x64')}
+        for a, b in (('macos-before', 'macos-after'), ('windows-x64', 'windows-arm64'), ('macos-after', 'windows-arm64')):
+            x, y = s[a], s[b]; assert len(x) == len(y) > 1000000
+            d = max(abs(p - q) for p, q in zip(x, y)); n = sum(p != q for p, q in zip(x, y))
+            print('%s / %s: %d samples, %s, largest difference %.3g (%s dBFS, %.4f steps of 16 bits), peak %.3f' % (a, b, len(x), 'identical' if x.tobytes() == y.tobytes() else '%d differ' % n, d, '%.1f' % (20 * math.log10(d)) if d else '-inf', d * 32768, max(map(abs, x))))
+        sys.exit(s['macos-before'].tobytes() != s['macos-after'].tobytes())
+        EOF
+  scripts-arm64:
+    name: C++ scripts on Windows arm64
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - name: The editor of the last run, without the change for Ninja
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: gh run download 53080686395 -R kim-fung/portwright-builds -n doriax_windows_arm64 -D editor; Get-ChildItem editor | Select-Object -First 12 Name
+    - name: Put a software OpenGL next to a copy of the app
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        Invoke-WebRequest https://github.com/mmozeiko/build-mesa/releases/download/26.3.3/mesa-llvmpipe-arm64-26.3.3.7z -OutFile mesa.7z
+        if ((Get-FileHash mesa.7z).Hash -ne '90145336fa754b454938318b8f2d9f58cc121ec7f27eed25eb4da387bad26ca8') { throw 'Wrong checksum' }
+        7z x mesa.7z -omesa | Out-Null
+        Copy-Item editor gl -Recurse
+        Get-ChildItem mesa -Recurse -File -Filter *.dll | ForEach-Object { $_.Name; Copy-Item $_ gl }
+    - if: ${{ !cancelled() }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: doriaxengine/lostslime
+        ref: 0d0eeeab08739d7a0932e4f9d84fe310aa7b8188
+        persist-credentials: false
+        path: lostslime
+    - name: Play with msvc
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: ./pw-tools/scripts/b5-doriax-play.ps1 -Editor gl -Kit msvc -Arch arm64 -Name msvc
+    - name: Play with clang-before
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: ./pw-tools/scripts/b5-doriax-play.ps1 -Editor gl -Kit clang -Arch arm64 -Name clang-before
+      continue-on-error: true
+    - name: Let vcvarsall.bat use arm64, as the changed editor asks for
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -products * -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        $dir = "$vs\VC\Auxiliary\Build"; Rename-Item "$dir\vcvarsall.bat" vcvarsall-real.bat
+        Set-Content "$dir\vcvarsall.bat" '@call "%~dp0vcvarsall-real.bat" arm64'
+        cmd /c "call `"$dir\vcvarsall.bat`" x64 && where cl && set VSCMD_ARG"; exit $LASTEXITCODE
+    - name: Play with clang-fixed
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: ./pw-tools/scripts/b5-doriax-play.ps1 -Editor gl -Kit clang -Arch arm64 -Name clang-fixed
+    - name: Play with ninja-cl-fixed
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: ./pw-tools/scripts/b5-doriax-play.ps1 -Editor gl -Kit ninja-cl -Arch arm64 -Name ninja-cl-fixed
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: scripts-arm64
+        path: play-logs
+        retention-days: 5
+  scripts-x64:
+    name: C++ scripts on Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - name: The editor of the last run, without the change for Ninja
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: gh run download 53080686395 -R kim-fung/portwright-builds -n doriax_windows -D editor; Get-ChildItem editor | Select-Object -First 12 Name
+    - name: Put a software OpenGL next to a copy of the app
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        Invoke-WebRequest https://github.com/mmozeiko/build-mesa/releases/download/26.3.3/mesa-llvmpipe-x64-26.3.3.7z -OutFile mesa.7z
+        if ((Get-FileHash mesa.7z).Hash -ne '4c4480b7378bc82658dcc7c78a8e0a2cff74490f7738e06771678b3f897fae47') { throw 'Wrong checksum' }
+        7z x mesa.7z -omesa | Out-Null
+        Copy-Item editor gl -Recurse
+        Get-ChildItem mesa -Recurse -File -Filter *.dll | ForEach-Object { $_.Name; Copy-Item $_ gl }
+    - if: ${{ !cancelled() }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: doriaxengine/lostslime
+        ref: 0d0eeeab08739d7a0932e4f9d84fe310aa7b8188
+        persist-credentials: false
+        path: lostslime
+    - name: Play with msvc
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: ./pw-tools/scripts/b5-doriax-play.ps1 -Editor gl -Kit msvc -Arch x64 -Name msvc
+    - name: Play with clang
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: ./pw-tools/scripts/b5-doriax-play.ps1 -Editor gl -Kit clang -Arch x64 -Name clang
+    - name: Play with ninja-cl
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: ./pw-tools/scripts/b5-doriax-play.ps1 -Editor gl -Kit ninja-cl -Arch x64 -Name ninja-cl
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: scripts-x64
+        path: play-logs
+        retention-days: 5

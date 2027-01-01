@@ -1,0 +1,445 @@
+# Checks the release job of the Doriax change with stand-in builds and its real script: an Arm64 step at its limit, a cancelled Arm64 job (uploaded), a cancelled and a failed x64 job (not uploaded). Jobs fail or are cancelled on purpose; only "Check the results" must pass. Publishes nothing.
+name: b5-doriax-release
+run-name: 'Doriax: release with a failed or cancelled build'
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b5-doriax-release.yml
+permissions:
+  contents: read
+jobs:
+  arm-step-limit-build:
+    name: 'arm-step-limit: ${{ matrix.config.artifact }}'
+    runs-on: ${{ matrix.config.os }}
+    timeout-minutes: 120
+    continue-on-error: ${{ matrix.config.artifact == 'doriax_windows_arm64' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+        - artifact: doriax_windows
+          os: windows-latest
+        - artifact: doriax_windows_arm64
+          os: windows-11-arm
+        - artifact: doriax_windows_mingw
+          os: ubuntu-24.04
+        - artifact: doriax_linux
+          os: ubuntu-24.04
+        - artifact: doriax_macos
+          os: ubuntu-24.04
+    steps:
+    - name: Build
+      timeout-minutes: ${{ matrix.config.artifact == 'doriax_windows_arm64' && 1 || 60 }}
+      shell: bash
+      run: |-
+        if [ "${{ matrix.config.artifact == 'doriax_windows_arm64' }}" = true ]; then [ "${{ github.run_attempt }}" != 1 ] || sleep 600; fi
+        echo done
+    - name: Files
+      shell: bash
+      run: mkdir -p f p; echo x > f/doriax-editor; echo x > p/Doriax.dmg; echo x > p/Doriax-x86_64.AppImage
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: matrix.config.artifact == 'doriax_windows' || matrix.config.artifact == 'doriax_windows_arm64' || matrix.config.artifact == 'doriax_windows_mingw' || matrix.config.artifact == 'doriax_linux' || matrix.config.artifact == 'doriax_macos'
+      with:
+        name: arm-step-limit-${{ matrix.config.artifact }}
+        path: f/*
+        retention-days: 1
+        overwrite: true
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: matrix.config.artifact == 'doriax_linux'
+      with:
+        name: arm-step-limit-${{ matrix.config.artifact }}_appimage
+        path: p/Doriax-x86_64.AppImage
+        retention-days: 1
+        overwrite: true
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: matrix.config.artifact == 'doriax_linux'
+      with:
+        name: arm-step-limit-${{ matrix.config.artifact }}_zsync
+        path: p/Doriax-x86_64.AppImage
+        retention-days: 1
+        overwrite: true
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: matrix.config.artifact == 'doriax_macos'
+      with:
+        name: arm-step-limit-${{ matrix.config.artifact }}_dmg
+        path: p/Doriax.dmg
+        retention-days: 1
+        overwrite: true
+  arm-step-limit-release:
+    name: 'arm-step-limit: release'
+    needs: arm-step-limit-build
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (needs.arm-step-limit-build.result == 'success' || needs.arm-step-limit-build.result == 'cancelled') }}
+    runs-on: ubuntu-24.04
+    outputs:
+      uploaded: ${{ steps.up.outputs.uploaded }}
+    steps:
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        path: artifacts
+        pattern: arm-step-limit-*
+    - name: Names as in the release, and a gh that only lists the files
+      run: |-
+        cd artifacts; for d in arm-step-limit-*; do mv "$d" "${d#arm-step-limit-}"; done; ls
+        mkdir "$RUNNER_TEMP/bin"; printf '#!/bin/sh\necho "would run: gh $*"; echo uploaded=yes >> "$GITHUB_OUTPUT"\n' > "$RUNNER_TEMP/bin/gh"; chmod +x "$RUNNER_TEMP/bin/gh"; echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - name: Upload release assets
+      id: up
+      env:
+        VERSION: v0.0
+      run: |
+        set -euo pipefail
+        mkdir release
+
+        # The artifacts came through an Actions zip, which dropped the
+        # executable bit the release archives ship with.
+        chmod +x artifacts/doriax_linux/doriax-editor
+        chmod +x artifacts/doriax_macos/doriax-editor
+
+        # A tree of binaries still needs an archive.
+        (cd artifacts/doriax_windows && zip -qr "$GITHUB_WORKSPACE/release/Doriax-${VERSION}-windows-x64.zip" .)
+        if [ -d artifacts/doriax_windows_arm64 ]; then
+          (cd artifacts/doriax_windows_arm64 && zip -qr "$GITHUB_WORKSPACE/release/Doriax-${VERSION}-windows-arm64.zip" .)
+        fi
+        (cd artifacts/doriax_linux && zip -qr "$GITHUB_WORKSPACE/release/Doriax-${VERSION}-linux-x86_64.zip" .)
+        (cd artifacts/doriax_macos && zip -qr "$GITHUB_WORKSPACE/release/Doriax-${VERSION}-macos-universal.zip" .)
+
+        # The .zsync names the AppImage it belongs to, so the pair keeps the
+        # filenames it was built with.
+        cp artifacts/doriax_linux_appimage/* release/
+        cp artifacts/doriax_linux_zsync/* release/
+        cp artifacts/doriax_macos_dmg/Doriax.dmg "release/Doriax-${VERSION}-macos-universal.dmg"
+        ls -la release
+        # --clobber so re-running the workflow on a release replaces the assets.
+        gh release upload "$VERSION" release/* --clobber --repo "$GITHUB_REPOSITORY"
+  arm-cancelled-build:
+    name: 'arm-cancelled: ${{ matrix.config.artifact }}'
+    runs-on: ${{ matrix.config.os }}
+    timeout-minutes: ${{ matrix.config.artifact == 'doriax_windows_arm64' && github.run_attempt == 1 && 1 || 120 }}
+    continue-on-error: ${{ matrix.config.artifact == 'doriax_windows_arm64' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+        - artifact: doriax_windows
+          os: windows-latest
+        - artifact: doriax_windows_arm64
+          os: windows-11-arm
+        - artifact: doriax_windows_mingw
+          os: ubuntu-24.04
+        - artifact: doriax_linux
+          os: ubuntu-24.04
+        - artifact: doriax_macos
+          os: ubuntu-24.04
+    steps:
+    - name: Build
+      timeout-minutes: ${{ matrix.config.artifact == 'doriax_windows_arm64' && 90 || 120 }}
+      shell: bash
+      run: |-
+        if [ "${{ matrix.config.artifact == 'doriax_windows_arm64' }}" = true ]; then [ "${{ github.run_attempt }}" != 1 ] || sleep 600; fi
+        echo done
+    - name: Files
+      shell: bash
+      run: mkdir -p f p; echo x > f/doriax-editor; echo x > p/Doriax.dmg; echo x > p/Doriax-x86_64.AppImage
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: matrix.config.artifact == 'doriax_windows' || matrix.config.artifact == 'doriax_windows_arm64' || matrix.config.artifact == 'doriax_windows_mingw' || matrix.config.artifact == 'doriax_linux' || matrix.config.artifact == 'doriax_macos'
+      with:
+        name: arm-cancelled-${{ matrix.config.artifact }}
+        path: f/*
+        retention-days: 1
+        overwrite: true
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: matrix.config.artifact == 'doriax_linux'
+      with:
+        name: arm-cancelled-${{ matrix.config.artifact }}_appimage
+        path: p/Doriax-x86_64.AppImage
+        retention-days: 1
+        overwrite: true
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: matrix.config.artifact == 'doriax_linux'
+      with:
+        name: arm-cancelled-${{ matrix.config.artifact }}_zsync
+        path: p/Doriax-x86_64.AppImage
+        retention-days: 1
+        overwrite: true
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: matrix.config.artifact == 'doriax_macos'
+      with:
+        name: arm-cancelled-${{ matrix.config.artifact }}_dmg
+        path: p/Doriax.dmg
+        retention-days: 1
+        overwrite: true
+  arm-cancelled-release:
+    name: 'arm-cancelled: release'
+    needs: arm-cancelled-build
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (needs.arm-cancelled-build.result == 'success' || needs.arm-cancelled-build.result == 'cancelled') }}
+    runs-on: ubuntu-24.04
+    outputs:
+      uploaded: ${{ steps.up.outputs.uploaded }}
+    steps:
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        path: artifacts
+        pattern: arm-cancelled-*
+    - name: Names as in the release, and a gh that only lists the files
+      run: |-
+        cd artifacts; for d in arm-cancelled-*; do mv "$d" "${d#arm-cancelled-}"; done; ls
+        mkdir "$RUNNER_TEMP/bin"; printf '#!/bin/sh\necho "would run: gh $*"; echo uploaded=yes >> "$GITHUB_OUTPUT"\n' > "$RUNNER_TEMP/bin/gh"; chmod +x "$RUNNER_TEMP/bin/gh"; echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - name: Upload release assets
+      id: up
+      env:
+        VERSION: v0.0
+      run: |
+        set -euo pipefail
+        mkdir release
+
+        # The artifacts came through an Actions zip, which dropped the
+        # executable bit the release archives ship with.
+        chmod +x artifacts/doriax_linux/doriax-editor
+        chmod +x artifacts/doriax_macos/doriax-editor
+
+        # A tree of binaries still needs an archive.
+        (cd artifacts/doriax_windows && zip -qr "$GITHUB_WORKSPACE/release/Doriax-${VERSION}-windows-x64.zip" .)
+        if [ -d artifacts/doriax_windows_arm64 ]; then
+          (cd artifacts/doriax_windows_arm64 && zip -qr "$GITHUB_WORKSPACE/release/Doriax-${VERSION}-windows-arm64.zip" .)
+        fi
+        (cd artifacts/doriax_linux && zip -qr "$GITHUB_WORKSPACE/release/Doriax-${VERSION}-linux-x86_64.zip" .)
+        (cd artifacts/doriax_macos && zip -qr "$GITHUB_WORKSPACE/release/Doriax-${VERSION}-macos-universal.zip" .)
+
+        # The .zsync names the AppImage it belongs to, so the pair keeps the
+        # filenames it was built with.
+        cp artifacts/doriax_linux_appimage/* release/
+        cp artifacts/doriax_linux_zsync/* release/
+        cp artifacts/doriax_macos_dmg/Doriax.dmg "release/Doriax-${VERSION}-macos-universal.dmg"
+        ls -la release
+        # --clobber so re-running the workflow on a release replaces the assets.
+        gh release upload "$VERSION" release/* --clobber --repo "$GITHUB_REPOSITORY"
+  x64-cancelled-build:
+    name: 'x64-cancelled: ${{ matrix.config.artifact }}'
+    runs-on: ${{ matrix.config.os }}
+    timeout-minutes: ${{ matrix.config.artifact == 'doriax_windows' && github.run_attempt == 1 && 1 || 120 }}
+    continue-on-error: ${{ matrix.config.artifact == 'doriax_windows_arm64' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+        - artifact: doriax_windows
+          os: windows-latest
+        - artifact: doriax_windows_arm64
+          os: windows-11-arm
+        - artifact: doriax_windows_mingw
+          os: ubuntu-24.04
+        - artifact: doriax_linux
+          os: ubuntu-24.04
+        - artifact: doriax_macos
+          os: ubuntu-24.04
+    steps:
+    - name: Build
+      timeout-minutes: ${{ matrix.config.artifact == 'doriax_windows_arm64' && 90 || 120 }}
+      shell: bash
+      run: |-
+        if [ "${{ matrix.config.artifact == 'doriax_windows' }}" = true ]; then [ "${{ github.run_attempt }}" != 1 ] || sleep 600; fi
+        echo done
+    - name: Files
+      shell: bash
+      run: mkdir -p f p; echo x > f/doriax-editor; echo x > p/Doriax.dmg; echo x > p/Doriax-x86_64.AppImage
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: matrix.config.artifact == 'doriax_windows' || matrix.config.artifact == 'doriax_windows_arm64' || matrix.config.artifact == 'doriax_windows_mingw' || matrix.config.artifact == 'doriax_linux' || matrix.config.artifact == 'doriax_macos'
+      with:
+        name: x64-cancelled-${{ matrix.config.artifact }}
+        path: f/*
+        retention-days: 1
+        overwrite: true
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: matrix.config.artifact == 'doriax_linux'
+      with:
+        name: x64-cancelled-${{ matrix.config.artifact }}_appimage
+        path: p/Doriax-x86_64.AppImage
+        retention-days: 1
+        overwrite: true
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: matrix.config.artifact == 'doriax_linux'
+      with:
+        name: x64-cancelled-${{ matrix.config.artifact }}_zsync
+        path: p/Doriax-x86_64.AppImage
+        retention-days: 1
+        overwrite: true
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: matrix.config.artifact == 'doriax_macos'
+      with:
+        name: x64-cancelled-${{ matrix.config.artifact }}_dmg
+        path: p/Doriax.dmg
+        retention-days: 1
+        overwrite: true
+  x64-cancelled-release:
+    name: 'x64-cancelled: release'
+    needs: x64-cancelled-build
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (needs.x64-cancelled-build.result == 'success' || needs.x64-cancelled-build.result == 'cancelled') }}
+    runs-on: ubuntu-24.04
+    outputs:
+      uploaded: ${{ steps.up.outputs.uploaded }}
+    steps:
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        path: artifacts
+        pattern: x64-cancelled-*
+    - name: Names as in the release, and a gh that only lists the files
+      run: |-
+        cd artifacts; for d in x64-cancelled-*; do mv "$d" "${d#x64-cancelled-}"; done; ls
+        mkdir "$RUNNER_TEMP/bin"; printf '#!/bin/sh\necho "would run: gh $*"; echo uploaded=yes >> "$GITHUB_OUTPUT"\n' > "$RUNNER_TEMP/bin/gh"; chmod +x "$RUNNER_TEMP/bin/gh"; echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - name: Upload release assets
+      id: up
+      env:
+        VERSION: v0.0
+      run: |
+        set -euo pipefail
+        mkdir release
+
+        # The artifacts came through an Actions zip, which dropped the
+        # executable bit the release archives ship with.
+        chmod +x artifacts/doriax_linux/doriax-editor
+        chmod +x artifacts/doriax_macos/doriax-editor
+
+        # A tree of binaries still needs an archive.
+        (cd artifacts/doriax_windows && zip -qr "$GITHUB_WORKSPACE/release/Doriax-${VERSION}-windows-x64.zip" .)
+        if [ -d artifacts/doriax_windows_arm64 ]; then
+          (cd artifacts/doriax_windows_arm64 && zip -qr "$GITHUB_WORKSPACE/release/Doriax-${VERSION}-windows-arm64.zip" .)
+        fi
+        (cd artifacts/doriax_linux && zip -qr "$GITHUB_WORKSPACE/release/Doriax-${VERSION}-linux-x86_64.zip" .)
+        (cd artifacts/doriax_macos && zip -qr "$GITHUB_WORKSPACE/release/Doriax-${VERSION}-macos-universal.zip" .)
+
+        # The .zsync names the AppImage it belongs to, so the pair keeps the
+        # filenames it was built with.
+        cp artifacts/doriax_linux_appimage/* release/
+        cp artifacts/doriax_linux_zsync/* release/
+        cp artifacts/doriax_macos_dmg/Doriax.dmg "release/Doriax-${VERSION}-macos-universal.dmg"
+        ls -la release
+        # --clobber so re-running the workflow on a release replaces the assets.
+        gh release upload "$VERSION" release/* --clobber --repo "$GITHUB_REPOSITORY"
+  x64-failed-build:
+    name: 'x64-failed: ${{ matrix.config.artifact }}'
+    runs-on: ${{ matrix.config.os }}
+    timeout-minutes: 120
+    continue-on-error: ${{ matrix.config.artifact == 'doriax_windows_arm64' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+        - artifact: doriax_windows
+          os: windows-latest
+        - artifact: doriax_windows_arm64
+          os: windows-11-arm
+        - artifact: doriax_windows_mingw
+          os: ubuntu-24.04
+        - artifact: doriax_linux
+          os: ubuntu-24.04
+        - artifact: doriax_macos
+          os: ubuntu-24.04
+    steps:
+    - name: Build
+      timeout-minutes: ${{ matrix.config.artifact == 'doriax_windows_arm64' && 90 || 120 }}
+      shell: bash
+      run: |-
+        if [ "${{ matrix.config.artifact == 'doriax_windows' }}" = true ]; then exit 1; fi
+        echo done
+    - name: Files
+      shell: bash
+      run: mkdir -p f p; echo x > f/doriax-editor; echo x > p/Doriax.dmg; echo x > p/Doriax-x86_64.AppImage
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: matrix.config.artifact == 'doriax_windows' || matrix.config.artifact == 'doriax_windows_arm64' || matrix.config.artifact == 'doriax_windows_mingw' || matrix.config.artifact == 'doriax_linux' || matrix.config.artifact == 'doriax_macos'
+      with:
+        name: x64-failed-${{ matrix.config.artifact }}
+        path: f/*
+        retention-days: 1
+        overwrite: true
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: matrix.config.artifact == 'doriax_linux'
+      with:
+        name: x64-failed-${{ matrix.config.artifact }}_appimage
+        path: p/Doriax-x86_64.AppImage
+        retention-days: 1
+        overwrite: true
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: matrix.config.artifact == 'doriax_linux'
+      with:
+        name: x64-failed-${{ matrix.config.artifact }}_zsync
+        path: p/Doriax-x86_64.AppImage
+        retention-days: 1
+        overwrite: true
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: matrix.config.artifact == 'doriax_macos'
+      with:
+        name: x64-failed-${{ matrix.config.artifact }}_dmg
+        path: p/Doriax.dmg
+        retention-days: 1
+        overwrite: true
+  x64-failed-release:
+    name: 'x64-failed: release'
+    needs: x64-failed-build
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (needs.x64-failed-build.result == 'success' || needs.x64-failed-build.result == 'cancelled') }}
+    runs-on: ubuntu-24.04
+    outputs:
+      uploaded: ${{ steps.up.outputs.uploaded }}
+    steps:
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        path: artifacts
+        pattern: x64-failed-*
+    - name: Names as in the release, and a gh that only lists the files
+      run: |-
+        cd artifacts; for d in x64-failed-*; do mv "$d" "${d#x64-failed-}"; done; ls
+        mkdir "$RUNNER_TEMP/bin"; printf '#!/bin/sh\necho "would run: gh $*"; echo uploaded=yes >> "$GITHUB_OUTPUT"\n' > "$RUNNER_TEMP/bin/gh"; chmod +x "$RUNNER_TEMP/bin/gh"; echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - name: Upload release assets
+      id: up
+      env:
+        VERSION: v0.0
+      run: |
+        set -euo pipefail
+        mkdir release
+
+        # The artifacts came through an Actions zip, which dropped the
+        # executable bit the release archives ship with.
+        chmod +x artifacts/doriax_linux/doriax-editor
+        chmod +x artifacts/doriax_macos/doriax-editor
+
+        # A tree of binaries still needs an archive.
+        (cd artifacts/doriax_windows && zip -qr "$GITHUB_WORKSPACE/release/Doriax-${VERSION}-windows-x64.zip" .)
+        if [ -d artifacts/doriax_windows_arm64 ]; then
+          (cd artifacts/doriax_windows_arm64 && zip -qr "$GITHUB_WORKSPACE/release/Doriax-${VERSION}-windows-arm64.zip" .)
+        fi
+        (cd artifacts/doriax_linux && zip -qr "$GITHUB_WORKSPACE/release/Doriax-${VERSION}-linux-x86_64.zip" .)
+        (cd artifacts/doriax_macos && zip -qr "$GITHUB_WORKSPACE/release/Doriax-${VERSION}-macos-universal.zip" .)
+
+        # The .zsync names the AppImage it belongs to, so the pair keeps the
+        # filenames it was built with.
+        cp artifacts/doriax_linux_appimage/* release/
+        cp artifacts/doriax_linux_zsync/* release/
+        cp artifacts/doriax_macos_dmg/Doriax.dmg "release/Doriax-${VERSION}-macos-universal.dmg"
+        ls -la release
+        # --clobber so re-running the workflow on a release replaces the assets.
+        gh release upload "$VERSION" release/* --clobber --repo "$GITHUB_REPOSITORY"
+  check:
+    name: Check the results
+    if: always()
+    needs:
+    - arm-step-limit-release
+    - arm-cancelled-release
+    - x64-cancelled-release
+    - x64-failed-release
+    runs-on: ubuntu-24.04
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        WANT: |-
+          arm-step-limit-release success yes
+          arm-cancelled-release success yes
+          x64-cancelled-release failure no
+          x64-failed-release skipped no
+      run: |-
+        python3 - <<'EOF'
+        import json, os, sys
+        needs = json.loads(os.environ['NEEDS']); bad = 0
+        for line in os.environ['WANT'].splitlines():
+            job, result, up = line.split(); got = needs[job]['result'], needs[job]['outputs'].get('uploaded') or 'no'
+            bad |= got != (result, up); print('OK    ' if got == (result, up) else 'WRONG ', job, 'result %s, uploaded: %s' % got)
+        sys.exit(bad)
+        EOF

@@ -1,5 +1,5 @@
 diff --git a/.github/workflows/cmake.yml b/.github/workflows/cmake.yml
-index a26a6bbb7..5b735409b 100644
+index a26a6bbb7..c382e445e 100644
 --- a/.github/workflows/cmake.yml
 +++ b/.github/workflows/cmake.yml
 @@ -29,6 +29,8 @@ jobs:
@@ -26,7 +26,15 @@ index a26a6bbb7..5b735409b 100644
          - {
              name: "Windows Latest MinGW (UCRT64)",
              os: windows-latest,
-@@ -258,6 +268,14 @@ jobs:
+@@ -194,6 +204,7 @@ jobs:
+             -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
+ 
+       - name: Build
++        timeout-minutes: ${{ matrix.config.artifact == 'doriax_windows_arm64' && 90 || 120 }}
+         env:
+           CC: ${{ matrix.config.cc }}
+           CXX: ${{ matrix.config.cxx }}
+@@ -258,6 +269,14 @@ jobs:
            cp signed/* instdir/bin/
            ls -la instdir/bin
  
@@ -41,7 +49,7 @@ index a26a6bbb7..5b735409b 100644
        - name: Package the Linux build
          if: startsWith(matrix.config.os, 'ubuntu')
          shell: bash
-@@ -457,6 +475,8 @@ jobs:
+@@ -457,6 +476,8 @@ jobs:
        - name: Set up the MSVC environment
          if: matrix.config.cc == 'cl' && github.event_name != 'release'
          uses: ilammy/msvc-dev-cmd@v1
@@ -50,7 +58,17 @@ index a26a6bbb7..5b735409b 100644
  
        # A new project has to configure and build with the preset the editor writes
        - name: Check the IDE preset
-@@ -507,6 +527,9 @@ jobs:
+@@ -480,7 +501,8 @@ jobs:
+   # while SIGN_WINDOWS is off neither of them is signed.
+   release:
+     name: Attach binaries to the release
+-    if: github.event_name == 'release'
++    # Also after a cancelled build: if a package other than Arm64 is missing, the script stops before the upload
++    if: ${{ !cancelled() && github.event_name == 'release' && (needs.build.result == 'success' || needs.build.result == 'cancelled') }}
+     needs: build
+     runs-on: ubuntu-latest
+     timeout-minutes: 20
+@@ -507,6 +529,9 @@ jobs:
  
            # A tree of binaries still needs an archive.
            (cd artifacts/doriax_windows && zip -qr "$GITHUB_WORKSPACE/release/Doriax-${VERSION}-windows-x64.zip" .)
@@ -72,6 +90,38 @@ index 3b0a28119..fe621894c 100644
          # Sources are UTF-8 without a BOM
          add_compile_options(/utf-8)
          if(DORIAX_SHARED)
+diff --git a/editor/Generator.cpp b/editor/Generator.cpp
+index 6b9bfb2a2..310ce7782 100644
+--- a/editor/Generator.cpp
++++ b/editor/Generator.cpp
+@@ -1448,7 +1448,11 @@ static void writeCMakePresets(const fs::path& projectPath, const std::string& in
+ #ifdef _WIN32
+         // Visual Studio sets up MSVC for a Ninja preset from it
+         if (build.generator == "Ninja") {
++#ifdef _M_ARM64
++            configure["architecture"] = {{"value", "arm64"}, {"strategy", "external"}};
++#else
+             configure["architecture"] = {{"value", "x64"}, {"strategy", "external"}};
++#endif
+         }
+ #endif
+     }
+diff --git a/editor/util/CommandRunner.cpp b/editor/util/CommandRunner.cpp
+index c8b25f379..01738891f 100644
+--- a/editor/util/CommandRunner.cpp
++++ b/editor/util/CommandRunner.cpp
+@@ -235,7 +235,11 @@ std::string editor::CommandRunner::msvcEnvPrefix(const std::string& generator) {
+             // it prints "[ERROR:...]" diagnostics that are essential for
+             // troubleshooting missing '*.lib' link failures. The banner is a
+             // few harmless lines on success.
++#ifdef _M_ARM64
++            return "call \"" + vcvars + "\" arm64 && ";
++#else
+             return "call \"" + vcvars + "\" x64 && ";
++#endif
+         }
+         Out::warning("Could not locate the Visual Studio environment (vcvarsall.bat). If linking fails with missing '*.lib' files, run the editor from a Developer Command Prompt or install the Windows SDK with Visual Studio.");
+     }
 diff --git a/engine/libs/soloud/src/audiosource/wav/dr_mp3.h b/engine/libs/soloud/src/audiosource/wav/dr_mp3.h
 index 7d752d072..b68f59c79 100644
 --- a/engine/libs/soloud/src/audiosource/wav/dr_mp3.h
