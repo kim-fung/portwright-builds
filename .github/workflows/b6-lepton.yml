@@ -144,21 +144,15 @@ jobs:
       run: |-
         '{"enterprise":{"enable":true,"host":"http://localhost:3999","avatarUrl":""}}' | Set-Content "$HOME/.leptonrc"
         if ('${{ matrix.file }}' -like '*.7z') { 7z x "-obuild/app" (Get-Item 'build/${{ matrix.file }}').FullName; if ($LASTEXITCODE) { exit 1 } }
-    - name: Install the released x64 version first
+    - name: Install the released x64 version, then Arm64 over it
+      id: over
       if: matrix.over
       env:
         GH_TOKEN: ${{ github.token }}
-      run: |-
-        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
-        gh release download -R hackjutsu/Lepton -p 'Lepton-*-win-x64.exe' -D old
-        $f = (Get-Item old/*.exe).FullName; "Installing $f"
-        Start-Process $f /S -Wait
-        $app = Get-ChildItem "$env:LOCALAPPDATA\Programs", $env:ProgramFiles -Recurse -Filter Lepton.exe -ErrorAction Ignore
-        if (-not $app) { throw 'The x64 version was not installed' }
-        $app | ForEach-Object { "$($_.FullName) $($_.VersionInfo.ProductVersion) $($_.Length)" }
+      run: ./pw/scripts/b6-p-over.ps1 -Repo hackjutsu/Lepton -Tag '' -Pattern 'Lepton-*-win-x64.exe' -New 'build/${{ matrix.file }}' -Exe 'Lepton.exe'
     - uses: ./pw/start-test
       with:
-        path: ${{ endsWith(matrix.file, '.7z') && 'build/app' || format('build/{0}', matrix.file) }}
+        path: ${{ steps.over.outputs.path || endsWith(matrix.file, '.7z') && 'build/app' || format('build/{0}', matrix.file) }}
         main: Lepton.exe
         expect: ${{ matrix.arch }}
         seconds: '20'

@@ -23,6 +23,7 @@ jobs:
         shell: bash
     env:
       RELEASE_TAG: v3.6.1
+      STEP_SHELL: bash
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -138,21 +139,15 @@ jobs:
       run: |-
         $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
         New-Item $key -Force | Out-Null; Set-ItemProperty $key '*' $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
-    - name: Install the released x64 version first
+    - name: Install the released x64 version, then Arm64 over it
+      id: over
       if: matrix.over
       env:
         GH_TOKEN: ${{ github.token }}
-      run: |-
-        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
-        gh release download v3.6.0 -R ahpxex/Aictionary -p '*_windows_x86_64.msi' -D old
-        $f = (Get-Item old/*.msi).FullName; "Installing $f"
-        Start-Process msiexec "/i `"$f`" /qn" -Wait
-        $app = Get-ChildItem $env:LOCALAPPDATA, $env:ProgramFiles -Recurse -Filter aictionary*.exe -ErrorAction Ignore
-        if (-not $app) { throw 'The x64 version was not installed' }
-        $app | ForEach-Object { "$($_.FullName) $($_.VersionInfo.ProductVersion) $($_.Length)" }
+      run: ./pw/scripts/b6-p-over.ps1 -Repo ahpxex/Aictionary -Tag 'v3.6.0' -Pattern '*_windows_x86_64.msi' -New 'build/${{ matrix.file }}' -Exe 'aictionary*.exe'
     - uses: ./pw/start-test
       with:
-        path: build/${{ matrix.file }}
+        path: ${{ steps.over.outputs.path || format('build/{0}', matrix.file) }}
         expect: ${{ matrix.arch }}
         seconds: '20'
         script: |-

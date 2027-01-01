@@ -26,8 +26,8 @@ jobs:
       run: git apply --verbose pw/patches/colamd.patch
     - uses: actions/setup-node@v4
       with:
-        node-version: 20
-    - run: npm install
+        node-version: 22
+    - run: npm ci
     - run: npm run check:ci
   build:
     name: Build
@@ -149,21 +149,15 @@ jobs:
 
         The last line.
         EOF
-    - name: Install the released x64 version first
+    - name: Install the released x64 version, then Arm64 over it
+      id: over
       if: matrix.over
       env:
         GH_TOKEN: ${{ github.token }}
-      run: |-
-        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
-        gh release download v2.8.5 -R marswaveai/ColaMD -p 'ColaMD-Setup-2.8.5.exe' -D old
-        $f = (Get-Item old/*.exe).FullName; "Installing $f"
-        Start-Process $f /S -Wait
-        $app = Get-ChildItem "$env:LOCALAPPDATA\Programs", $env:ProgramFiles -Recurse -Filter ColaMD.exe -ErrorAction Ignore
-        if (-not $app) { throw 'The x64 version was not installed' }
-        $app | ForEach-Object { "$($_.FullName) $($_.VersionInfo.ProductVersion) $($_.Length)" }
+      run: ./pw/scripts/b6-p-over.ps1 -Repo marswaveai/ColaMD -Tag 'v2.8.5' -Pattern 'ColaMD-Setup-2.8.5.exe' -New 'build/${{ matrix.file }}' -Exe 'ColaMD.exe'
     - uses: ./pw/start-test
       with:
-        path: build/${{ matrix.file }}
+        path: ${{ steps.over.outputs.path || format('build/{0}', matrix.file) }}
         main: ColaMD.exe
         expect: ${{ matrix.arch }}
         seconds: '20'

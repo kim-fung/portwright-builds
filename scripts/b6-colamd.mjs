@@ -3,7 +3,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { connect, until, wait } from './b6-p-page.mjs';
 
 const file = process.argv[2];
-const page = await connect();
+// On its first start the app also opens its changelog in a second window.
+const page = await connect((t) => t.title.includes('note.md'));
 try {
   console.log('Agent:', await page.js('navigator.userAgent'));
   await until('the text of the file', async () => (await page.text()).includes('Hello from the test file'));
