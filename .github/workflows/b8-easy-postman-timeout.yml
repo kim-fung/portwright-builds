@@ -1,0 +1,306 @@
+# Stand-in jobs with the real conditions of EasyPostman's release workflow. The Arm64 job fails in one half and reaches its time limit in the other. Every later job has to run anyway. This run is red on purpose. Publishes nothing.
+name: 'EasyPostman on Windows Arm64: release conditions'
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-easy-postman-timeout.yml
+permissions:
+  contents: read
+jobs:
+  failed-get-version:
+    name: 'failed: get-version'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo built
+  failed-build-windows-portable:
+    name: 'failed: build-windows-portable'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo built
+  failed-build-windows-arm64-portable:
+    name: 'failed: build-windows-arm64-portable'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+    - name: The Arm64 build fails
+      run: exit 1
+  failed-build-windows-exe:
+    name: 'failed: build-windows-exe'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo built
+  failed-build-macos-intel:
+    name: 'failed: build-macos-intel'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo built
+  failed-build-macos-arm:
+    name: 'failed: build-macos-arm'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo built
+  failed-build-jar:
+    name: 'failed: build-jar'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo built
+  failed-build-ubuntu-amd64:
+    name: 'failed: build-ubuntu-amd64'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo built
+  failed-build-ubuntu-arm64:
+    name: 'failed: build-ubuntu-arm64'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo built
+  failed-build-rpm-amd64:
+    name: 'failed: build-rpm-amd64'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo built
+  failed-build-rpm-arm64:
+    name: 'failed: build-rpm-arm64'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo built
+  failed-upload-to-github-release:
+    name: 'failed: upload-to-github-release'
+    if: always() && (github.event_name == 'x' || true) && github.event_name != 'x'
+    needs:
+    - failed-build-windows-portable
+    - failed-build-windows-arm64-portable
+    - failed-build-windows-exe
+    - failed-build-macos-intel
+    - failed-build-macos-arm
+    - failed-build-jar
+    - failed-build-ubuntu-amd64
+    - failed-build-ubuntu-arm64
+    - failed-build-rpm-amd64
+    - failed-build-rpm-arm64
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo reached
+  failed-check-any-build-success:
+    name: 'failed: check-any-build-success'
+    if: (github.event_name == 'x' || true) && github.event_name != 'x' && always()
+    needs:
+    - failed-build-jar
+    - failed-build-windows-portable
+    - failed-build-windows-exe
+    - failed-build-macos-arm
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo reached
+    outputs:
+      should_create_release: 'true'
+  failed-verify-gitee-assets:
+    name: 'failed: verify-gitee-assets'
+    if: '!cancelled() && github.event_name != ''x'' && needs.failed-upload-to-github-release.result == ''success'' && needs.failed-check-any-build-success.outputs.should_create_release == ''true'''
+    needs:
+    - failed-get-version
+    - failed-check-any-build-success
+    - failed-upload-to-github-release
+    - failed-build-jar
+    - failed-build-windows-portable
+    - failed-build-windows-exe
+    - failed-build-macos-arm
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo reached
+    outputs:
+      jar: a.jar
+      windows_exe: a.exe
+  failed-create-gitee-release:
+    name: 'failed: create-gitee-release'
+    if: '!cancelled() && github.event_name != ''x'' && needs.failed-get-version.result == ''success'' && needs.failed-check-any-build-success.outputs.should_create_release == ''true'' && needs.failed-verify-gitee-assets.result == ''success'''
+    needs:
+    - failed-get-version
+    - failed-check-any-build-success
+    - failed-verify-gitee-assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo reached
+  failed-sync-jar-to-gitee:
+    name: 'failed: sync-jar-to-gitee'
+    if: '!cancelled() && needs.failed-create-gitee-release.result == ''success'' && needs.failed-verify-gitee-assets.result == ''success'' && needs.failed-verify-gitee-assets.outputs.jar != '''''
+    needs:
+    - failed-create-gitee-release
+    - failed-verify-gitee-assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo reached
+  failed-sync-windows-exe-to-gitee:
+    name: 'failed: sync-windows-exe-to-gitee'
+    if: '!cancelled() && needs.failed-create-gitee-release.result == ''success'' && needs.failed-verify-gitee-assets.result == ''success'' && needs.failed-verify-gitee-assets.outputs.windows_exe != '''''
+    needs:
+    - failed-create-gitee-release
+    - failed-verify-gitee-assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo reached
+  timeout-get-version:
+    name: 'timeout: get-version'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo built
+  timeout-build-windows-portable:
+    name: 'timeout: build-windows-portable'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo built
+  timeout-build-windows-arm64-portable:
+    name: 'timeout: build-windows-arm64-portable'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+    - name: The Arm64 build reaches the time limit of its job
+      run: sleep 600
+  timeout-build-windows-exe:
+    name: 'timeout: build-windows-exe'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo built
+  timeout-build-macos-intel:
+    name: 'timeout: build-macos-intel'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo built
+  timeout-build-macos-arm:
+    name: 'timeout: build-macos-arm'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo built
+  timeout-build-jar:
+    name: 'timeout: build-jar'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo built
+  timeout-build-ubuntu-amd64:
+    name: 'timeout: build-ubuntu-amd64'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo built
+  timeout-build-ubuntu-arm64:
+    name: 'timeout: build-ubuntu-arm64'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo built
+  timeout-build-rpm-amd64:
+    name: 'timeout: build-rpm-amd64'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo built
+  timeout-build-rpm-arm64:
+    name: 'timeout: build-rpm-arm64'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo built
+  timeout-upload-to-github-release:
+    name: 'timeout: upload-to-github-release'
+    if: always() && (github.event_name == 'x' || true) && github.event_name != 'x'
+    needs:
+    - timeout-build-windows-portable
+    - timeout-build-windows-arm64-portable
+    - timeout-build-windows-exe
+    - timeout-build-macos-intel
+    - timeout-build-macos-arm
+    - timeout-build-jar
+    - timeout-build-ubuntu-amd64
+    - timeout-build-ubuntu-arm64
+    - timeout-build-rpm-amd64
+    - timeout-build-rpm-arm64
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo reached
+  timeout-check-any-build-success:
+    name: 'timeout: check-any-build-success'
+    if: (github.event_name == 'x' || true) && github.event_name != 'x' && always()
+    needs:
+    - timeout-build-jar
+    - timeout-build-windows-portable
+    - timeout-build-windows-exe
+    - timeout-build-macos-arm
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo reached
+    outputs:
+      should_create_release: 'true'
+  timeout-verify-gitee-assets:
+    name: 'timeout: verify-gitee-assets'
+    if: '!cancelled() && github.event_name != ''x'' && needs.timeout-upload-to-github-release.result == ''success'' && needs.timeout-check-any-build-success.outputs.should_create_release == ''true'''
+    needs:
+    - timeout-get-version
+    - timeout-check-any-build-success
+    - timeout-upload-to-github-release
+    - timeout-build-jar
+    - timeout-build-windows-portable
+    - timeout-build-windows-exe
+    - timeout-build-macos-arm
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo reached
+    outputs:
+      jar: a.jar
+      windows_exe: a.exe
+  timeout-create-gitee-release:
+    name: 'timeout: create-gitee-release'
+    if: '!cancelled() && github.event_name != ''x'' && needs.timeout-get-version.result == ''success'' && needs.timeout-check-any-build-success.outputs.should_create_release == ''true'' && needs.timeout-verify-gitee-assets.result == ''success'''
+    needs:
+    - timeout-get-version
+    - timeout-check-any-build-success
+    - timeout-verify-gitee-assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo reached
+  timeout-sync-jar-to-gitee:
+    name: 'timeout: sync-jar-to-gitee'
+    if: '!cancelled() && needs.timeout-create-gitee-release.result == ''success'' && needs.timeout-verify-gitee-assets.result == ''success'' && needs.timeout-verify-gitee-assets.outputs.jar != '''''
+    needs:
+    - timeout-create-gitee-release
+    - timeout-verify-gitee-assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo reached
+  timeout-sync-windows-exe-to-gitee:
+    name: 'timeout: sync-windows-exe-to-gitee'
+    if: '!cancelled() && needs.timeout-create-gitee-release.result == ''success'' && needs.timeout-verify-gitee-assets.result == ''success'' && needs.timeout-verify-gitee-assets.outputs.windows_exe != '''''
+    needs:
+    - timeout-create-gitee-release
+    - timeout-verify-gitee-assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo reached
