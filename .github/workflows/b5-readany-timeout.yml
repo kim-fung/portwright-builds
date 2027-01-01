@@ -1,0 +1,345 @@
+# What does ReadAny's changed release workflow do when a build hangs, is cancelled or fails? Stand-ins for its jobs, with the real latest.json script. Builds and publishes nothing.
+name: b5-readany-timeout
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b5-readany-timeout.yml
+permissions:
+  contents: read
+jobs:
+  # All builds work
+  all-build:
+    name: 'All builds work: build (${{ matrix.platform }})'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - platform: windows-latest
+        - platform: windows-11-arm
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: ${{ matrix.platform == 'none' && 1 || 360 }}
+    continue-on-error: ${{ matrix.platform == 'windows-11-arm' }}
+    steps:
+    - name: Build Tauri app
+      timeout-minutes: ${{ matrix.platform == 'windows-11-arm' && 60 || 360 }}
+      shell: pwsh
+      run: |-
+        if ('${{ matrix.platform }}' -eq 'none') { Start-Sleep 300 }
+        if ('${{ matrix.platform }}' -eq 'none') { exit 1 }
+  all-android:
+    name: 'All builds work: build-android'
+    if: ${{ !cancelled() }}
+    needs: all-build
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo "This job runs. build=${{ needs.all-build.result }}"
+  all-updater:
+    name: 'All builds work: create-updater-json'
+    if: ${{ !cancelled() && needs.all-android.result == 'success' }}
+    needs: [all-build, all-android]
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    outputs:
+      script: ${{ steps.script.outcome }}
+      upload: ${{ steps.upload.outcome }}
+      arm64: ${{ steps.upload.outputs.arm64 }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: codedogQBY/ReadAny
+        ref: b27a6dba70fc09c5544d338762c2994af936aa43
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      run: git apply --verbose tools/patches/readany.patch
+    - name: Download signature files and generate latest.json
+      id: script
+      env:
+        SIGNATURES: x64 arm64 mac-arm64 mac-x64 linux
+      run: PATH="$PWD/tools/scripts/b5-readany-gh:$PATH" bash scripts/generate-latest-json.sh v1.3.7
+    - name: Upload latest.json
+      id: upload
+      run: |-
+        jq -r '.platforms | keys[]' latest.json
+        echo "arm64=$(jq '.platforms | has("windows-aarch64")' latest.json)" >> "$GITHUB_OUTPUT"
+  # Arm64 step reaches its limit
+  limit-build:
+    name: 'Arm64 step reaches its limit: build (${{ matrix.platform }})'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - platform: windows-latest
+        - platform: windows-11-arm
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: ${{ matrix.platform == 'none' && 1 || 360 }}
+    continue-on-error: ${{ matrix.platform == 'windows-11-arm' }}
+    steps:
+    - name: Build Tauri app
+      timeout-minutes: ${{ matrix.platform == 'windows-11-arm' && 1 || 360 }}
+      shell: pwsh
+      run: |-
+        if ('${{ matrix.platform }}' -eq 'windows-11-arm') { Start-Sleep 300 }
+        if ('${{ matrix.platform }}' -eq 'none') { exit 1 }
+  limit-android:
+    name: 'Arm64 step reaches its limit: build-android'
+    if: ${{ !cancelled() }}
+    needs: limit-build
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo "This job runs. build=${{ needs.limit-build.result }}"
+  limit-updater:
+    name: 'Arm64 step reaches its limit: create-updater-json'
+    if: ${{ !cancelled() && needs.limit-android.result == 'success' }}
+    needs: [limit-build, limit-android]
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    outputs:
+      script: ${{ steps.script.outcome }}
+      upload: ${{ steps.upload.outcome }}
+      arm64: ${{ steps.upload.outputs.arm64 }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: codedogQBY/ReadAny
+        ref: b27a6dba70fc09c5544d338762c2994af936aa43
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      run: git apply --verbose tools/patches/readany.patch
+    - name: Download signature files and generate latest.json
+      id: script
+      env:
+        SIGNATURES: x64 mac-arm64 mac-x64 linux
+      run: PATH="$PWD/tools/scripts/b5-readany-gh:$PATH" bash scripts/generate-latest-json.sh v1.3.7
+    - name: Upload latest.json
+      id: upload
+      run: |-
+        jq -r '.platforms | keys[]' latest.json
+        echo "arm64=$(jq '.platforms | has("windows-aarch64")' latest.json)" >> "$GITHUB_OUTPUT"
+  # Arm64 job is cancelled
+  arm-build:
+    name: 'Arm64 job is cancelled: build (${{ matrix.platform }})'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - platform: windows-latest
+        - platform: windows-11-arm
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: ${{ matrix.platform == 'windows-11-arm' && 1 || 360 }}
+    continue-on-error: ${{ matrix.platform == 'windows-11-arm' }}
+    steps:
+    - name: Build Tauri app
+      timeout-minutes: ${{ matrix.platform == 'windows-11-arm' && 60 || 360 }}
+      shell: pwsh
+      run: |-
+        if ('${{ matrix.platform }}' -eq 'windows-11-arm') { Start-Sleep 300 }
+        if ('${{ matrix.platform }}' -eq 'none') { exit 1 }
+  arm-android:
+    name: 'Arm64 job is cancelled: build-android'
+    if: ${{ !cancelled() }}
+    needs: arm-build
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo "This job runs. build=${{ needs.arm-build.result }}"
+  arm-updater:
+    name: 'Arm64 job is cancelled: create-updater-json'
+    if: ${{ !cancelled() && needs.arm-android.result == 'success' }}
+    needs: [arm-build, arm-android]
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    outputs:
+      script: ${{ steps.script.outcome }}
+      upload: ${{ steps.upload.outcome }}
+      arm64: ${{ steps.upload.outputs.arm64 }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: codedogQBY/ReadAny
+        ref: b27a6dba70fc09c5544d338762c2994af936aa43
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      run: git apply --verbose tools/patches/readany.patch
+    - name: Download signature files and generate latest.json
+      id: script
+      env:
+        SIGNATURES: x64 mac-arm64 mac-x64 linux
+      run: PATH="$PWD/tools/scripts/b5-readany-gh:$PATH" bash scripts/generate-latest-json.sh v1.3.7
+    - name: Upload latest.json
+      id: upload
+      run: |-
+        jq -r '.platforms | keys[]' latest.json
+        echo "arm64=$(jq '.platforms | has("windows-aarch64")' latest.json)" >> "$GITHUB_OUTPUT"
+  # x64 job is cancelled
+  x64-build:
+    name: 'x64 job is cancelled: build (${{ matrix.platform }})'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - platform: windows-latest
+        - platform: windows-11-arm
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: ${{ matrix.platform == 'windows-latest' && 1 || 360 }}
+    continue-on-error: ${{ matrix.platform == 'windows-11-arm' }}
+    steps:
+    - name: Build Tauri app
+      timeout-minutes: ${{ matrix.platform == 'windows-11-arm' && 60 || 360 }}
+      shell: pwsh
+      run: |-
+        if ('${{ matrix.platform }}' -eq 'windows-latest') { Start-Sleep 300 }
+        if ('${{ matrix.platform }}' -eq 'none') { exit 1 }
+  x64-android:
+    name: 'x64 job is cancelled: build-android'
+    if: ${{ !cancelled() }}
+    needs: x64-build
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo "This job runs. build=${{ needs.x64-build.result }}"
+  x64-updater:
+    name: 'x64 job is cancelled: create-updater-json'
+    if: ${{ !cancelled() && needs.x64-android.result == 'success' }}
+    needs: [x64-build, x64-android]
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    outputs:
+      script: ${{ steps.script.outcome }}
+      upload: ${{ steps.upload.outcome }}
+      arm64: ${{ steps.upload.outputs.arm64 }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: codedogQBY/ReadAny
+        ref: b27a6dba70fc09c5544d338762c2994af936aa43
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      run: git apply --verbose tools/patches/readany.patch
+    - name: Download signature files and generate latest.json
+      id: script
+      env:
+        SIGNATURES: arm64 mac-arm64 mac-x64 linux
+      run: PATH="$PWD/tools/scripts/b5-readany-gh:$PATH" bash scripts/generate-latest-json.sh v1.3.7
+    - name: Upload latest.json
+      id: upload
+      run: |-
+        jq -r '.platforms | keys[]' latest.json
+        echo "arm64=$(jq '.platforms | has("windows-aarch64")' latest.json)" >> "$GITHUB_OUTPUT"
+  # x64 signature is missing
+  missing-build:
+    name: 'x64 signature is missing: build (${{ matrix.platform }})'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - platform: windows-latest
+        - platform: windows-11-arm
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: ${{ matrix.platform == 'none' && 1 || 360 }}
+    continue-on-error: ${{ matrix.platform == 'windows-11-arm' }}
+    steps:
+    - name: Build Tauri app
+      timeout-minutes: ${{ matrix.platform == 'windows-11-arm' && 60 || 360 }}
+      shell: pwsh
+      run: |-
+        if ('${{ matrix.platform }}' -eq 'none') { Start-Sleep 300 }
+        if ('${{ matrix.platform }}' -eq 'windows-latest') { exit 1 }
+  missing-android:
+    name: 'x64 signature is missing: build-android'
+    if: ${{ !cancelled() }}
+    needs: missing-build
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo "This job runs. build=${{ needs.missing-build.result }}"
+  missing-updater:
+    name: 'x64 signature is missing: create-updater-json'
+    if: ${{ !cancelled() && needs.missing-android.result == 'success' }}
+    needs: [missing-build, missing-android]
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    outputs:
+      script: ${{ steps.script.outcome }}
+      upload: ${{ steps.upload.outcome }}
+      arm64: ${{ steps.upload.outputs.arm64 }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: codedogQBY/ReadAny
+        ref: b27a6dba70fc09c5544d338762c2994af936aa43
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      run: git apply --verbose tools/patches/readany.patch
+    - name: Download signature files and generate latest.json
+      id: script
+      env:
+        SIGNATURES: arm64 mac-arm64 mac-x64 linux
+      run: PATH="$PWD/tools/scripts/b5-readany-gh:$PATH" bash scripts/generate-latest-json.sh v1.3.7
+    - name: Upload latest.json
+      id: upload
+      run: |-
+        jq -r '.platforms | keys[]' latest.json
+        echo "arm64=$(jq '.platforms | has("windows-aarch64")' latest.json)" >> "$GITHUB_OUTPUT"
+  check:
+    name: Check the results
+    if: always()
+    needs: [all-build, all-android, all-updater, limit-build, limit-android, limit-updater, arm-build, arm-android, arm-updater, x64-build, x64-android, x64-updater, missing-build, missing-android, missing-updater]
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: codedogQBY/ReadAny
+        ref: b27a6dba70fc09c5544d338762c2994af936aa43
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      run: git apply --verbose tools/patches/readany.patch
+    - name: The stand-ins use the conditions of release.yml, and give the expected results
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+      run: |-
+        python3 -m pip install -q --break-system-packages pyyaml
+        python3 tools/scripts/b5-readany-check.py
+    - name: Nothing is written when any other signature is missing
+      run: |-
+        export PATH="$PWD/tools/scripts/b5-readany-gh:$PATH"
+        for gone in x64 mac-arm64 mac-x64 linux; do
+          rm -f latest.json
+          export SIGNATURES="$(echo x64 arm64 mac-arm64 mac-x64 linux | tr ' ' '\n' | grep -vx "$gone" | tr '\n' ' ')"
+          if bash scripts/generate-latest-json.sh v1.3.7; then echo "The script accepts a release without $gone"; exit 1; fi
+          test ! -e latest.json
+          echo "OK: without $gone the script stops and writes no file"
+        done
+  # The search query of the app, with the same versions of SQLite and sqlite-vec
+  search:
+    name: The vector search query
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - run: |-
+        /usr/bin/python3 -m pip install -q --break-system-packages sqlite-vec==0.1.7
+        /usr/bin/python3 tools/scripts/b5-readany-search.py

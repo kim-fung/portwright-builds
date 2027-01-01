@@ -1,0 +1,4 @@
+#!/bin/bash
+# Stand-in for gh: "downloads" the signatures named in SIGNATURES into the folder given last
+declare -A names=([x64]=ReadAny_1.3.7_x64-setup.exe.sig [arm64]=ReadAny_1.3.7_arm64-setup.exe.sig [mac-arm64]=ReadAny_aarch64.app.tar.gz.sig [mac-x64]=ReadAny_x64.app.tar.gz.sig [linux]=ReadAny_1.3.7_amd64.deb.sig)
+for s in $SIGNATURES; do echo "signature-$s" > "${@: -1}/${names[$s]}"; done

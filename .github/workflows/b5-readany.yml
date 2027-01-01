@@ -100,6 +100,43 @@ jobs:
           node tools/scripts/b5-readany.mjs
           if ($LASTEXITCODE) { throw 'The book test failed' }
         artifact: readany-start-${{ matrix.arch }}
+  msi:
+    name: Install the MSI (arm64)
+    needs: build
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    env:
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --remote-debugging-port=9222 --remote-allow-origins=*
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: readany-arm64
+        path: build
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 24
+    - name: Prepare the book and the test
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'
+        python tools/scripts/b5-small-epub.py
+        $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+        New-Item $key -Force | Out-Null; Set-ItemProperty $key '*' $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+    - uses: ./tools/start-test
+      with:
+        path: build/msi/ReadAny_1.3.7_arm64_en-US.msi
+        main: app.exe
+        window: 'true'
+        expect: arm64
+        seconds: '20'
+        script: |
+          node tools/scripts/b5-readany.mjs
+          if ($LASTEXITCODE) { throw 'The book test failed' }
+        artifact: readany-start-msi-arm64
   # Runs the changed script on the signatures of v1.3.7, with a stand-in for gh that can add an Arm64 signature
   latest-json:
     runs-on: ubuntu-latest
