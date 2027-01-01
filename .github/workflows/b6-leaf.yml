@@ -164,6 +164,33 @@ jobs:
         '@ | Set-Content install-test.ps1
         powershell -NoProfile -ExecutionPolicy Bypass -File install-test.ps1; if ($LASTEXITCODE) { throw 'Windows PowerShell failed' }
         pwsh -NoProfile -File install-test.ps1; if ($LASTEXITCODE) { throw 'PowerShell 7 failed' }
+    # An Arm64 PC can also run x86 and x64 PowerShell, which say so in PROCESSOR_ARCHITECTURE
+    - name: Install script in x86 and x64 PowerShell on Arm64
+      if: matrix.arch == 'arm64'
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'
+        Invoke-WebRequest https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/PowerShell-7.7.1-win-x64.zip -OutFile pwsh-x64.zip
+        if ((Get-FileHash pwsh-x64.zip).Hash -ne '8f4c3878c8da9a5a599c23294fd585ab3c4269a4ec140cf18b7904cdca132a48') { throw 'Wrong checksum' }
+        Expand-Archive pwsh-x64.zip pwsh-x64
+        @'
+        "Process: $([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture), PROCESSOR_ARCHITECTURE=$env:PROCESSOR_ARCHITECTURE, PROCESSOR_ARCHITEW6432=$env:PROCESSOR_ARCHITEW6432"
+        & "$PSScriptRoot\install-test.ps1"
+        '@ | Set-Content which.ps1
+        $bad = @()
+        $shells = [ordered]@{
+          'x86 Windows PowerShell' = "C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe"
+          'x64 Windows PowerShell' = 'start "" /b /wait /machine amd64 C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+          'x64 PowerShell 7' = "$PWD\pwsh-x64\pwsh.exe"
+        }
+        foreach ($name in $shells.Keys) {
+          Remove-Item "$env:LOCALAPPDATA\Programs\leaf\leaf.exe" -ErrorAction Ignore
+          Write-Host "== $name"
+          cmd /c "$($shells[$name]) -NoProfile -ExecutionPolicy Bypass -File which.ps1 2>&1" | Tee-Object -Variable lines | Out-Host
+          Write-Host "Exit code: $LASTEXITCODE"
+          if (-not ($lines -match '^Installed: leaf-windows-arm64.exe')) { $bad += $name }
+        }
+        if ($bad) { throw "No Arm64 file with: $($bad -join ', ')" }
   tests:
     name: Run its tests (${{ matrix.os }})
     strategy:
