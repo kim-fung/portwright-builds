@@ -156,10 +156,7 @@ jobs:
         }
         Get-ItemProperty $keys -ErrorAction Ignore | Where-Object DisplayName -Match 'Visual C\+\+' | ForEach-Object { "Still there: $($_.DisplayName)" }
         "vcruntime140.dll is $(if (Test-Path C:\Windows\System32\vcruntime140.dll) { 'still there' } else { 'gone' })"
-    - name: Inspect the installer
-      run: |
-        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
-        python -m portwright inspect (Get-Item packages/*Win11_ARM.exe).FullName
+        Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\*' -ErrorAction Ignore | Format-Table PSChildName, Installed, Version
     - uses: ./pw-tools/start-test
       with:
         path: packages/*Win11_ARM.exe
@@ -168,6 +165,11 @@ jobs:
         seconds: '30'
         expect: arm64
         artifact: cockatrice-arm64-start
+    - name: Inspect the installed app
+      if: ${{ !cancelled() }}
+      run: |
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        python -m portwright inspect "$env:ProgramFiles\Cockatrice"
     - name: The Visual C++ runtime after the installation
       if: ${{ !cancelled() }}
       shell: pwsh
