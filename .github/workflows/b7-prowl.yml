@@ -1,4 +1,4 @@
-# Builds the Prowl editor for Windows Arm64 and x64 from a pinned commit with the change in patches/, with the lines of its own release workflow, then makes, plays and builds a small game with it. Publishes nothing.
+# Builds the Prowl editor for Windows Arm64 and x64 from a pinned commit with the change in patches/, with the lines of its own release workflow, then creates, plays and builds a small game with it. Publishes nothing.
 name: Prowl on Windows Arm64
 'on':
   workflow_dispatch: null

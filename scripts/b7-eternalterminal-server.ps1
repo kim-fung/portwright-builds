@@ -18,12 +18,19 @@ set -ex
 uname -a
 export DEBIAN_FRONTEND=noninteractive
 printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d; chmod +x /usr/sbin/policy-rc.d
+# The setup of systemd fails in WSL 1, and nothing here needs it, so an empty package takes its place.
+mkdir -p stub/DEBIAN stub/usr/bin
+printf '#!/bin/sh\nexit 0\n' | tee stub/usr/bin/systemd-sysusers > stub/usr/bin/systemd-tmpfiles; chmod 755 stub/usr/bin/*
+printf 'Package: systemd\nVersion: 999\nArchitecture: all\nProvides: systemd-sysusers, systemd-tmpfiles, default-logind, logind\nMaintainer: test <test@example.com>\nDescription: empty stand-in\n' > stub/DEBIAN/control
+chmod -R go-w stub; cp -r stub /tmp/stub; chmod 755 /tmp/stub/DEBIAN; dpkg-deb -b /tmp/stub /tmp/systemd.deb; dpkg -i /tmp/systemd.deb
 apt-get update -qq
 apt-get install -y -qq openssh-server curl ca-certificates procps python3-minimal >apt.log 2>&1 || { tail -n 40 apt.log; exit 1; }
 curl -fsSLO https://raw.githubusercontent.com/MisterTea/debian-et/6825b00b9cb7d8e68d5da91cd0bb0586bb79ad62/debian-source/pool/main/e/et/et_7.1.1-trixie1_arm64.deb
 apt-get install -y -qq ./et_7.1.1-trixie1_arm64.deb >apt.log 2>&1 || { tail -n 40 apt.log; exit 1; }
 etserver --version
 mkdir -p /srv/w; echo through the tunnel > /srv/w/a.txt
+id sshd >/dev/null 2>&1 || useradd -r -d /run/sshd -s /usr/sbin/nologin sshd
+ssh-keygen -A
 useradd -m -s /bin/bash tester
 mkdir -p /home/tester/.ssh /run/sshd
 cp key.pub /home/tester/.ssh/authorized_keys

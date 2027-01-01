@@ -1,4 +1,4 @@
-# Connects the released x64 version of Eternal Terminal, 7.1.1, to a Linux server inside WSL on GitHub's Arm64 machine, to compare it with the Arm64 build. Publishes nothing.
+# Connects the released x64 version of Eternal Terminal (7.1.1) to a Linux server inside WSL on GitHub's Arm64 machine, to compare it with the Arm64 build. Publishes nothing.
 name: Eternal Terminal, released x64 version on Windows Arm64
 'on':
   workflow_dispatch: null

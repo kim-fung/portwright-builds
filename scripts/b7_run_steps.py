@@ -12,6 +12,6 @@ values = dict(v.split('=', 1) for v in rest[:split])
 steps = {s.get('name'): s for s in yaml.safe_load(open(workflow, encoding='utf-8'))['jobs'][job]['steps']}
 text = 'set -eo pipefail\n'
 for name in rest[split + 1:]:
-    text += f'echo "--- {name}"\n' + re.sub(r'\$\{\{\s*(.+?)\s*\}\}', lambda m: values[m[1]], steps[name]['run']) + '\n'
+    text += f"echo '--- {name}'\n" + re.sub(r'\$\{\{\s*(.+?)\s*\}\}', lambda m: values[m[1]], steps[name]['run']) + '\n'
 open(output, 'w', encoding='utf-8', newline='\n').write(text)
 print(text)
