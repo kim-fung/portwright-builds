@@ -10,7 +10,10 @@ public static class Desk {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 }
 '@
+# The Arm64 machine shows a window about WSL updates from time to time
+function Close-Wsl { Get-Process WindowsTerminal -ErrorAction Ignore | Where-Object MainWindowTitle -Match 'wsl' | Stop-Process -Force -ErrorAction Ignore; Get-Process wsl -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore }
 function Save-Screen($file) {
+  Close-Wsl; Start-Sleep 1
   $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $p = [Drawing.Bitmap]::new($b.Width, $b.Height)
   $g = [Drawing.Graphics]::FromImage($p); $g.CopyFromScreen(0, 0, 0, 0, $p.Size); $p.Save($file)
 }
@@ -19,7 +22,7 @@ function Set-Front([int[]]$Ids) {
   if (-not $window) { throw "No window for $Ids" }
   foreach ($try in 1..5) {
     # Not Windows Terminal: GitHub's own runner can be in there
-    Get-Process wsl, StartMenuExperienceHost -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore
+    Close-Wsl; Get-Process StartMenuExperienceHost -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore
     Start-Sleep 2
     $r = New-Object Desk+Rect; $null = [Desk]::GetWindowRect($window, [ref]$r)
     $null = [Desk]::SetCursorPos($r.Left + 250, $r.Top + 15)

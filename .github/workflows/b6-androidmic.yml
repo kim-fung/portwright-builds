@@ -95,7 +95,7 @@ jobs:
       run: |-
         $folder = "$env:APPDATA\teamclouday\AndroidMic\config"
         New-Item -ItemType Directory -Force $folder | Out-Null
-        Set-Content "$folder\AndroidMic.toml" "connection_mode = `"Tcp`"`nip = `"127.0.0.1`"`nport = 54345`nauto_connect = true`nshow_stream_metrics = true"
+        Set-Content "$folder\AndroidMic.toml" "connection_mode = `"Tcp`"`nip = `"127.0.0.1`"`nport = 54345`nauto_connect = true"
         'Start-Sleep 5; Get-NetTCPConnection -LocalPort 54345 -State Listen | Format-Table LocalAddress, LocalPort, OwningProcess' | Set-Content "$env:RUNNER_TEMP\wait.ps1"
     - uses: ./tools/start-test
       with:

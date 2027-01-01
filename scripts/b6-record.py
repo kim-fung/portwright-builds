@@ -1,6 +1,7 @@
 """Record from the virtual cable and say how loud it is and which tones are in it.
 record.py <seconds> <file.wav> [<expected tone in Hz> <allowed difference>]
 With `phone` as the first word it also acts as the AndroidMic phone app: it connects to the PC app over TCP and sends sound while recording.
+AndroidMic changes the playback speed by up to 2% until it knows the clock of the phone (about 60 s), so the tone is recorded after that.
 phone <seconds> <file.wav> tone|voice [<expected tone> <allowed difference>]"""
 import socket, struct, sys, threading, time, wave
 import numpy as np
@@ -13,6 +14,7 @@ if phone:
 seconds, file = float(args.pop(0)), args.pop(0)
 kind = args.pop(0) if phone else ''
 RATE = 44100
+WARM_UP = 70 if kind == 'tone' else 2
 
 def varint(n):
     out = b''
@@ -23,7 +25,7 @@ def varint(n):
             return out
 
 def sound():
-    t = np.arange(int(RATE * (seconds + 4))) / RATE
+    t = np.arange(int(RATE * (WARM_UP + seconds + 4))) / RATE
     if kind == 'tone':
         x = 0.5 * np.sin(2 * np.pi * 1000 * t)
     else:  # a rough voice: overtones of a gliding 140 Hz, in syllables, with some noise
@@ -56,7 +58,7 @@ def send(stop, problem):
 stop, problem = threading.Event(), []
 if phone:
     threading.Thread(target=send, args=(stop, problem), daemon=True).start()
-    time.sleep(2)
+    time.sleep(WARM_UP)
 hosts = sd.query_hostapis()
 device = next(i for i, d in enumerate(sd.query_devices()) if d['max_input_channels'] and 'CABLE Output' in d['name'] and hosts[d['hostapi']]['name'] == 'Windows WASAPI')
 rate = int(sd.query_devices(device)['default_samplerate'])
