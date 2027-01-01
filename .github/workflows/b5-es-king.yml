@@ -58,6 +58,7 @@ jobs:
         go install github.com/wailsapp/wails/v2/cmd/wails@latest
         cd ${{ env.APP_WORKING_DIRECTORY }}
         wails build -ldflags="-X 'app/backend/common.Version=v0.36'" -platform ${{ matrix.platform }} -webview2 download -o ${{ env.APP_NAME }}.exe
+        if ($LASTEXITCODE) { exit 1 }
         cd ..
         copy readme.md app\build\bin\
         copy LICENSE app\build\bin\

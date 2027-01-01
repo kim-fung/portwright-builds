@@ -1,5 +1,5 @@
 diff --git a/.github/workflows/build.yaml b/.github/workflows/build.yaml
-index 69688b7..25f4935 100644
+index 69688b7..e13b40c 100644
 --- a/.github/workflows/build.yaml
 +++ b/.github/workflows/build.yaml
 @@ -15,8 +15,15 @@ jobs:
@@ -19,12 +19,13 @@ index 69688b7..25f4935 100644
  
      steps:
        - name: Checkout
-@@ -42,11 +49,11 @@ jobs:
+@@ -42,11 +49,12 @@ jobs:
          run: |
            go install github.com/wailsapp/wails/v2/cmd/wails@latest
            cd ${{ env.APP_WORKING_DIRECTORY }}
 -          wails build -ldflags="-X 'app/backend/common.Version=${{ github.ref_name }}'" -webview2 download -o ${{ env.APP_NAME }}.exe
 +          wails build -ldflags="-X 'app/backend/common.Version=${{ github.ref_name }}'" -platform ${{ matrix.platform }} -webview2 download -o ${{ env.APP_NAME }}.exe
++          if ($LASTEXITCODE) { exit 1 }
            cd ..
            copy readme.md app\build\bin\
            copy LICENSE app\build\bin\
