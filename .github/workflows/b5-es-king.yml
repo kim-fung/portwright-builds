@@ -156,7 +156,9 @@ jobs:
         await run(`[...document.querySelectorAll('.n-base-select-option')].find(e => e.innerText.includes('books')).click()`); await sleep(500)
         await run(`[...document.querySelectorAll('.n-tab-pane button')].find(e => e.innerText.trim() === 'Search').click()`)
         await until('Alice in Wonderland', 'documents')
-        await menu(2); await until('books', 'indexes')
+        await menu(2); await sleep(2000)
+        await run(`[...document.querySelectorAll('button')].find(e => e.innerText.trim() === 'Add Index').previousElementSibling.click()`)
+        await until('books', 'indexes')
         process.exit(0)
         '@ | Set-Content esking.mjs
     - uses: ./pw/start-test
