@@ -92,10 +92,10 @@ jobs:
         }
         $exe = (Get-ChildItem unpacked -Recurse -Filter sioyek.exe).FullName
         function Sioyek($command, $data) {
-          $arguments = @('--execute-command', $command, '--wait-for-response')
+          $arguments = @('--reuse-instance', '--execute-command', $command, '--wait-for-response')
           if ($data) { $arguments += '--execute-command-data', "`"$data`"" }
           $run = Start-Process $exe -ArgumentList $arguments -PassThru -RedirectStandardOutput answer.txt -RedirectStandardError answer.err
-          if (!$run.WaitForExit(60000)) { $run.Kill(); throw "$command hangs" }
+          if (!$run.WaitForExit(60000)) { $run.Kill(); Save-Picture $app 'hangs'; throw "$command hangs" }
           (Get-Content answer.txt -Raw)
         }
         Get-Process sioyek -ErrorAction SilentlyContinue | Stop-Process
@@ -106,13 +106,13 @@ jobs:
           $null = Sioyek 'goto_page_with_page_number' $page
           $null = Sioyek 'wait_for_renders_to_finish'
           Start-Sleep 2
-          $null = Sioyek 'framebuffer_screenshot' "$PWD\results\page-$page.png"
+          $null = Sioyek 'framebuffer_screenshot' "$PWD\results\page-$page.png".Replace('\', '/')
         }
         $null = Sioyek 'wait_for_indexing_to_finish'
         $null = Sioyek 'search' 'portal'
         $null = Sioyek 'wait_for_search_to_finish'
         Start-Sleep 2
-        $null = Sioyek 'framebuffer_screenshot' "$PWD\results\search.png"
+        $null = Sioyek 'framebuffer_screenshot' "$PWD\results\search.png".Replace('\', '/')
         $state = Sioyek 'get_state_json'
         $state
         $s = ($state | ConvertFrom-Json)[0]
@@ -224,10 +224,10 @@ jobs:
         }
         $exe = (Get-ChildItem unpacked -Recurse -Filter sioyek.exe).FullName
         function Sioyek($command, $data) {
-          $arguments = @('--execute-command', $command, '--wait-for-response')
+          $arguments = @('--reuse-instance', '--execute-command', $command, '--wait-for-response')
           if ($data) { $arguments += '--execute-command-data', "`"$data`"" }
           $run = Start-Process $exe -ArgumentList $arguments -PassThru -RedirectStandardOutput answer.txt -RedirectStandardError answer.err
-          if (!$run.WaitForExit(60000)) { $run.Kill(); throw "$command hangs" }
+          if (!$run.WaitForExit(60000)) { $run.Kill(); Save-Picture $app 'hangs'; throw "$command hangs" }
           (Get-Content answer.txt -Raw)
         }
         Get-Process sioyek -ErrorAction SilentlyContinue | Stop-Process
@@ -238,13 +238,13 @@ jobs:
           $null = Sioyek 'goto_page_with_page_number' $page
           $null = Sioyek 'wait_for_renders_to_finish'
           Start-Sleep 2
-          $null = Sioyek 'framebuffer_screenshot' "$PWD\results\page-$page.png"
+          $null = Sioyek 'framebuffer_screenshot' "$PWD\results\page-$page.png".Replace('\', '/')
         }
         $null = Sioyek 'wait_for_indexing_to_finish'
         $null = Sioyek 'search' 'portal'
         $null = Sioyek 'wait_for_search_to_finish'
         Start-Sleep 2
-        $null = Sioyek 'framebuffer_screenshot' "$PWD\results\search.png"
+        $null = Sioyek 'framebuffer_screenshot' "$PWD\results\search.png".Replace('\', '/')
         $state = Sioyek 'get_state_json'
         $state
         $s = ($state | ConvertFrom-Json)[0]
