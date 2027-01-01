@@ -142,23 +142,25 @@ index d1bbd2e..9821df4 100644
                  kColorPicker
                  Dwmapi
 diff --git a/src/backend/imageGrabber/WinWrapper.cpp b/src/backend/imageGrabber/WinWrapper.cpp
-index 0058650..120998e 100644
+index 0058650..e1e7f06 100644
 --- a/src/backend/imageGrabber/WinWrapper.cpp
 +++ b/src/backend/imageGrabber/WinWrapper.cpp
-@@ -82,7 +82,13 @@ QPixmap WinWrapper::getCursorPixmap(const CURSORINFO &cursor) const
-     DrawIcon(memoryHandle, 0, 0, cursor.hCursor);
+@@ -64,6 +64,9 @@ QPoint WinWrapper::getCursorPosition(const QRect &rect, const CURSORINFO &cursor
  
-     // Convert to QPixmap
+ QPixmap WinWrapper::getCursorPixmap(const CURSORINFO &cursor) const
+ {
 +#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-+    auto cursorImage = QImage::fromHBITMAP(canvasBitmap);
-+    cursorImage.reinterpretAsFormat(QImage::Format_ARGB32_Premultiplied);
-+    auto cursorPixmap = QPixmap::fromImage(cursorImage);
++    return QPixmap::fromImage(QImage::fromHICON(cursor.hCursor));
 +#else
-     auto cursorPixmap = fromHBITMAP(canvasBitmap, QtWin::HBitmapAlpha);
-+#endif
+     // Get Cursor Size
+     auto cursorWidth = GetSystemMetrics(SM_CXCURSOR);
+     auto cursorHeight = GetSystemMetrics(SM_CYCURSOR);
+@@ -91,4 +94,5 @@ QPixmap WinWrapper::getCursorPixmap(const CURSORINFO &cursor) const
+     ReleaseDC(nullptr, screenHandle);
  
-     // Clean up after yourself.
-     SelectObject(memoryHandle, oldBitmap);
+     return cursorPixmap;
++#endif
+ }
 diff --git a/src/backend/imageGrabber/WinWrapper.h b/src/backend/imageGrabber/WinWrapper.h
 index 9335028..ede896d 100644
 --- a/src/backend/imageGrabber/WinWrapper.h
