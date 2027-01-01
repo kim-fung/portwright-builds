@@ -38,8 +38,10 @@ chown -R tester /home/tester/.ssh; chmod 700 /home/tester/.ssh; chmod 600 /home/
 "@.Replace("`r", '') | ForEach-Object { [IO.File]::WriteAllText("$PWD\setup.sh", $_ + "`n") }
 cmd /c "wsl -d server -- bash ./setup.sh <nul 2>&1"
 if ($LASTEXITCODE) { throw 'The Linux setup failed' }
-Start-Process wsl -ArgumentList '-d', 'server', '--', '/usr/sbin/sshd', '-D', '-e', '-p', '2222' -WindowStyle Hidden -RedirectStandardError sshd.txt
-Start-Process wsl -ArgumentList '-d', 'server', '--', 'etserver', '--port', '2022', '--logtostdout' -WindowStyle Hidden -RedirectStandardOutput etserver.txt
+# Its question window would cover the pictures.
+Set-NetFirewallProfile -All -NotifyOnListen False
+Start-Process wsl -ArgumentList '-d', 'server', '--', '/usr/sbin/sshd', '-D', '-e', '-p', '2222', '-o', 'ListenAddress=127.0.0.1' -WindowStyle Hidden -RedirectStandardError sshd.txt
+Start-Process wsl -ArgumentList '-d', 'server', '--', 'etserver', '--port', '2022', '--bindip', '127.0.0.1', '--logtostdout' -WindowStyle Hidden -RedirectStandardOutput etserver.txt
 Start-Sleep 8
 @"
 Host wsltest

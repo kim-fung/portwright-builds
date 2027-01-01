@@ -11,11 +11,12 @@ $failed = @()
 function Connect($test, $port, $command, $seconds, $more) {
   cmd /c "wsl -d server -- rm -f /tmp/$test.txt <nul 2>&1" | Out-Null
   $bat = "$PWD\$test.cmd"
-  "@echo off`r`nmode con cols=110 lines=30`r`n`"$Et`" --port $port $more -c `"$command`" wsltest`r`necho et ended with code %errorlevel%`r`necho %errorlevel%> `"$PWD\results\$Name-$test-code.txt`"`r`nping -n 6 127.0.0.1 >nul" | Set-Content $bat
+  "@echo off`r`nmode con cols=110 lines=30`r`n`"$Et`" --port $port $more --command `"$command`" wsltest`r`nset code=%errorlevel%`r`necho et ended with code %code%`r`n(echo %code%)> `"$PWD\results\$Name-$test-code.txt`"`r`nping -n 6 127.0.0.1 >nul" | Set-Content $bat
   $p = Start-Process conhost -ArgumentList 'cmd', '/c', "`"$bat`"" -PassThru
   $end = (Get-Date).AddSeconds($seconds)
   while ((Get-Date) -lt $end -and !(Test-Path "results\$Name-$test-code.txt")) { Start-Sleep 1 }
   Start-Sleep 1
+  Get-Process wsl, WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction Ignore | Where-Object MainWindowHandle | Stop-Process -Force -ErrorAction Ignore; Start-Sleep 1
   $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = [Drawing.Bitmap]::new($s.Width, $s.Height); $g = [Drawing.Graphics]::FromImage($i)
   $g.CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save("$PWD\results\$Name-$test.png"); $g.Dispose(); $i.Dispose()
   if (!$p.HasExited) { $null = $p.WaitForExit(15000) }
@@ -62,7 +63,7 @@ if ($text -notmatch 'tick 20' -or $code -ne '0' -or (Get-Content relay.txt -Raw)
 
 # A tunnel: port 8090 here to a web server on port 8080 in Linux.
 $web = Start-Process wsl -ArgumentList '-d', 'server', '--', 'python3', '-m', 'http.server', '8080', '--bind', '127.0.0.1', '--directory', '/srv/w' -PassThru -WindowStyle Hidden
-$p = Start-Process conhost -ArgumentList "`"$Et`"", '--port', '2022', '-t', '8090:8080', '-c', '"sleep 25"', 'wsltest' -PassThru
+$p = Start-Process conhost -ArgumentList "`"$Et`"", '--port', '2022', '--tunnel', '8090:8080', '--command', '"sleep 25"', 'wsltest' -PassThru
 Start-Sleep 12
 $answer = try { (Invoke-WebRequest http://127.0.0.1:8090/a.txt -TimeoutSec 10).Content } catch { $_.Exception.Message }
 if ($answer -is [byte[]]) { $answer = [Text.Encoding]::UTF8.GetString($answer) }
@@ -71,5 +72,5 @@ if ("$answer" -notmatch 'through the tunnel') { $failed += 'tunnel' }
 Get-Process et -ErrorAction Ignore | Stop-Process -Force
 Stop-Process $web -Force -ErrorAction Ignore
 Get-ChildItem $env:TEMP -Filter 'et*' -ErrorAction Ignore | ForEach-Object { $_.Name }
-if ($failed) { Get-Content etserver.txt -Tail 60 -ErrorAction Ignore; throw "Failed: $($failed -join ', ')" }
+if ($failed) { Get-Content etserver.txt -Tail 60 -ErrorAction Ignore; Get-ChildItem $env:TEMP -Filter 'etclient*.log' | ForEach-Object { "== $($_.Name)"; Get-Content $_ -Tail 40 }; throw "Failed: $($failed -join ', ')" }
 "All passed for $Name"
