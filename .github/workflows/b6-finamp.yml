@@ -69,12 +69,25 @@ jobs:
         EOF
         cat inject.sh
         bash -eo pipefail inject.sh
+    - name: The step must fail if libmpv's package changes
+      if: matrix.arch == 'arm64'
+      shell: bash
+      run: |
+        # A copy of the packages in which the sed command finds nothing to replace.
+        mkdir -p other/git; cp -r "$(cygpath "$PUB_CACHE")"/git/isar_flutter_libs-* other/git/
+        d=other/git/media-kit-x/libs/windows/media_kit_libs_windows_audio/windows; mkdir -p $d; echo 'mpv-dev-amd64' > $d/CMakeLists.txt
+        if PUB_CACHE="$(cygpath -w "$PWD/other")" bash -eo pipefail inject.sh; then echo 'It did not fail'; exit 1; fi
+        echo 'It failed, as it should.'; rm -rf other
     - run: flutter build windows
     - name: Create the MSIX
       run: |
         dart run msix:create --install-certificate false --architecture ${{ matrix.arch }}
         # move msix file with correct naming
         mv build/windows/${{ matrix.arch }}/runner/Release/finamp.msix ./${{ env.BASE_NAME }}.msix
+    - name: Create an MSIX with a higher version for the update test
+      run: |
+        dart run msix:create --install-certificate false --architecture ${{ matrix.arch }} --build-windows false --version 1.0.4.0
+        mv build/windows/${{ matrix.arch }}/runner/Release/finamp.msix ./newer.msix
     - name: Prepare release archive
       run: |
         # zip folder
@@ -101,6 +114,29 @@ jobs:
         seconds: '40'
         expect: ${{ matrix.arch }}
         artifact: finamp-start-${{ matrix.arch }}
+    - name: Install over the released x64 MSIX
+      shell: powershell
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        gh release download 1.1.0 -R finamp-app/finamp -p '*.msix' -O released-x64.msix
+        Copy-Item Finamp-test-*.msix new.msix
+        $c = (Get-AuthenticodeSignature .\new.msix).SignerCertificate
+        # Trust the project's public test certificate on this throwaway machine only.
+        $s = New-Object Security.Cryptography.X509Certificates.X509Store 'Root', 'LocalMachine'; $s.Open('ReadWrite'); $s.Add($c); $s.Close()
+        function State { Get-AppxPackage com.unicornsonlsd.finamp | ForEach-Object { "  Installed: $($_.Version) $($_.Architecture) $($_.Status)" } }
+        function Add($f) { $script:ok = $true; try { Add-AppxPackage -Path $f -ErrorAction Stop; "$f : installed" } catch { $script:ok = $false; "$f : REFUSED $($_.Exception.Message)" }; State }
+        function Clean { Get-AppxPackage com.unicornsonlsd.finamp | Remove-AppxPackage }
+        '## Same version number'
+        Add .\released-x64.msix; if (-not $ok) { exit 1 }
+        Add .\new.msix
+        if (-not $ok) { '## After uninstalling the x64 version'; Clean; Add .\new.msix; if (-not $ok) { exit 1 } }
+        '## Higher version number'
+        Clean; Add .\released-x64.msix
+        Add .\newer.msix
+        $p = @(Get-AppxPackage com.unicornsonlsd.finamp)
+        if (-not $ok -or $p.Count -ne 1 -or "$($p[0].Architecture)" -ne '${{ matrix.arch }}') { 'The update failed'; exit 1 }
+        Clean
     - name: Install the MSIX and start the app
       shell: pwsh
       run: |-
@@ -119,6 +155,10 @@ jobs:
         Add-Type -AssemblyName System.Windows.Forms, System.Drawing
         $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $pic = [Drawing.Bitmap]::new($b.Width, $b.Height); [Drawing.Graphics]::FromImage($pic).CopyFromScreen(0, 0, 0, 0, $pic.Size); $pic.Save("$PWD\msix.png")
         $p | Stop-Process -Force
+        '## What happens to the settings when the MSIX is uninstalled'
+        Start-Sleep 3
+        function Show-Files { foreach ($d in "$env:LOCALAPPDATA\Packages\com.unicornsonlsd.finamp_*", "$env:APPDATA\com.unicornsonlsd*", "$env:LOCALAPPDATA\com.unicornsonlsd*") { Get-ChildItem $d -Recurse -File -ErrorAction Ignore | Where-Object Name -match '\.(hive|isar|json)$' | ForEach-Object { "  $($_.FullName) $($_.Length)" } } }
+        Show-Files; powershell -NoProfile -Command "Get-AppxPackage com.unicornsonlsd.finamp | Remove-AppxPackage"; 'After uninstalling:'; Show-Files
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       if: ${{ !cancelled() }}
       with:
