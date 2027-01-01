@@ -1,0 +1,25 @@
+# Stand-ins for dbmate's jobs: the Arm64 job hits its time limit on the first try. "Re-run failed jobs" has to run only that job again. Publishes nothing.
+name: dbmate re-run after a time limit
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b7-dbmate-rerun.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo "built in attempt $GITHUB_RUN_ATTEMPT"
+  npm-publish:
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+    - run: echo "published in attempt $GITHUB_RUN_ATTEMPT"
+  build-windows-arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+    - run: if [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then sleep 600; fi
+    - run: echo "uploaded in attempt $GITHUB_RUN_ATTEMPT"

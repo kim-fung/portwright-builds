@@ -1,8 +1,8 @@
 diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
-index 2cb684c..fc21933 100644
+index 2cb684c..84b40c3 100644
 --- a/.github/workflows/ci.yml
 +++ b/.github/workflows/ci.yml
-@@ -109,6 +109,63 @@ jobs:
+@@ -109,6 +109,54 @@ jobs:
          env:
            GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
  
@@ -11,7 +11,7 @@ index 2cb684c..fc21933 100644
 +  build-windows-arm64:
 +    name: Build (windows/arm64)
 +    runs-on: windows-11-arm
-+    timeout-minutes: 60
++    timeout-minutes: 20
 +    env:
 +      CC: aarch64-w64-mingw32-gcc
 +
@@ -36,9 +36,6 @@ index 2cb684c..fc21933 100644
 +          /c/Windows/System32/tar -xf "$LLVM_MINGW.zip"
 +          cygpath -w "$PWD/$LLVM_MINGW/bin" >> "$GITHUB_PATH"
 +
-+      - name: Check sqlite3 version
-+        run: sqlite3 --version
-+
 +      - run: go mod download
 +
 +      - run: make build ls
@@ -48,12 +45,6 @@ index 2cb684c..fc21933 100644
 +      - run: make test
 +
 +      - run: dist/dbmate-windows-arm64 --help
-+
-+      - name: Upload build artifacts
-+        uses: actions/upload-artifact@v7
-+        with:
-+          name: dbmate-windows-arm64
-+          path: dist/dbmate-*
 +
 +      - name: Publish binaries
 +        uses: softprops/action-gh-release@v3

@@ -12,7 +12,7 @@ jobs:
   build-windows-arm64:
     name: Build and test (arm64)
     runs-on: windows-11-arm
-    timeout-minutes: 60
+    timeout-minutes: 20
     env:
       CC: aarch64-w64-mingw32-gcc
     steps:
@@ -34,6 +34,9 @@ jobs:
       with:
         go-version-file: go.mod
 
+    # Only in this test: the steps below are the ones of the change
+    - run: gcc -dumpmachine
+
     # The gcc on this image can only build x64 programs
     - name: Setup environment
       shell: bash
@@ -47,9 +50,6 @@ jobs:
         echo "$SHA256 *$LLVM_MINGW.zip" | sha256sum -c
         /c/Windows/System32/tar -xf "$LLVM_MINGW.zip"
         cygpath -w "$PWD/$LLVM_MINGW/bin" >> "$GITHUB_PATH"
-
-    - name: Check sqlite3 version
-      run: sqlite3 --version
 
     - run: go mod download
 
@@ -112,7 +112,6 @@ jobs:
         artifact: dbmate-start-arm64
   npm:
     name: The npm packages stay the same
-    needs: build-windows-arm64
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -142,13 +141,9 @@ jobs:
       run: |-
         npm run generate
         mv dist ../npm-before
-    - uses: actions/download-artifact@v8
-      with:
-        path: dist
-    - name: After the change, with the Arm64 file next to the others
+    - name: After the change
       run: |-
         git apply --verbose pw/patches/dbmate.patch
-        find dist -type f
         cd typescript
         npm run lint:ci
         npm run generate
@@ -167,7 +162,8 @@ jobs:
         import yaml
         old = yaml.safe_load(open('before.yml')); new = yaml.safe_load(open('.github/workflows/ci.yml'))
         job = new['jobs'].pop('build-windows-arm64')
-        assert old == new and 'needs' not in job
+        assert old == new and 'needs' not in job and job['timeout-minutes'] == 20
+        assert not [s for s in job['steps'] if 'artifact' in s.get('uses', '')]
         ran = yaml.safe_load(open('pw/.github/workflows/b7-dbmate.yml'))['jobs']['build-windows-arm64']
         want = [s for s in job['steps'] if s.get('run')]
         assert all(s in ran['steps'] for s in want) and ran['env'] == job['env']
