@@ -44,8 +44,8 @@ jobs:
         print(job['strategy'])
         assert os.environ['ARCH'] in [r['arch'] for r in job['strategy']['matrix']['include']]
         text = next(s['run'] for s in job['steps'] if s.get('name') == 'Build release binary')
-        text = text.replace('${{ matrix.arch }}', os.environ['ARCH'])
-        assert '${{' not in text
+        text = text.replace('$' + '{{ matrix.arch }}', os.environ['ARCH'])
+        assert '$' + '{{' not in text
         print(text)
         open('build.ps1', 'w', encoding='utf-8').write("$ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true\n" + text)
         EOF

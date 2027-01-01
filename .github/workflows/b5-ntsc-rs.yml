@@ -50,8 +50,8 @@ jobs:
             if 'run' not in s: continue
             text = re.sub(r'\$\{\{ matrix\.(\w+) \}\}', lambda m: row[m[1]], s['run'])
             text = re.sub(r'\$\{\{ env\.(\w+) \}\}', lambda m: env[m[1]], text)
-            text = text.replace('${{ github.workspace }}', os.environ['GITHUB_WORKSPACE'])
-            assert '${{' not in text, text
+            text = text.replace('$' + '{{ github.workspace }}', os.environ['GITHUB_WORKSPACE'])
+            assert '$' + '{{' not in text, text
             print('#', s['name']); print(text)
             open('D:/steps/' + s['name'] + '.ps1', 'w', encoding='utf-8').write("$ErrorActionPreference = 'stop'\n" + text + "\nif ((Test-Path -LiteralPath variable:\\LASTEXITCODE)) { exit $LASTEXITCODE }\n")
         EOF
