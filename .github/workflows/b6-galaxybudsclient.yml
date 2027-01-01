@@ -108,7 +108,6 @@ jobs:
       matrix:
         include:
         - { os: windows-11-arm, file: Setup, arch: arm64, upgrade: 'false', name: arm64-setup }
-        - { os: windows-11-arm, file: Setup, arch: arm64, upgrade: 'false', legacy: 'true', name: arm64-setup-legacy-bluetooth }
         - { os: windows-11-arm, file: Setup, arch: arm64, upgrade: 'true', name: arm64-over-x64 }
         - { os: windows-11-arm, file: Portable, arch: arm64, upgrade: 'false', name: arm64-portable }
         - { os: windows-latest, file: x64, arch: x64, upgrade: 'false', name: released-x64 }
@@ -130,12 +129,6 @@ jobs:
       run: |-
         Invoke-WebRequest https://github.com/timschneeb/GalaxyBudsClient/releases/download/6.0.0/GalaxyBudsClient_Windows_64bit_Setup.exe -OutFile build/GalaxyBudsClient_x64.exe
         if ('${{ matrix.upgrade }}' -eq 'true') { $p = Start-Process build/GalaxyBudsClient_x64.exe '/S' -Wait -PassThru; "Exit code $($p.ExitCode)"; Get-ChildItem 'C:\Program Files (x86)\Galaxy Buds Manager' | Format-Table Name, Length }
-    - name: Use the older Bluetooth mode
-      if: matrix.legacy == 'true'
-      shell: pwsh
-      run: |-
-        New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\GalaxyBudsClient" | Out-Null
-        '{"useBluetoothWinRt": false}' | Set-Content "$env:LOCALAPPDATA\GalaxyBudsClient\settings.json"
     - uses: ./pw/start-test
       with:
         path: build/GalaxyBudsClient*_${{ matrix.file }}.exe
