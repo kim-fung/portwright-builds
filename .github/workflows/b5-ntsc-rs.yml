@@ -1,5 +1,5 @@
 # Builds the standalone app of ntsc-rs for Arm64 and x64 from a pinned commit with the change in patches/, with the steps of its own workflow, then applies the effect to a picture and a video and starts the app. Publishes nothing.
-name: b5-ntsc-rs
+name: ntsc-rs on Windows Arm64
 'on':
   workflow_dispatch: null
   push:
@@ -289,6 +289,97 @@ jobs:
             same = sum(p == q for p, q in zip(*frames))
             print(file, 'frames', len(frames[0]), len(frames[1]), 'identical', same)
         EOF
+  # The list of files that the release job makes, and the link that the website picks from it.
+  release-files:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: ntsc-rs/ntsc-rs
+        ref: 3b31af98cfd5bbb93f1030d812ede1dc5a4edaf7
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: ntsc-rs/ntsc-rs-website
+        ref: c76d2ff7e0a16decffa3593abc7fe4b5aad592a3
+        persist-credentials: false
+        path: website
+    - name: Upload the files like the build jobs, then run the steps of the release job
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        git apply --verbose tools/patches/ntsc-rs.patch
+        python3 -m pip install -q --break-system-packages pyyaml
+        gh api repos/ntsc-rs/ntsc-rs/releases/latest > latest.json
+        python3 - <<'EOF'
+        import json, os, subprocess, yaml
+        flow = yaml.safe_load(open('.github/workflows/build-workspace.yml'))
+        windows, release = flow['jobs']['build-windows'], flow['jobs']['release']
+        rows = windows['strategy']['matrix']['include']
+        names = []
+        for row in rows:
+            for s in windows['steps']:
+                if 'upload-artifact' not in s.get('uses', ''): continue
+                if "matrix.gst_arch == 'x86_64'" in s['if'] and row['gst_arch'] != 'x86_64': continue
+                n = s['with']['name']
+                expr = "$" + "{{ matrix.suffix == '-arm64' && 'arm64' || 'standalone' }}"
+                names.append(n.replace(expr, 'arm64' if row['suffix'] == '-arm64' else 'standalone'))
+        names += ['ntsc-rs-linux-standalone', 'ntsc-rs-linux-openfx', 'ntsc-rs-macos']
+        assert not any('{' in n for n in names), names
+        for n in names:
+            os.makedirs('artifacts/' + n)
+            for f in (['ntsc-rs-macos-standalone.pkg', 'ntsc-rs-macos-openfx.pkg', 'ntsc-rs-macos-afterfx.pkg'] if n == 'ntsc-rs-macos' else ['file']):
+                open(f'artifacts/{n}/{f}', 'w').write('x')
+        step = lambda start: next(s['run'] for s in release['steps'] if s.get('name', '').startswith(start))
+        run = lambda text: subprocess.run(['bash', '-e', '-c', text], cwd='artifacts').returncode
+        check = step('Check that no x64')
+        assert run(check) == 0
+        for n in 'ntsc-rs-windows-standalone', 'ntsc-rs-windows-afterfx', 'ntsc-rs-windows-openfx':
+            os.rename('artifacts/' + n, 'away'); assert run(check) != 0, n; os.rename('away', 'artifacts/' + n)
+        os.rename('artifacts/ntsc-rs-windows-arm64', 'away'); assert run(check) == 0; os.rename('away', 'artifacts/ntsc-rs-windows-arm64')
+        assert run(step('Zip')) == 0
+        create = next(s for s in release['steps'] if 'release-action' in s.get('uses', ''))
+        import glob
+        files = sorted(os.path.basename(f) for g in create['with']['artifacts'].split(',') for f in glob.glob(g))
+        json.dump(files, open('files.json', 'w')); print('\n'.join(files))
+        old = [a['name'] for a in json.load(open('latest.json'))['assets']]
+        assert old == sorted(old), 'GitHub does not sort by name'
+        assert sorted(files) == sorted(old + ['ntsc-rs-windows-arm64.zip'])
+        EOF
+    - name: The website's own code on this list
+      run: |-
+        cat > pick.cjs <<'EOF'
+        const fs = require('fs');
+        const source = fs.readFileSync('website/.eleventy.js', 'utf8');
+        const start = source.indexOf("async function() {", source.indexOf("addGlobalData('releaseArtifacts'"));
+        const end = source.indexOf('return assetData;', start);
+        const code = source.slice(start, end) + 'return assetData;\n}';
+        console.log(code);
+        const pick = async names => {
+            const apiResponse = Promise.resolve({assets: names.map(name => ({name}))});
+            const data = await new Function('apiResponse', `return (${code})()`)(apiResponse);
+            return Object.fromEntries(data.flatMap(os => os.dists.map(d => [`${os.key} ${d.key}`, d.asset.name])));
+        };
+        (async () => {
+            const files = JSON.parse(fs.readFileSync('files.json'));
+            const before = JSON.parse(fs.readFileSync('latest.json')).assets.map(a => a.name);
+            const now = await pick(files), today = await pick(before), reversed = await pick([...files].reverse());
+            const old = await pick(files.map(f => f.replace('windows-arm64', 'windows-standalone-arm64')).sort());
+            console.log('Links with the new file:', now);
+            console.log('With the old file name:', old['windows standalone']);
+            if (now['windows standalone'] !== 'ntsc-rs-windows-standalone.zip') throw new Error('Wrong link');
+            if (JSON.stringify(now) !== JSON.stringify(today) || JSON.stringify(now) !== JSON.stringify(reversed)) throw new Error('Links changed');
+            if (old['windows standalone'] !== 'ntsc-rs-windows-standalone-arm64.zip') throw new Error('This test would not find the problem');
+        })().catch(e => { console.error(e); process.exit(1); });
+        EOF
+        node pick.cjs
   actionlint:
     runs-on: ubuntu-latest
     timeout-minutes: 10

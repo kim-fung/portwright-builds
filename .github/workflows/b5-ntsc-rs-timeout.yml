@@ -1,0 +1,791 @@
+# Checks the release condition in the change for ntsc-rs, with its real lines and cheap jobs: a failed, hanging or cancelled Arm64 build (the draft is created with the x64 files), and a failed or cancelled x64 build or a failed macOS build (no draft). Jobs fail or are cancelled on purpose; only the Check jobs must pass. Publishes nothing.
+name: ntsc-rs release job, stand-in
+'on':
+  workflow_dispatch: null
+permissions:
+  contents: read
+jobs:
+  all-fine-build-windows:
+    name: all-fine-build-windows${{ matrix.suffix }}
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.suffix == '-arm64' }}
+    timeout-minutes: ${{ matrix.suffix == '-arm64' && 5 || 5 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - suffix: ''
+          run: echo ok
+        - suffix: -arm64
+          run: echo ok
+    steps:
+    - run: echo file > f.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: all-fine--ntsc-rs-windows-standalone
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - name: Build
+      run: ${{ matrix.run }}
+      timeout-minutes: ${{ matrix.suffix == '-arm64' && 40 || 360 }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: all-fine--ntsc-rs-windows-afterfx
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: all-fine--ntsc-rs-windows-openfx
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: all-fine--ntsc-rs-windows-arm64
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '-arm64' }}
+  all-fine-build-macos:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - run: echo ok
+  all-fine-build-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - run: echo ok
+  all-fine-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - all-fine-build-windows
+    - all-fine-build-macos
+    - all-fine-build-linux
+    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.all-fine-build-linux.result == 'success' && needs.all-fine-build-macos.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.all-fine-build-windows.result) }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        path: ./artifacts
+        pattern: all-fine--*
+    - run: for d in all-fine--*; do mv "$d" "${d#all-fine--}"; done; ls
+      working-directory: ./artifacts
+    - name: Check that no x64 Windows file is missing
+      run: ls -d ntsc-rs-windows-standalone ntsc-rs-windows-afterfx ntsc-rs-windows-openfx
+      working-directory: ./artifacts
+    - name: Zip Windows/Linux artifacts
+      run: 'shopt -s extglob
+
+        for dir in ntsc-rs-@(windows|linux)*/; do zip -r "${dir%/}.zip" "${dir%/}"; done
+
+        '
+      working-directory: ./artifacts
+      shell: bash
+    - id: r
+      name: Here the draft would be created
+      working-directory: ./artifacts
+      run: ls *.zip; w=without; [ -f ntsc-rs-windows-arm64.zip ] && w=with; echo "released=released $w arm64" >> "$GITHUB_OUTPUT"
+  all-fine-check:
+    name: Check all-fine
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - all-fine-build-windows
+    - all-fine-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.all-fine-release.outputs.released || 'nothing' }}
+        WANT: released with arm64
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
+  arm-failed-build-windows:
+    name: arm-failed-build-windows${{ matrix.suffix }}
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.suffix == '-arm64' }}
+    timeout-minutes: ${{ matrix.suffix == '-arm64' && 5 || 5 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - suffix: ''
+          run: sleep 20
+        - suffix: -arm64
+          run: exit 1
+    steps:
+    - run: echo file > f.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-failed--ntsc-rs-windows-standalone
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - name: Build
+      run: ${{ matrix.run }}
+      timeout-minutes: ${{ matrix.suffix == '-arm64' && 40 || 360 }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-failed--ntsc-rs-windows-afterfx
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-failed--ntsc-rs-windows-openfx
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-failed--ntsc-rs-windows-arm64
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '-arm64' }}
+  arm-failed-build-macos:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - run: echo ok
+  arm-failed-build-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - run: echo ok
+  arm-failed-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - arm-failed-build-windows
+    - arm-failed-build-macos
+    - arm-failed-build-linux
+    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.arm-failed-build-linux.result == 'success' && needs.arm-failed-build-macos.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.arm-failed-build-windows.result) }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        path: ./artifacts
+        pattern: arm-failed--*
+    - run: for d in arm-failed--*; do mv "$d" "${d#arm-failed--}"; done; ls
+      working-directory: ./artifacts
+    - name: Check that no x64 Windows file is missing
+      run: ls -d ntsc-rs-windows-standalone ntsc-rs-windows-afterfx ntsc-rs-windows-openfx
+      working-directory: ./artifacts
+    - name: Zip Windows/Linux artifacts
+      run: 'shopt -s extglob
+
+        for dir in ntsc-rs-@(windows|linux)*/; do zip -r "${dir%/}.zip" "${dir%/}"; done
+
+        '
+      working-directory: ./artifacts
+      shell: bash
+    - id: r
+      name: Here the draft would be created
+      working-directory: ./artifacts
+      run: ls *.zip; w=without; [ -f ntsc-rs-windows-arm64.zip ] && w=with; echo "released=released $w arm64" >> "$GITHUB_OUTPUT"
+  arm-failed-check:
+    name: Check arm-failed
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - arm-failed-build-windows
+    - arm-failed-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.arm-failed-release.outputs.released || 'nothing' }}
+        WANT: released without arm64
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
+  arm-step-limit-build-windows:
+    name: arm-step-limit-build-windows${{ matrix.suffix }}
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.suffix == '-arm64' }}
+    timeout-minutes: ${{ matrix.suffix == '-arm64' && 5 || 5 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - suffix: ''
+          run: sleep 100
+        - suffix: -arm64
+          run: sleep 600
+    steps:
+    - run: echo file > f.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-step-limit--ntsc-rs-windows-standalone
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - name: Build
+      run: ${{ matrix.run }}
+      timeout-minutes: ${{ matrix.suffix == '-arm64' && 1 || 360 }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-step-limit--ntsc-rs-windows-afterfx
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-step-limit--ntsc-rs-windows-openfx
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-step-limit--ntsc-rs-windows-arm64
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '-arm64' }}
+  arm-step-limit-build-macos:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - run: echo ok
+  arm-step-limit-build-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - run: echo ok
+  arm-step-limit-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - arm-step-limit-build-windows
+    - arm-step-limit-build-macos
+    - arm-step-limit-build-linux
+    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.arm-step-limit-build-linux.result == 'success' && needs.arm-step-limit-build-macos.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.arm-step-limit-build-windows.result) }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        path: ./artifacts
+        pattern: arm-step-limit--*
+    - run: for d in arm-step-limit--*; do mv "$d" "${d#arm-step-limit--}"; done; ls
+      working-directory: ./artifacts
+    - name: Check that no x64 Windows file is missing
+      run: ls -d ntsc-rs-windows-standalone ntsc-rs-windows-afterfx ntsc-rs-windows-openfx
+      working-directory: ./artifacts
+    - name: Zip Windows/Linux artifacts
+      run: 'shopt -s extglob
+
+        for dir in ntsc-rs-@(windows|linux)*/; do zip -r "${dir%/}.zip" "${dir%/}"; done
+
+        '
+      working-directory: ./artifacts
+      shell: bash
+    - id: r
+      name: Here the draft would be created
+      working-directory: ./artifacts
+      run: ls *.zip; w=without; [ -f ntsc-rs-windows-arm64.zip ] && w=with; echo "released=released $w arm64" >> "$GITHUB_OUTPUT"
+  arm-step-limit-check:
+    name: Check arm-step-limit
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - arm-step-limit-build-windows
+    - arm-step-limit-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.arm-step-limit-release.outputs.released || 'nothing' }}
+        WANT: released without arm64
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
+  arm-cancelled-build-windows:
+    name: arm-cancelled-build-windows${{ matrix.suffix }}
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.suffix == '-arm64' }}
+    timeout-minutes: ${{ matrix.suffix == '-arm64' && 1 || 5 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - suffix: ''
+          run: sleep 150
+        - suffix: -arm64
+          run: sleep 600
+    steps:
+    - run: echo file > f.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-cancelled--ntsc-rs-windows-standalone
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - name: Build
+      run: ${{ matrix.run }}
+      timeout-minutes: ${{ matrix.suffix == '-arm64' && 40 || 360 }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-cancelled--ntsc-rs-windows-afterfx
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-cancelled--ntsc-rs-windows-openfx
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-cancelled--ntsc-rs-windows-arm64
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '-arm64' }}
+  arm-cancelled-build-macos:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - run: echo ok
+  arm-cancelled-build-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - run: echo ok
+  arm-cancelled-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - arm-cancelled-build-windows
+    - arm-cancelled-build-macos
+    - arm-cancelled-build-linux
+    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.arm-cancelled-build-linux.result == 'success' && needs.arm-cancelled-build-macos.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.arm-cancelled-build-windows.result) }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        path: ./artifacts
+        pattern: arm-cancelled--*
+    - run: for d in arm-cancelled--*; do mv "$d" "${d#arm-cancelled--}"; done; ls
+      working-directory: ./artifacts
+    - name: Check that no x64 Windows file is missing
+      run: ls -d ntsc-rs-windows-standalone ntsc-rs-windows-afterfx ntsc-rs-windows-openfx
+      working-directory: ./artifacts
+    - name: Zip Windows/Linux artifacts
+      run: 'shopt -s extglob
+
+        for dir in ntsc-rs-@(windows|linux)*/; do zip -r "${dir%/}.zip" "${dir%/}"; done
+
+        '
+      working-directory: ./artifacts
+      shell: bash
+    - id: r
+      name: Here the draft would be created
+      working-directory: ./artifacts
+      run: ls *.zip; w=without; [ -f ntsc-rs-windows-arm64.zip ] && w=with; echo "released=released $w arm64" >> "$GITHUB_OUTPUT"
+  arm-cancelled-check:
+    name: Check arm-cancelled
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - arm-cancelled-build-windows
+    - arm-cancelled-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.arm-cancelled-release.outputs.released || 'nothing' }}
+        WANT: released without arm64
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
+  x64-failed-build-windows:
+    name: x64-failed-build-windows${{ matrix.suffix }}
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.suffix == '-arm64' }}
+    timeout-minutes: ${{ matrix.suffix == '-arm64' && 5 || 5 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - suffix: ''
+          run: exit 1
+        - suffix: -arm64
+          run: echo ok
+    steps:
+    - run: echo file > f.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-failed--ntsc-rs-windows-standalone
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - name: Build
+      run: ${{ matrix.run }}
+      timeout-minutes: ${{ matrix.suffix == '-arm64' && 40 || 360 }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-failed--ntsc-rs-windows-afterfx
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-failed--ntsc-rs-windows-openfx
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-failed--ntsc-rs-windows-arm64
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '-arm64' }}
+  x64-failed-build-macos:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - run: echo ok
+  x64-failed-build-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - run: echo ok
+  x64-failed-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - x64-failed-build-windows
+    - x64-failed-build-macos
+    - x64-failed-build-linux
+    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.x64-failed-build-linux.result == 'success' && needs.x64-failed-build-macos.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.x64-failed-build-windows.result) }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        path: ./artifacts
+        pattern: x64-failed--*
+    - run: for d in x64-failed--*; do mv "$d" "${d#x64-failed--}"; done; ls
+      working-directory: ./artifacts
+    - name: Check that no x64 Windows file is missing
+      run: ls -d ntsc-rs-windows-standalone ntsc-rs-windows-afterfx ntsc-rs-windows-openfx
+      working-directory: ./artifacts
+    - name: Zip Windows/Linux artifacts
+      run: 'shopt -s extglob
+
+        for dir in ntsc-rs-@(windows|linux)*/; do zip -r "${dir%/}.zip" "${dir%/}"; done
+
+        '
+      working-directory: ./artifacts
+      shell: bash
+    - id: r
+      name: Here the draft would be created
+      working-directory: ./artifacts
+      run: ls *.zip; w=without; [ -f ntsc-rs-windows-arm64.zip ] && w=with; echo "released=released $w arm64" >> "$GITHUB_OUTPUT"
+  x64-failed-check:
+    name: Check x64-failed
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - x64-failed-build-windows
+    - x64-failed-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.x64-failed-release.outputs.released || 'nothing' }}
+        WANT: nothing
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
+  x64-cancelled-build-windows:
+    name: x64-cancelled-build-windows${{ matrix.suffix }}
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.suffix == '-arm64' }}
+    timeout-minutes: ${{ matrix.suffix == '-arm64' && 5 || 1 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - suffix: ''
+          run: sleep 600
+        - suffix: -arm64
+          run: echo ok
+    steps:
+    - run: echo file > f.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-cancelled--ntsc-rs-windows-standalone
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - name: Build
+      run: ${{ matrix.run }}
+      timeout-minutes: ${{ matrix.suffix == '-arm64' && 40 || 360 }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-cancelled--ntsc-rs-windows-afterfx
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-cancelled--ntsc-rs-windows-openfx
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-cancelled--ntsc-rs-windows-arm64
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '-arm64' }}
+  x64-cancelled-build-macos:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - run: echo ok
+  x64-cancelled-build-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - run: echo ok
+  x64-cancelled-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - x64-cancelled-build-windows
+    - x64-cancelled-build-macos
+    - x64-cancelled-build-linux
+    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.x64-cancelled-build-linux.result == 'success' && needs.x64-cancelled-build-macos.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.x64-cancelled-build-windows.result) }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        path: ./artifacts
+        pattern: x64-cancelled--*
+    - run: for d in x64-cancelled--*; do mv "$d" "${d#x64-cancelled--}"; done; ls
+      working-directory: ./artifacts
+    - name: Check that no x64 Windows file is missing
+      run: ls -d ntsc-rs-windows-standalone ntsc-rs-windows-afterfx ntsc-rs-windows-openfx
+      working-directory: ./artifacts
+    - name: Zip Windows/Linux artifacts
+      run: 'shopt -s extglob
+
+        for dir in ntsc-rs-@(windows|linux)*/; do zip -r "${dir%/}.zip" "${dir%/}"; done
+
+        '
+      working-directory: ./artifacts
+      shell: bash
+    - id: r
+      name: Here the draft would be created
+      working-directory: ./artifacts
+      run: ls *.zip; w=without; [ -f ntsc-rs-windows-arm64.zip ] && w=with; echo "released=released $w arm64" >> "$GITHUB_OUTPUT"
+  x64-cancelled-check:
+    name: Check x64-cancelled
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - x64-cancelled-build-windows
+    - x64-cancelled-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.x64-cancelled-release.outputs.released || 'nothing' }}
+        WANT: nothing
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
+  both-cancelled-build-windows:
+    name: both-cancelled-build-windows${{ matrix.suffix }}
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.suffix == '-arm64' }}
+    timeout-minutes: ${{ matrix.suffix == '-arm64' && 1 || 1 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - suffix: ''
+          run: sleep 600
+        - suffix: -arm64
+          run: sleep 600
+    steps:
+    - run: echo file > f.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: both-cancelled--ntsc-rs-windows-standalone
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - name: Build
+      run: ${{ matrix.run }}
+      timeout-minutes: ${{ matrix.suffix == '-arm64' && 40 || 360 }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: both-cancelled--ntsc-rs-windows-afterfx
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: both-cancelled--ntsc-rs-windows-openfx
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: both-cancelled--ntsc-rs-windows-arm64
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '-arm64' }}
+  both-cancelled-build-macos:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - run: echo ok
+  both-cancelled-build-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - run: echo ok
+  both-cancelled-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - both-cancelled-build-windows
+    - both-cancelled-build-macos
+    - both-cancelled-build-linux
+    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.both-cancelled-build-linux.result == 'success' && needs.both-cancelled-build-macos.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.both-cancelled-build-windows.result) }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        path: ./artifacts
+        pattern: both-cancelled--*
+    - run: for d in both-cancelled--*; do mv "$d" "${d#both-cancelled--}"; done; ls
+      working-directory: ./artifacts
+    - name: Check that no x64 Windows file is missing
+      run: ls -d ntsc-rs-windows-standalone ntsc-rs-windows-afterfx ntsc-rs-windows-openfx
+      working-directory: ./artifacts
+    - name: Zip Windows/Linux artifacts
+      run: 'shopt -s extglob
+
+        for dir in ntsc-rs-@(windows|linux)*/; do zip -r "${dir%/}.zip" "${dir%/}"; done
+
+        '
+      working-directory: ./artifacts
+      shell: bash
+    - id: r
+      name: Here the draft would be created
+      working-directory: ./artifacts
+      run: ls *.zip; w=without; [ -f ntsc-rs-windows-arm64.zip ] && w=with; echo "released=released $w arm64" >> "$GITHUB_OUTPUT"
+  both-cancelled-check:
+    name: Check both-cancelled
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - both-cancelled-build-windows
+    - both-cancelled-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.both-cancelled-release.outputs.released || 'nothing' }}
+        WANT: nothing
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
+  macos-failed-build-windows:
+    name: macos-failed-build-windows${{ matrix.suffix }}
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.suffix == '-arm64' }}
+    timeout-minutes: ${{ matrix.suffix == '-arm64' && 5 || 5 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - suffix: ''
+          run: echo ok
+        - suffix: -arm64
+          run: echo ok
+    steps:
+    - run: echo file > f.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: macos-failed--ntsc-rs-windows-standalone
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - name: Build
+      run: ${{ matrix.run }}
+      timeout-minutes: ${{ matrix.suffix == '-arm64' && 40 || 360 }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: macos-failed--ntsc-rs-windows-afterfx
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: macos-failed--ntsc-rs-windows-openfx
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '' }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: macos-failed--ntsc-rs-windows-arm64
+        path: f.txt
+        retention-days: 1
+      if: ${{ matrix.suffix == '-arm64' }}
+  macos-failed-build-macos:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - run: exit 1
+  macos-failed-build-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - run: echo ok
+  macos-failed-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - macos-failed-build-windows
+    - macos-failed-build-macos
+    - macos-failed-build-linux
+    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.macos-failed-build-linux.result == 'success' && needs.macos-failed-build-macos.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.macos-failed-build-windows.result) }}
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        path: ./artifacts
+        pattern: macos-failed--*
+    - run: for d in macos-failed--*; do mv "$d" "${d#macos-failed--}"; done; ls
+      working-directory: ./artifacts
+    - name: Check that no x64 Windows file is missing
+      run: ls -d ntsc-rs-windows-standalone ntsc-rs-windows-afterfx ntsc-rs-windows-openfx
+      working-directory: ./artifacts
+    - name: Zip Windows/Linux artifacts
+      run: 'shopt -s extglob
+
+        for dir in ntsc-rs-@(windows|linux)*/; do zip -r "${dir%/}.zip" "${dir%/}"; done
+
+        '
+      working-directory: ./artifacts
+      shell: bash
+    - id: r
+      name: Here the draft would be created
+      working-directory: ./artifacts
+      run: ls *.zip; w=without; [ -f ntsc-rs-windows-arm64.zip ] && w=with; echo "released=released $w arm64" >> "$GITHUB_OUTPUT"
+  macos-failed-check:
+    name: Check macos-failed
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - macos-failed-build-windows
+    - macos-failed-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.macos-failed-release.outputs.released || 'nothing' }}
+        WANT: nothing
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
