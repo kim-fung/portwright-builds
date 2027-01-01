@@ -1,0 +1,43 @@
+# Where does the Arm64 build of QOwnNotes close when Git is switched on for the note folder? Publishes nothing.
+name: b6-qownnotes-libgit2
+run-name: QOwnNotes on Windows Arm64, only its libgit2
+'on':
+  workflow_dispatch: null
+permissions:
+  contents: read
+  actions: read
+env:
+  QON: 744f4bfd925bc873b45febe5f4b15d8ea20e4812
+jobs:
+  libgit2:
+    name: only libgit2, ${{ matrix.type }}
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        type: [Release, Debug]
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with: {persist-credentials: false, path: pw-tools}
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with: {persist-credentials: false, repository: pbek/QOwnNotes, ref: '${{ env.QON }}', path: qon}
+    - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+      with: {arch: arm64}
+    - shell: pwsh
+      run: |
+        cmake -S pw-tools/scripts/qownnotes/git -B b -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.type }} "-DQON=$($PWD.Path.Replace('\','/'))/qon" > log.txt 2>&1
+        if ($LASTEXITCODE) { Get-Content log.txt -Tail 30; exit 1 }
+        cmake --build b > log2.txt 2>&1
+        if ($LASTEXITCODE) { Get-Content log2.txt -Tail 30; exit 1 }
+        'START'
+        Get-Content log2.txt | Select-String 'warning'
+        mkdir C:\notes | Out-Null; 'hello' > C:\notes\a.md
+        b\gittest.exe C:\notes; 'RESULT first {0:X8}' -f $LASTEXITCODE
+        'more' >> C:\notes\a.md
+        b\gittest.exe C:\notes; 'RESULT second {0:X8}' -f $LASTEXITCODE
+        git -C C:\notes -c safe.directory=* log --oneline
+        cmake -S qon/tests/bundled-libgit2 -B t -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.type }} > log3.txt 2>&1; cmake --build t >> log3.txt 2>&1
+        if ($LASTEXITCODE) { Get-Content log3.txt -Tail 20 }
+        ctest --test-dir t --output-on-failure; 'RESULT project test {0:X8}' -f $LASTEXITCODE
+        exit 0
