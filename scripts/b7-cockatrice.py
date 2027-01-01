@@ -20,7 +20,7 @@ def press(*keys):
     """Presses the keys together, as virtual key codes"""
     for k in keys: ctypes.windll.user32.keybd_event(k, ctypes.windll.user32.MapVirtualKeyW(k, 0), 0, 0); time.sleep(0.05)
     for k in reversed(keys): ctypes.windll.user32.keybd_event(k, ctypes.windll.user32.MapVirtualKeyW(k, 0), 2, 0); time.sleep(0.05)
-ENTER, CTRL, S, D = 13, 17, 83, 68
+ENTER, CTRL, ALT, S, D, Y = 13, 17, 18, 83, 68, 89
 
 def log(): return log_file.read_text('utf-8', 'replace') if log_file.exists() else ''
 
@@ -59,7 +59,7 @@ def close(p, name):
     for _ in range(4):
         try: code = p.wait(5); break
         except subprocess.TimeoutExpired:
-            code = 'still open'; picture(name + '-closing'); press(ENTER)
+            code = 'still open'; picture(name + '-closing'); press(ALT, Y)
     check(f'{name}: closes', code == 0, code)
     if code == 'still open': p.kill(); p.wait()
 
@@ -86,7 +86,8 @@ card = '<card><name>{0}</name><text>{1}</text><prop><layout>normal</layout><side
     + '</cards></cockatrice_carddatabase>\n', 'utf-8')
 deck = out / 'test.cod'
 deck.write_text('<?xml version="1.0" encoding="UTF-8"?>\n<cockatrice_deck version="1"><deckname>Test deck</deckname><comments></comments><zone name="main"><card number="24" name="Test Forest"/><card number="36" name="Test Bear"/></zone></cockatrice_deck>\n', 'utf-8')
-ini('personal.ini', 'personal', tipOfDay__showTips='false', showTips='false', crashReportingMode='2')
+ini('personal.ini', 'personal', crashReportingMode='2')
+ini('personal.ini', 'tipOfDay', showTips='false')
 ini('deck_editor.ini', 'deckeditor', defaultDeckEditorType='0')
 ini('updates.ini', 'updates', startupUpdateCheck='true', cardUpdateCheckInterval='9999', startupCardUpdateCheckPromptForUpdate='false')
 
@@ -134,6 +135,7 @@ close(p, 'game')
 ini('debug.ini', 'localgame', onStartup='false')
 
 # Its own server, and the app logs in to it
+subprocess.run(['netsh', 'advfirewall', 'firewall', 'add', 'rule', 'name=servatrice', 'dir=in', 'action=allow', f'program={exe.parent / "servatrice.exe"}'])
 server_log = open(out / 'servatrice.log', 'w')
 s = subprocess.Popen([str(exe.parent / 'servatrice.exe'), '--config', str(pathlib.Path(sys.argv[4]).resolve()), '--log-to-console'], stdout=server_log, stderr=subprocess.STDOUT, cwd=out)
 time.sleep(10); check('server runs', s.poll() is None, s.poll())
