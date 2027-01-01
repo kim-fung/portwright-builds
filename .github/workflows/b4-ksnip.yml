@@ -101,8 +101,15 @@ jobs:
         [W.M]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
         if (!$p.WaitForExit(30000)) { $p.Kill() }
         # The cursor is an item in the editor, so a saved file doesn't have it: take a picture of the editor.
-        (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 3
-        Move-Mouse 480 330; Move-Mouse 500 350
+        foreach ($try in 1..10) {
+          Get-Process WindowsTerminal, wsl, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+          (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 3
+          Move-Mouse 480 330; Move-Mouse 500 350
+          [W.M]::GetCursorInfo($i) | Out-Null; $arrow = [BitConverter]::ToInt64($i, 8) -eq 65539
+          if ($arrow) { break }
+        }
+        "Arrow cursor: $arrow, try $try"
+        if (!$arrow) { exit 1 }
         $p = Start-Process packageDir/ksnip.exe -ArgumentList '--fullscreen','--cursor' -PassThru
         Start-Sleep 12
         $p.Refresh(); [W.M]::ShowWindow($p.MainWindowHandle, 3) | Out-Null; Start-Sleep 3
@@ -264,8 +271,15 @@ jobs:
         [W.M]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
         if (!$p.WaitForExit(30000)) { $p.Kill() }
         # The cursor is an item in the editor, so a saved file doesn't have it: take a picture of the editor.
-        (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 3
-        Move-Mouse 480 330; Move-Mouse 500 350
+        foreach ($try in 1..10) {
+          Get-Process WindowsTerminal, wsl, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+          (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 3
+          Move-Mouse 480 330; Move-Mouse 500 350
+          [W.M]::GetCursorInfo($i) | Out-Null; $arrow = [BitConverter]::ToInt64($i, 8) -eq 65539
+          if ($arrow) { break }
+        }
+        "Arrow cursor: $arrow, try $try"
+        if (!$arrow) { exit 1 }
         $p = Start-Process packageDir/ksnip.exe -ArgumentList '--fullscreen','--cursor' -PassThru
         Start-Sleep 12
         $p.Refresh(); [W.M]::ShowWindow($p.MainWindowHandle, 3) | Out-Null; Start-Sleep 3
