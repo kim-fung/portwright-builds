@@ -79,7 +79,7 @@ jobs:
     - name: The new scripts stop on errors
       if: matrix.arch == 'arm64'
       run: |-
-        function Try($what, $unwanted) {
+        function Test-Stop($what, $unwanted) {
           foreach ($script in 'windows-arm64', 'SNAPSHOT-windows-arm64') {
             $text = & ".\scripts\build\create-distribution-$script.bat" 9.9.9 2>&1 | Out-String
             "$what, ${script}: exit code $LASTEXITCODE"
@@ -87,7 +87,7 @@ jobs:
             if ($unwanted -and $text -match $unwanted) { $text; throw "The script came to: $unwanted" }
           }
         }
-        Try 'jlink fails (the runtime folder exists)' 'Creating the installer package'
+        Test-Stop 'jlink fails (the runtime folder exists)' 'Creating the installer package'
         Rename-Item build\dist dist-away
         foreach ($script in 'windows-arm64', 'SNAPSHOT-windows-arm64') {
           Remove-Item "$env:JAVA_HOME\runtime" -Recurse -Force
