@@ -113,7 +113,7 @@ index 6ba16ed..d54f3d6 100644
 +          path: installer/${{ matrix.setup }}.exe
            if-no-files-found: error
 diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
-index 35dad2a..8fe4c7d 100644
+index 35dad2a..a947857 100644
 --- a/.github/workflows/release.yml
 +++ b/.github/workflows/release.yml
 @@ -7,6 +7,7 @@ name: Release
@@ -136,14 +136,17 @@ index 35dad2a..8fe4c7d 100644
      runs-on: ubuntu-latest
      permissions:
        contents: write
-@@ -88,7 +94,9 @@ jobs:
+@@ -88,7 +94,12 @@ jobs:
            ls -l dist
  
        - name: Write the release notes
 -        run: python3 .github/scripts/release_notes.py "$VERSION" > notes.md
 +        run: |
 +          python3 .github/scripts/release_notes.py "$VERSION" > notes.md
-+          [ -s dist/PrismDesktopSetup-arm64.exe ] || sed -i '/^| Windows (Arm64) |/d' notes.md
++          if [ ! -s dist/PrismDesktopSetup-arm64.exe ]; then
++            echo "::warning::PrismDesktopSetup-arm64.exe is missing; re-run the Arm64 job"
++            sed -i '/^| Windows (Arm64) |/d' notes.md
++          fi
  
        - name: Write SHA256SUMS
          working-directory: dist

@@ -1,0 +1,261 @@
+# Builds Prism Desktop from a pinned commit with the change in patches/, with the steps of its release workflow, then installs it and connects it to a small Home Assistant stand-in. Also installs the Arm64 version over the x64 one. Publishes nothing.
+name: Prism Desktop on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-prism-desktop.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    name: build (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - arch: x64
+          runner: windows-2025
+          setup: PrismDesktopSetup
+        - arch: arm64
+          runner: windows-11-arm
+          setup: PrismDesktopSetup-arm64
+          iscc-args: /DArm64
+    defaults:
+      run:
+        shell: pwsh
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: lasselian/prism-desktop
+        ref: 2e69d78654381e276577d8f0d420917dc1ebc779
+        persist-credentials: false
+        fetch-depth: 0
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/prism-desktop.patch
+        git diff --stat
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.11'
+        architecture: ${{ matrix.arch }}
+    - name: Read and check the version
+      id: version
+      run: |
+        $match = Select-String -Path core/build_info.py -Pattern '^APP_VERSION\s*=\s*"([^"]+)"'
+        if (-not $match) { Write-Error "APP_VERSION not found in core/build_info.py"; exit 1 }
+        $version = $match.Matches[0].Groups[1].Value
+        Write-Output "APP_VERSION: $version"
+        if ($env:GITHUB_REF_TYPE -eq 'tag') {
+          $tag = $env:GITHUB_REF_NAME -replace '^v', ''
+          if ($tag -ne $version) {
+            Write-Output "::error::Tag $env:GITHUB_REF_NAME does not match APP_VERSION $version in core/build_info.py"
+            exit 1
+          }
+        }
+        "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+    - name: Install Dependencies
+      timeout-minutes: ${{ matrix.arch == 'arm64' && 30 || 360 }}
+      run: |
+        python -m pip install --upgrade pip
+        python -m pip install --prefer-binary --no-cache-dir -r requirements.txt pyinstaller
+    - name: Build PrismDesktop.exe
+      timeout-minutes: ${{ matrix.arch == 'arm64' && 30 || 360 }}
+      run: python build_exe.py
+    - name: Build PrismDesktopSetup.exe
+      timeout-minutes: ${{ matrix.arch == 'arm64' && 10 || 360 }}
+      run: |
+        $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+        if (-not (Test-Path $iscc)) {
+          $found = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $found) { Write-Error "Inno Setup (ISCC.exe) not found on the runner"; exit 1 }
+          $iscc = $found.Source
+        }
+        & $iscc "/DMyAppVersion=${{ steps.version.outputs.version }}" ${{ matrix.iscc-args }} setup.iss
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        if (-not (Test-Path installer/${{ matrix.setup }}.exe)) {
+          Write-Error "installer/${{ matrix.setup }}.exe was not produced"; exit 1
+        }
+        Get-Item installer/${{ matrix.setup }}.exe | Format-List Name, Length
+    - name: In-app update test
+      timeout-minutes: 10
+      run: |
+        $inst = (Resolve-Path installer/${{ matrix.setup }}.exe).Path
+        $appDir = Join-Path $env:LOCALAPPDATA 'Programs\Prism Desktop'
+        $tmp = $env:RUNNER_TEMP
+
+        # 1. An existing install, as users have it
+        # Wait for the installer process only: -Wait would also wait for the
+        # Prism it launches at the end, which keeps running.
+        $first = Start-Process $inst -ArgumentList '/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES', "/LOG=$tmp\first-install.log" -PassThru
+        if (-not $first.WaitForExit(180000)) { Write-Output "::error::The first install did not finish in 3 minutes"; exit 1 }
+        Start-Sleep -Seconds 5
+        Get-Process PrismDesktop -ErrorAction SilentlyContinue | Stop-Process -Force
+        if (-not (Test-Path "$appDir\PrismDesktop.exe")) {
+          Get-Content "$tmp\first-install.log" -ErrorAction SilentlyContinue
+          Write-Output "::error::The first install did not create $appDir\PrismDesktop.exe"; exit 1
+        }
+
+        # 2. The stand-in app
+        python -m pip install -q aiohttp
+        Get-Process PrismDesktop -ErrorAction Ignore | Stop-Process -Force
+        $app = "$env:LOCALAPPDATA\Programs\Prism Desktop"
+        Start-Process "$app\unins000.exe" -ArgumentList /VERYSILENT, /SUPPRESSMSGBOXES, /NORESTART -Wait
+        for ($i = 0; $i -lt 30 -and (Test-Path "$app\PrismDesktop.exe"); $i++) { Start-Sleep 1 }
+        if (Test-Path "$app\PrismDesktop.exe") { throw 'Prism is still installed' }
+        Start-Process python -ArgumentList "pw/scripts/b8-prism-ha.py", "$env:RUNNER_TEMP\ha.log" -WindowStyle Hidden
+        ./pw/scripts/b8-prism-settings.ps1
+    - uses: ./pw/start-test
+      with:
+        path: installer/${{ matrix.setup }}.exe
+        main: PrismDesktop.exe
+        window: 'true'
+        seconds: '30'
+        expect: ${{ matrix.arch }}
+        arguments: --show
+        script: '& "$env:GITHUB_WORKSPACE\pw\scripts\b8-prism-click.ps1"'
+        artifact: prism-start-${{ matrix.arch }}
+  over:
+    name: Arm64 over x64 (${{ matrix.x64 }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        x64: [released 2.0.1, built here]
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.11'
+        architecture: arm64
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: PrismDesktop-Windows-*
+        path: new
+        merge-multiple: true
+    - name: Get the x64 installer
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        mkdir old | Out-Null
+        if ('${{ matrix.x64 }}' -eq 'built here') { Move-Item new/PrismDesktopSetup.exe old }
+        else {
+          gh release download 2.0.1 -R lasselian/prism-desktop -p PrismDesktopSetup.exe -D old
+          if ((Get-FileHash old/PrismDesktopSetup.exe).Hash -ne 'f268413280670decd941a702e8ad877a88aeb23de8e18c5bb4a61da87692fb8e') { throw 'Not the released file' }
+        }
+        Get-ChildItem old, new | ForEach-Object { "$($_.Length) $($_.FullName)" }
+    - name: Install x64, sign in, and install Arm64 over it while the x64 version is open
+      id: over
+      run: |-
+        python -m pip install -q aiohttp pefile
+        ./pw/scripts/b8-prism-over.ps1 -Old old/PrismDesktopSetup.exe -New new/PrismDesktopSetup-arm64.exe
+    - name: Does an Arm64 file ask for one of the x64 files?
+      run: python pw/scripts/b8-prism-imports.py $env:RUNNER_TEMP/left.txt "$env:LOCALAPPDATA/Programs/Prism Desktop"
+    - name: Record every file that Windows opens in the app's folder
+      run: |-
+        auditpol /set /subcategory:'{0CCE921D-69AE-11D9-BED3-505054503030}' /success:enable
+        if ($LASTEXITCODE) { exit 1 }
+        wevtutil sl Security /ms:209715200
+        $app = "$env:LOCALAPPDATA\Programs\Prism Desktop"
+        $acl = Get-Acl $app -Audit
+        $acl.AddAuditRule([Security.AccessControl.FileSystemAuditRule]::new('Everyone', 'ReadData, ExecuteFile', 'ContainerInherit, ObjectInherit', 'None', 'Success'))
+        Set-Acl $app $acl
+    - uses: ./pw/start-test
+      with:
+        path: ${{ steps.over.outputs.path }}
+        main: PrismDesktop.exe
+        window: 'true'
+        seconds: '30'
+        expect: arm64
+        arguments: --show
+        script: |-
+          & "$env:GITHUB_WORKSPACE\pw\scripts\b8-prism-click.ps1"
+          & "$env:GITHUB_WORKSPACE\pw\scripts\b8-prism-loaded.ps1"
+        artifact: prism-over-${{ matrix.x64 == 'built here' && 'built' || 'released' }}
+    - name: Uninstall
+      run: |-
+        $app = "$env:LOCALAPPDATA\Programs\Prism Desktop"
+        Start-Process "$app\unins000.exe" -ArgumentList /VERYSILENT, /SUPPRESSMSGBOXES, /NORESTART -Wait
+        for ($i = 0; $i -lt 30 -and (Test-Path $app); $i++) { Start-Sleep 1 }
+        "Files left in the app's folder: $(@(Get-ChildItem $app -Recurse -File -ErrorAction Ignore).Count)"
+        "Settings still there: $(Test-Path "$env:APPDATA\PrismDesktop\config.json")"
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: lasselian/prism-desktop
+        ref: 2e69d78654381e276577d8f0d420917dc1ebc779
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/prism-desktop.patch
+        git diff --stat
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - name: The project's tests and style checks
+      env:
+        QT_QPA_PLATFORM: offscreen
+      run: |-
+        sudo apt-get update -qq && sudo apt-get install -y -qq libegl1 libgl1 libxkbcommon0 libdbus-1-3 libpulse0 libxcb-cursor0 > /dev/null
+        python -m pip install -q -r requirements.txt -r tests/requirements-dev.txt ruff==0.8.6
+        ruff check services tests .github
+        ruff format --check services tests .github
+        python -m pytest tests/services/test_auto_updater.py tests/test_build_scripts.py
+  notes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: lasselian/prism-desktop
+        ref: 2e69d78654381e276577d8f0d420917dc1ebc779
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/prism-desktop.patch
+        git diff --stat
+    - name: The step "Write the release notes" with and without the Arm64 installer
+      env:
+        VERSION: 2.0.1
+        STEP_SHELL: bash
+      run: |-
+        python3 -c 'import yaml' || python3 -m pip install -q --break-system-packages pyyaml
+        step() { python3 pw/scripts/b6-p-step.py .github/workflows/release.yml publish 'Write the release notes' | tee out.txt; grep '^| Windows' notes.md; }
+        warning='::warning::PrismDesktopSetup-arm64.exe is missing; re-run the Arm64 job'
+        mkdir dist
+        echo 'Without the file:'; step
+        grep -xF "$warning" out.txt
+        if grep -F arm64.exe notes.md; then exit 1; fi
+        grep -xF '| Windows | `PrismDesktopSetup.exe` |' notes.md
+        echo 'With the file:'; echo x > dist/PrismDesktopSetup-arm64.exe; step
+        if grep -xF "$warning" out.txt; then exit 1; fi
+        grep -xF '| Windows (Arm64) | `PrismDesktopSetup-arm64.exe` |' notes.md
