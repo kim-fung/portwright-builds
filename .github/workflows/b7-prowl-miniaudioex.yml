@@ -2,9 +2,6 @@
 name: miniaudioex for Prowl on Windows Arm64
 'on':
   workflow_dispatch: null
-  push:
-    paths:
-    - .github/workflows/b7-prowl-miniaudioex.yml
 permissions:
   contents: read
 jobs:
