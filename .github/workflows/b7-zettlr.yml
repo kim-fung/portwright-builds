@@ -45,8 +45,24 @@ jobs:
     - name: yarn lint
       run: yarn lint
     - name: yarn test
-      if: ${{ !cancelled() }}
+      if: ${{ !cancelled() && runner.os == 'Linux' }}
       run: yarn test
+    # Some tests for file paths expect Linux and fail on every Windows machine.
+    - name: yarn test, with and without the patch
+      if: ${{ !cancelled() && runner.os == 'Windows' }}
+      run: |-
+        yarn test --reporter json --reporter-option output=../with.json || true
+        git apply -R ../pw/patches/zettlr.patch
+        yarn test --reporter json --reporter-option output=../without.json || true
+        node - <<'EOF'
+        const load = (f) => JSON.parse(require('fs').readFileSync(f, 'utf8'))
+        const a = load('../with.json'), b = load('../without.json')
+        const names = (r) => r.failures.map((t) => t.fullTitle).sort()
+        console.log('With the patch:', a.stats.passes, 'passed,', a.stats.failures, 'failed. Without:', b.stats.passes, 'passed,', b.stats.failures, 'failed.')
+        console.log(names(a).join('\n'))
+        require('assert').deepEqual(names(a), names(b))
+        require('assert')(a.stats.passes > 100 && a.stats.passes === b.stats.passes)
+        EOF
   build:
     name: Build (${{ matrix.arch }})
     strategy:
@@ -121,7 +137,8 @@ jobs:
         let bad = 0
         for (const f of fs.readdirSync(dir, { recursive: true }).filter((f) => /\.(exe|dll|node)$/i.test(f))) {
           const b = fs.readFileSync(path.join(dir, f)), m = b.readUInt16LE(b.readUInt32LE(60) + 4).toString(16)
-          const expected = path.basename(f) === 'pandoc.exe' ? '8664' : want
+          // elevate.exe is electron-builder's own helper, which is 32-bit in every app
+          const expected = { 'pandoc.exe': '8664', 'elevate.exe': '14c' }[path.basename(f)] ?? want
           console.log(m, f, m === expected ? '' : 'WRONG')
           if (m !== expected) bad++
         }

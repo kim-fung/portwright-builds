@@ -91,7 +91,7 @@ jobs:
         b = yaml.safe_load(open('pw/.github/workflows/b7-zettlr-called.yml'))['jobs']['prepare_release']
         assert a['if'] == b['if'] and a['needs'] == b['needs'], (a['if'], b['if'])
         step = next(s for s in a['steps'] if s.get('name') == 'Retrieve installers (Windows arm64)')
-        assert step['if'] == "${{ needs.build_win_arm64.result == 'success' }}"
+        assert step['if'] == '$' + "{{ needs.build_win_arm64.result == 'success' }}"
         EOF
         mkdir release
         for f in x64.dmg arm64.dmg x86_64.AppImage arm64.AppImage amd64.deb arm64.deb x86_64.rpm aarch64.rpm; do echo $f > "release/Zettlr-$version-$f"; done
