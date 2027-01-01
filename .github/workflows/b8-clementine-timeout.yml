@@ -1,0 +1,164 @@
+# When does Clementine release, with the Arm64 change? Stand-ins for the Windows builds, the signing jobs and the release, with the project's conditions. Red on purpose, because some builds have to fail: the job "Result" says if everything was as expected. Publishes nothing.
+name: Clementine release condition
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-clementine-timeout.yml
+permissions:
+  contents: read
+jobs:
+  build_mingw_arm64_failed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      signing-policy: "release-signing"
+    steps:
+      - run: 'true'
+  build_mingw_arm64_arm64_failed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: ${{ github.event_name != 'pull_request' }}
+    steps:
+      - run: exit 1
+  sign_binaries_mingw_arm64_failed:
+    needs: build_mingw_arm64_failed
+    if: needs.build_mingw_arm64_failed.outputs.signing-policy != ''
+    runs-on: ubuntu-latest
+    steps:
+      - run: 'true'
+  installer_mingw_arm64_failed:
+    needs: [build_mingw_arm64_failed, sign_binaries_mingw_arm64_failed]
+    runs-on: ubuntu-latest
+    steps:
+      - run: 'true'
+  sign_installer_mingw_arm64_failed:
+    needs: [build_mingw_arm64_failed, installer_mingw_arm64_failed]
+    runs-on: ubuntu-latest
+    steps:
+      - run: 'true'
+  release_arm64_failed:
+    if: ${{ !cancelled() && !failure() }}
+    needs: [build_mingw_arm64_failed, build_mingw_arm64_arm64_failed, sign_installer_mingw_arm64_failed]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "A release would be published"
+  build_mingw_arm64_cancelled:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      signing-policy: "release-signing"
+    steps:
+      - run: 'true'
+  build_mingw_arm64_arm64_cancelled:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    continue-on-error: ${{ github.event_name != 'pull_request' }}
+    steps:
+      - run: sleep 300
+  sign_binaries_mingw_arm64_cancelled:
+    needs: build_mingw_arm64_cancelled
+    if: needs.build_mingw_arm64_cancelled.outputs.signing-policy != ''
+    runs-on: ubuntu-latest
+    steps:
+      - run: 'true'
+  installer_mingw_arm64_cancelled:
+    needs: [build_mingw_arm64_cancelled, sign_binaries_mingw_arm64_cancelled]
+    runs-on: ubuntu-latest
+    steps:
+      - run: 'true'
+  sign_installer_mingw_arm64_cancelled:
+    needs: [build_mingw_arm64_cancelled, installer_mingw_arm64_cancelled]
+    runs-on: ubuntu-latest
+    steps:
+      - run: 'true'
+  release_arm64_cancelled:
+    if: ${{ !cancelled() && !failure() }}
+    needs: [build_mingw_arm64_cancelled, build_mingw_arm64_arm64_cancelled, sign_installer_mingw_arm64_cancelled]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "A release would be published"
+  build_mingw_x64_failed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      signing-policy: "release-signing"
+    steps:
+      - run: exit 1
+  build_mingw_arm64_x64_failed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: ${{ github.event_name != 'pull_request' }}
+    steps:
+      - run: 'true'
+  sign_binaries_mingw_x64_failed:
+    needs: build_mingw_x64_failed
+    if: needs.build_mingw_x64_failed.outputs.signing-policy != ''
+    runs-on: ubuntu-latest
+    steps:
+      - run: 'true'
+  installer_mingw_x64_failed:
+    needs: [build_mingw_x64_failed, sign_binaries_mingw_x64_failed]
+    runs-on: ubuntu-latest
+    steps:
+      - run: 'true'
+  sign_installer_mingw_x64_failed:
+    needs: [build_mingw_x64_failed, installer_mingw_x64_failed]
+    runs-on: ubuntu-latest
+    steps:
+      - run: 'true'
+  release_x64_failed:
+    if: ${{ !cancelled() && !failure() }}
+    needs: [build_mingw_x64_failed, build_mingw_arm64_x64_failed, sign_installer_mingw_x64_failed]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "A release would be published"
+  build_mingw_unsigned_arm64_cancelled:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      signing-policy: ""
+    steps:
+      - run: 'true'
+  build_mingw_arm64_unsigned_arm64_cancelled:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    continue-on-error: ${{ github.event_name != 'pull_request' }}
+    steps:
+      - run: sleep 300
+  sign_binaries_mingw_unsigned_arm64_cancelled:
+    needs: build_mingw_unsigned_arm64_cancelled
+    if: needs.build_mingw_unsigned_arm64_cancelled.outputs.signing-policy != ''
+    runs-on: ubuntu-latest
+    steps:
+      - run: 'true'
+  installer_mingw_unsigned_arm64_cancelled:
+    needs: [build_mingw_unsigned_arm64_cancelled, sign_binaries_mingw_unsigned_arm64_cancelled]
+    runs-on: ubuntu-latest
+    steps:
+      - run: 'true'
+  sign_installer_mingw_unsigned_arm64_cancelled:
+    needs: [build_mingw_unsigned_arm64_cancelled, installer_mingw_unsigned_arm64_cancelled]
+    runs-on: ubuntu-latest
+    steps:
+      - run: 'true'
+  release_unsigned_arm64_cancelled:
+    if: ${{ !cancelled() && !failure() }}
+    needs: [build_mingw_unsigned_arm64_cancelled, build_mingw_arm64_unsigned_arm64_cancelled, sign_installer_mingw_unsigned_arm64_cancelled]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "A release would be published"
+  result:
+    name: Result
+    if: always()
+    needs: [release_arm64_failed, release_arm64_cancelled, release_x64_failed, release_unsigned_arm64_cancelled]
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          bad=0
+          check() { echo "$1: release $2, expected $3"; [ "$2" = "$3" ] || bad=1; }
+          check arm64_failed ${{ needs.release_arm64_failed.result }} success
+          check arm64_cancelled ${{ needs.release_arm64_cancelled.result }} success
+          check x64_failed ${{ needs.release_x64_failed.result }} skipped
+          check unsigned_arm64_cancelled ${{ needs.release_unsigned_arm64_cancelled.result }} success
+          exit $bad
