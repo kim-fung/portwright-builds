@@ -9,7 +9,7 @@ phone <seconds> <file.wav> tone|voice [<expected tone> <allowed difference>]
 control <seconds> <file.wav> tone 1000 3: the same recording, but a small Python program plays the tone. Shows what the machine does without the app.
 With SECOND_TONE=1 a small Python program plays 3000 Hz at the same time as the app plays 1000 Hz. A gap in both tones comes from the machine, a gap in one from that program.
 LOAD_AT=<second> keeps all processor cores busy for 6 seconds from then on."""
-import faulthandler, os, socket, struct, subprocess, sys, threading, time, wave
+import ctypes, faulthandler, os, socket, struct, subprocess, sys, threading, time, wave
 import numpy as np
 import sounddevice as sd
 
@@ -37,6 +37,9 @@ control = args[0] == 'control'
 phone = args[0] == 'phone'
 if phone or control:
     args.pop(0)
+if phone:
+    # A real phone isn't slowed down when the PC is busy
+    ctypes.windll.kernel32.SetPriorityClass(ctypes.c_void_p(-1), 0x80)
 seconds, file = float(args.pop(0)), args.pop(0)
 kind = args.pop(0) if phone or control else ''
 RATE = 44100
@@ -67,7 +70,8 @@ def send(stop, problem):
         answer = s.recv(11)
         assert answer == b'AndroidMic2', answer
         print('The PC app answered:', answer.decode(), flush=True)
-        data, step, start = sound(), RATE // 100, time.perf_counter()
+        data, step = sound(), RATE // 100
+        start = time.perf_counter()
         for i in range(0, len(data) - step, step):
             if stop.is_set():
                 break
@@ -75,13 +79,15 @@ def send(stop, problem):
             packet = b'\x0a' + varint(len(body)) + body + b'\x10' + varint(RATE) + b'\x18\x01\x20\x02'
             s.sendall(struct.pack('>I', len(packet)) + packet)
             wait = start + (i + step) / RATE - time.perf_counter()
+            if -wait > late[0]:
+                late[:] = [-wait, i / RATE]
             if wait > 0:
                 time.sleep(wait)
         s.close()
     except Exception as e:
         problem.append(e)
 
-stop, problem = threading.Event(), []
+stop, problem, late = threading.Event(), [], [0, 0]
 two = bool(os.environ.get('SECOND_TONE'))
 if two:
     subprocess.Popen([sys.executable, __file__, 'play', str(WARM_UP + seconds + 5), '3000'])
@@ -117,6 +123,8 @@ if not done.wait(total + 20):
 stream.close()
 x = np.concatenate(blocks)
 ends = np.cumsum([len(b) for b in blocks])
+if phone:
+    print(f'The phone script was late by at most {late[0] * 1000:.0f} ms (at {late[1]:.1f} s)')
 skip = len(blocks) // 10  # the first blocks can arrive late
 speed = float(np.polyfit(np.array(times[skip:]) - times[0], ends[skip:], 1)[0])
 stop.set()
@@ -144,7 +152,8 @@ if two:
     tail = x[-int(seconds * rate):]
     s = np.abs(np.fft.rfft(tail * np.hanning(len(tail)))); f = np.fft.rfftfreq(len(tail), 1 / speed)
     low = f < 2000
-    print(f"SUMMARY {os.environ.get('LABEL', '')}: app {len(app)} gaps {sum(g[1] for g in app)} ms, of them {len(shared)} also in the other tone; python {len(other)} gaps {sum(g[1] for g in other)} ms; last tone {f[low][s[low].argmax()]:.1f} Hz")
+    print(f"SUMMARY {os.environ.get('LABEL', '')}: app {len(app)} gaps {sum(g[1] for g in app)} ms, of them {len(shared)} also in the other tone; python {len(other)} gaps {sum(g[1] for g in other)} ms; phone late {late[0] * 1000:.0f} ms; last tone {f[low][s[low].argmax()]:.1f} Hz")
+    sys.stdout.flush()
     os._exit(0)
 stops = []
 if kind == 'tone':
