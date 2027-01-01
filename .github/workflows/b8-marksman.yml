@@ -55,7 +55,7 @@ jobs:
           echo pw >> .git/info/exclude
       - name: Create release tag
         run: |
-          git tag b8-test
+          git tag 2099-01-01
       - name: Setup dotnet
         uses: actions/setup-dotnet@v3
         with:
