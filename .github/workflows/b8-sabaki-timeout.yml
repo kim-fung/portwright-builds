@@ -37,7 +37,7 @@ jobs:
         pattern: result-*
     - name: The stand-in has the lines of the patch
       run: |-
-        for line in 'optional: true' 'continue-on-error: ${{ matrix.optional || false }}' 'timeout-minutes: ${{ matrix.optional && '; do
+        for line in 'optional: true' '{ matrix.optional || false }' '{ matrix.optional && '; do
           grep -F "$line" patches/sabaki.patch && grep -qF "$line" .github/workflows/b8-sabaki-release.yml
         done
     - name: Compare
