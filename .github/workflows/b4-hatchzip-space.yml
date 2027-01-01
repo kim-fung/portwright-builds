@@ -41,18 +41,17 @@ jobs:
     - name: Free space by hand
       shell: pwsh
       run: |-
-        foreach ($d in 'C:', 'D:') {
-          if (!(Test-Path "$d\")) { continue }
-          New-Item -ItemType Directory -Force "$d\space" | Out-Null
-          $free = { ([IO.DriveInfo]$d).AvailableFreeSpace }
-          $a = & $free
-          $s = [IO.File]::Create("$d\space\a.bin"); $s.Write([byte[]]::new(64MB)); $s.Flush($true)
-          $b = & $free
-          $s.SetLength(0); $s.Flush($true); $c = & $free
-          $s.Dispose(); $e = & $free
-          $late = foreach ($i in 1..10) { Start-Sleep 1; & $free }
-          "$d 64 MB written: $(($b - $a) / 1MB), cut: $(($c - $b) / 1MB), closed: $(($e - $c) / 1MB), each second after: $(($late | ForEach-Object { [math]::Round(($_ - $e) / 1MB, 1) }) -join ', ')"
+        foreach ($d in $env:TEMP, 'C:\space', 'D:\space') {
+          New-Item -ItemType Directory -Force $d | Out-Null
+          $drive = [IO.DriveInfo]$d.Substring(0, 2)
+          $a = $drive.AvailableFreeSpace
+          $s = [IO.File]::Create("$d\a.bin"); $s.Write([byte[]]::new(512MB)); $s.Flush($true); $s.Dispose()
+          $b = $drive.AvailableFreeSpace
+          "$d, 512 MB written: free space changed by $([math]::Round(($b - $a) / 1MB, 1)) MB"
+          fsutil storagereserve query $d.Substring(0, 2) | Select-String 'Reserve ID|Used|Guarantee'
+          Remove-Item "$d\a.bin"
         }
+        exit 0
     - name: Tests
       shell: pwsh
       env:
@@ -61,10 +60,8 @@ jobs:
         rustup target add $env:TARGET
         cargo test --locked --target $env:TARGET -p hatchzip-core --lib --no-run
         cargo test --locked --target $env:TARGET -p hatchzip --test sevenz_stream --no-run
-        foreach ($d in 'C:', 'D:') {
-          if (!(Test-Path "$d\")) { continue }
-          New-Item -ItemType Directory -Force "$d\space" | Out-Null
-          $env:TEMP = $env:TMP = "$d\space"
+        foreach ($d in $env:TEMP, 'C:\space', 'D:\space') {
+          $env:TEMP = $env:TMP = $d
           foreach ($i in 1..3) {
             "== $d, try $i"
             cargo test -q --locked --target $env:TARGET -p hatchzip-core --lib truncating_returns_space 2>&1 | Select-String 'test result|free space stayed'
