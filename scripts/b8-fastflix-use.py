@@ -43,6 +43,11 @@ window = source.top_level_parent(); ctypes.windll.user32.SetWindowPos(window.han
 clear(); time.sleep(1); source.click_input()
 time.sleep(6); picture('2-open')
 send_keys(str(video).replace(' ', '{SPACE}').replace('+', '{+}').replace('(', '{(}').replace(')', '{)}') + '{ENTER}')
+time.sleep(4)
+for _ in range(3):  # the first Enter can go to the list of suggestions
+    boxes = [b for w in Desktop(backend='uia').windows() if 'FastFlix' in w.window_text() or 'Open Video' in w.window_text() for b in [w, *w.descendants(control_type='Window')] if 'Open Video' in b.window_text()]
+    if not boxes: break
+    boxes[0].set_focus(); send_keys('{ENTER}'); time.sleep(4)
 time.sleep(20); picture('3-video')
 before = set(video.parent.iterdir())
 convert = wait(30, lambda: button('Convert')) or end('No Convert button')
