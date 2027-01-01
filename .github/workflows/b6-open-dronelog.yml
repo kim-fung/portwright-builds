@@ -34,9 +34,33 @@ jobs:
       working-directory: open-dronelog
       continue-on-error: true
       run: npm run tauri
-    - name: npm run tauri dev, until the window shows its page
+    - name: npm run tauri dev with his unchanged source (fails)
       working-directory: open-dronelog
       continue-on-error: true
+      timeout-minutes: 60
+      run: |-
+        $t = [Diagnostics.Stopwatch]::StartNew()
+        $p = Start-Process cmd '/c npm run tauri dev > dev.log 2>&1' -PassThru -WindowStyle Hidden
+        while (!$p.HasExited -and $t.Elapsed.TotalMinutes -lt 55) {
+          $tabs = try { Invoke-RestMethod http://127.0.0.1:9222/json -TimeoutSec 2 } catch { $null }
+          if ($tabs | Where-Object url -match 'localhost:1420') { "The window opened after $([math]::Round($t.Elapsed.TotalMinutes, 1)) minutes"; $ok = $true; break }
+          Start-Sleep 3
+        }
+        Get-Content dev.log | Select-Object -Last 40
+        taskkill /T /F /PID $p.Id; Stop-Process -Name open-dronelog -Force -ErrorAction SilentlyContinue
+        if (!$ok) { throw 'No window' }
+        exit 0
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: The newer generator crate
+      working-directory: open-dronelog
+      run: |-
+        Remove-Item -Recurse -Force src-tauri\target
+        git apply --verbose --include=src-tauri/Cargo.lock ../pw/patches/open-dronelog.patch; git diff
+    - name: npm run tauri dev with the newer crate, until the window shows its page
+      working-directory: open-dronelog
       timeout-minutes: 60
       run: |-
         $t = [Diagnostics.Stopwatch]::StartNew()
@@ -58,7 +82,6 @@ jobs:
     - name: npm run tauri build, without extra settings
       id: plain
       working-directory: open-dronelog
-      continue-on-error: true
       timeout-minutes: 60
       run: npm run tauri build
     - name: What it made
@@ -88,14 +111,16 @@ jobs:
         "With LLVM: exit code $LASTEXITCODE"
         exit 0
   build:
-    name: Build with the new job's steps (${{ matrix.name }})
+    name: Build with the changed workflow (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
         include:
-        - { name: main, ref: f3aca1a }
-        - { name: 4.0.0, ref: 4.0.0 }
-    runs-on: windows-11-arm
+        - { name: main, ref: f3aca1a, os: windows-11-arm, arch: arm64, job: build-windows-arm64, step: Build Windows Arm64 Tauri app }
+        - { name: 4.0.0, ref: 4.0.0, os: windows-11-arm, arch: arm64, job: build-windows-arm64, step: Build Windows Arm64 Tauri app }
+        # His own x64 step, because the newer crate is in the x64 version too
+        - { name: x64, ref: f3aca1a, os: windows-2022, arch: x64, job: build, step: Build Windows Tauri app (no release upload) }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
     - run: |-
@@ -121,26 +146,34 @@ jobs:
       run: npm ci
     - name: Setup Rust
       uses: dtolnay/rust-toolchain@stable
-    - name: Build Windows Arm64 Tauri app
+    - name: ${{ matrix.step }}
       timeout-minutes: 90
-      run: python pw/scripts/b6-p-step.py .github/workflows/build.yml build-windows-arm64 'Build Windows Arm64 Tauri app'
+      run: python pw/scripts/b6-p-step.py .github/workflows/build.yml ${{ matrix.job }} '${{ matrix.step }}' matrix.target=x86_64-pc-windows-msvc
     - name: The file that the upload step would send
       shell: bash
-      run: ls -l src-tauri/target/release/bundle/nsis/*_arm64-setup.exe
+      run: |-
+        mkdir out; cp src-tauri/target/${{ matrix.arch == 'x64' && 'x86_64-pc-windows-msvc/' || '' }}release/bundle/nsis/*_${{ matrix.arch }}-setup.exe out
+        ls -l out
     - name: Inspect
       run: |-
-        Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | ForEach-Object { python -m portwright inspect $_.FullName }
+        Get-ChildItem out/*.exe | ForEach-Object { python -m portwright inspect $_.FullName }
         exit 0
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: dronelog-${{ matrix.name }}
-        path: src-tauri/target/release/bundle/nsis/*.exe
+        path: out/*.exe
         if-no-files-found: error
         retention-days: 5
   use:
-    name: Import logs and restart
+    name: Import logs and restart (${{ matrix.arch }})
     needs: build
-    runs-on: windows-11-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { os: windows-11-arm, arch: arm64, build: main }
+        - { os: windows-2022, arch: x64, build: x64 }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -172,11 +205,11 @@ jobs:
     - name: Install and start
       uses: ./pw/start-test
       with:
-        path: build/dronelog-main/*_arm64-setup.exe
+        path: build/dronelog-${{ matrix.build }}/*-setup.exe
         main: open-dronelog.exe
-        expect: arm64
+        expect: ${{ matrix.arch }}
         seconds: '15'
-        artifact: dronelog-start
+        artifact: dronelog-start-${{ matrix.arch }}
     - name: Import with the Sync button, show a flight, restart
       env:
         RESULTS: ${{ github.workspace }}\results
@@ -184,14 +217,14 @@ jobs:
         Stop-Process -Name open-dronelog -Force -ErrorAction SilentlyContinue; Start-Sleep 5
         function Find { Get-ChildItem $env:LOCALAPPDATA, $env:ProgramFiles -Recurse -Filter open-dronelog.exe -ErrorAction SilentlyContinue | Select-Object -First 1 }
         $exe = Find
-        if (!$exe) { Start-Process (Get-Item build/dronelog-main/*_arm64-setup.exe).FullName '/S' -Wait; Start-Sleep 5; $exe = Find }
+        if (!$exe) { Start-Process (Get-Item build/dronelog-${{ matrix.build }}/*-setup.exe).FullName '/S' -Wait; Start-Sleep 5; $exe = Find }
         $exe.FullName
         node pw/scripts/b6-dronelog.mjs use $exe.FullName "$pwd\few"
         if ($LASTEXITCODE) { throw 'The test failed' }
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       if: always()
       with:
-        name: dronelog-use
+        name: dronelog-use-${{ matrix.arch }}
         path: results
         retention-days: 5
   compare:

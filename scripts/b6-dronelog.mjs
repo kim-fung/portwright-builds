@@ -76,7 +76,7 @@ async function content(page) {
   const list = [];
   for (const f of await need(page, 'get_flights')) {
     const d = await need(page, 'get_flight_data', { flightId: f.id, maxPoints: 999999999 });
-    list.push({ name: f.fileName ?? f.file_name, points: f.pointCount ?? f.point_count, duration: f.durationSecs ?? f.duration_secs, distance: f.totalDistance ?? f.total_distance, height: f.maxAltitude ?? f.max_altitude, telemetry: d.telemetry, track: d.track });
+    list.push({ name: f.fileName ?? f.file_name, points: f.pointCount ?? f.point_count, duration: f.durationSecs ?? f.duration_secs, distance: f.totalDistance ?? f.total_distance, height: f.maxAltitude ?? f.max_altitude, tags: (f.tags ?? []).map((t) => t.tag ?? t).sort().join(', '), telemetry: d.telemetry, track: d.track });
   }
   return list.sort((a, b) => a.name.localeCompare(b.name));
 }
