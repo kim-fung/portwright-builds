@@ -1,0 +1,26 @@
+# Why does the Arm64 build of QOwnNotes close when a script or Git is switched on? Publishes nothing.
+name: b6-qownnotes-crash
+run-name: QOwnNotes on Windows Arm64, looking for a crash
+'on':
+  workflow_dispatch: null
+permissions:
+  contents: read
+  actions: read
+jobs:
+  crash:
+    runs-on: windows-11-arm
+    timeout-minutes: 40
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: qownnotes-arm64
+        path: pkg
+        run-id: 53104529230
+        github-token: ${{ github.token }}
+    - shell: pwsh
+      run: |
+        Expand-Archive pkg/QOwnNotes-arm64.zip C:\qon
+        & scripts/qownnotes/crash.ps1
