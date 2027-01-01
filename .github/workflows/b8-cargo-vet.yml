@@ -176,10 +176,16 @@ jobs:
         cargo generate-lockfile
         cargo vet init; if($LASTEXITCODE){ exit 1 }
         Say 'new project' (cargo vet 2>&1 | ForEach-Object { "$_" }); if($LASTEXITCODE){ exit 1 }
+        # A missing audit has to be reported
+        $config=Get-Content supply-chain/config.toml -Raw
+        $config -replace '(?s)\[\[exemptions\.itoa\]\].*?(?=\n\[\[|\z)','' | Set-Content supply-chain/config.toml -NoNewline
+        $text = cargo vet 2>&1 | ForEach-Object { "$_" }; $code=$LASTEXITCODE
+        Say "without one exemption (exit $code)" $text; if(-not $code){ 'A missing audit was not reported'; exit 1 }
+        Set-Content supply-chain/config.toml $config -NoNewline
         cargo vet import mozilla; if($LASTEXITCODE){ exit 1 }
         Say 'new project with the audits of Mozilla' (cargo vet 2>&1 | ForEach-Object { "$_" }); if($LASTEXITCODE){ exit 1 }
         cargo vet regenerate exemptions; if($LASTEXITCODE){ exit 1 }
-        Say 'difference of two versions' (cargo vet diff itoa 1.0.10 1.0.11 --mode local 2>&1 | ForEach-Object { "$_" } | Select-Object -Last 30)
+        Say 'difference of two versions' (cargo vet diff itoa 1.0.10 1.0.11 --mode local 2>&1 | ForEach-Object { "$_".Replace($env:LOCALAPPDATA,'').Replace($env:USERPROFILE,'') } | Select-Object -Last 30)
         Say 'config' (Get-Content supply-chain/config.toml)
         exit 0
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
