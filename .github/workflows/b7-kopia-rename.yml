@@ -17,6 +17,7 @@ jobs:
         - { name: Arm64 on Arm64, os: windows-11-arm, goarch: arm64 }
         - { name: x64 on Arm64, os: windows-11-arm, goarch: amd64 }
         - { name: x64 on x64, os: windows-latest, goarch: amd64 }
+        - { name: x64 on x64 with Windows Server 2022, os: windows-2022, goarch: amd64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -28,7 +29,7 @@ jobs:
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
       with:
         go-version-file: go.mod
-    - name: Repeat the test 150 times, alone and while the processor is busy
+    - name: Repeat the test 60 times, alone and while the processor is busy
       shell: bash
       working-directory: repo/blob/filesystem
       env:
@@ -37,13 +38,14 @@ jobs:
         go test -tags testing -c -o fs.test.exe .
         file fs.test.exe
         nproc
+        powershell -Command '(Get-CimInstance Win32_OperatingSystem).Caption; (Get-MpComputerStatus).RealTimeProtectionEnabled; (Get-Volume | Out-String)' || true
         round() {
           bad=0
-          for i in $(seq 150); do
+          for i in $(seq 60); do
             if ! timeout 120 ./fs.test.exe -test.run '^TestFileStorage$' > "log-$1-$i.txt" 2>&1; then bad=$((bad+1)); fi
           done
-          echo "$1: $bad of 150 runs failed, 'Access is denied' in the logs: $(cat log-$1-*.txt | grep -c 'got error rename')"
-          cat log-$1-*.txt | grep -E '^ +--- FAIL' | sort | uniq -c | sort -rn | head -5
+          echo "$1: $bad of 60 runs failed, 'Access is denied' in the logs: $(cat log-$1-*.txt | grep -c 'got error rename' || true)"
+          cat log-$1-*.txt | grep -E '^ +--- FAIL' | sort | uniq -c | sort -rn | head -5 || true
         }
         round alone
         for n in $(seq $(nproc)); do (while :; do :; done) & done
