@@ -1,0 +1,100 @@
+# Builds Neothesia with the changed build action of its own release, from a pinned commit with the change in patches/, then plays a MIDI file. Publishes nothing.
+name: Neothesia on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-neothesia.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build and play (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { os: windows-11-arm, arch: arm64, job: build_windows_arm64, file: neothesia-arm64.exe }
+        - { os: windows-latest, arch: x64, job: build_windows, file: neothesia.exe }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: PolyMeilex/Neothesia
+        ref: 75f277a1f00b49affabc2e8bf6287869faaa74d3
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version: '3.13'
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose tools/patches/neothesia.patch
+        git diff --stat
+        python -m pip install -q pyyaml
+    # Both jobs run at once and upload their file, as in a release, so the two names must differ
+    - name: Build with the action of the project (Arm64)
+      if: matrix.arch == 'arm64'
+      uses: ./.github/actions/windows
+      with:
+        artifact-name: windows-arm64-artifact
+    - name: Build with the action of the project (x64)
+      if: matrix.arch == 'x64'
+      uses: ./.github/actions/windows
+    - name: Rename as in the release
+      run: python tools/scripts/b6-steps.py .github/workflows/release.yml ${{ matrix.job }} none None ls Rename
+    - name: Look at the file
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect ${{ matrix.file }}
+        exit 0
+    - name: Add a virtual sound device
+      shell: pwsh
+      run: ./tools/scripts/b6-cable.ps1
+    - name: Put a sound font next to it, and prepare the test
+      shell: pwsh
+      run: |-
+        New-Item -ItemType Directory test | Out-Null
+        Copy-Item ${{ matrix.file }}, default.sf2 test
+        @'
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        function Picture($name) { $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $p = [Drawing.Bitmap]::new($b.Width, $b.Height); $g = [Drawing.Graphics]::FromImage($p); $g.CopyFromScreen(0, 0, 0, 0, $p.Size); $p.Save("$env:RESULTS/$name.png") }
+        $shell = New-Object -ComObject WScript.Shell
+        $null = $shell.AppActivate([int]$env:APP_PROCESS_ID); Start-Sleep 2
+        Picture menu
+        $shell.SendKeys('{ENTER}'); Start-Sleep 8
+        Picture playing
+        python tools/scripts/b6-record.py 8 "$env:RESULTS/music.wav"
+        if ($LASTEXITCODE) { throw 'No music was heard' }
+        Picture later
+        '@ | Set-Content play.ps1
+    - uses: ./tools/start-test
+      env:
+        RUST_LOG: info
+      with:
+        path: test
+        main: ${{ matrix.file }}
+        arguments: ${{ github.workspace }}\test.mid
+        window: 'true'
+        expect: ${{ matrix.arch }}
+        seconds: '20'
+        script: . ./play.ps1
+        artifact: neothesia-start-${{ matrix.arch }}
+  tests:
+    name: Run its tests on Arm64
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: PolyMeilex/Neothesia
+        ref: 75f277a1f00b49affabc2e8bf6287869faaa74d3
+        persist-credentials: false
+    - name: Tests
+      run: cargo test --workspace --exclude neothesia-cli --exclude ffmpeg-encoder

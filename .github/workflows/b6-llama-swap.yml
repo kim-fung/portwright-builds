@@ -1,0 +1,146 @@
+# Makes llama-swap's release files with its own GoReleaser settings, from a pinned commit with the change in patches/, then lets the Windows files load, use and swap models. Publishes nothing.
+name: llama-swap on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-llama-swap.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Make all release files
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: mostlygeek/llama-swap
+        ref: 3a2f487fe3ce26885c0107817669a90b1ce1c9b9
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      run: |-
+        git apply --verbose tools/patches/llama-swap.patch
+        git diff --stat
+    - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+      with:
+        go-version-file: go.mod
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 24
+    - run: make ui
+    - run: make src
+    - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de
+      with:
+        distribution: goreleaser
+        version: ~> v2
+        args: release --clean --snapshot
+    - name: Compare the names with v287
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        ls -l dist/*.tar.gz dist/*.zip dist/*.txt
+        gh release view v287 --repo mostlygeek/llama-swap --json assets --jq '.assets[].name' | sed -E 's/_287_/_V_/' | sort > old.txt
+        (cd dist && ls *.tar.gz *.zip *.txt) | sed -E 's/llama-swap_.*_(checksums|darwin|freebsd|linux|windows)/llama-swap_V_\1/' | sort > new.txt
+        diff old.txt new.txt > diff.txt || true
+        cat diff.txt
+        [ "$(grep '^[<>]' diff.txt)" = '> llama-swap_V_windows_arm64.zip' ]
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: llama-swap-windows
+        path: dist/*windows*.zip
+        retention-days: 5
+        if-no-files-found: error
+  start:
+    name: Load and swap models (${{ matrix.arch }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { os: windows-11-arm, arch: arm64, go: arm64, hash: f19bcb167527a9aa6634d8ef6822fa8ec88264999a5d51ae3a404da8f80d8da5 }
+        - { os: windows-latest, arch: x64, go: amd64, hash: 7e68d505477f6389defca1a1108e3e2c513cdbce4ac6589070062e284c3c24f0 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: llama-swap-windows
+        path: build
+    - name: Get llama.cpp and two very small models
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'
+        function Get-Checked($url, $file, $hash) { Invoke-WebRequest $url -OutFile $file; if ((Get-FileHash $file).Hash -ne $hash) { throw "Wrong checksum: $file" } }
+        New-Item -ItemType Directory C:\models | Out-Null
+        Get-Checked https://github.com/ggml-org/llama.cpp/releases/download/b13880/llama-b13880-bin-win-cpu-${{ matrix.arch }}.zip llama.zip ${{ matrix.hash }}
+        Expand-Archive llama.zip C:\models\llama
+        $base = 'https://huggingface.co/ggml-org/tiny-llamas/resolve/99dd1a73db5a37100bd4ae633f4cfce6560e1567'
+        Get-Checked "$base/stories15M-q4_0.gguf" C:\models\big.gguf 6151b1929d7f5aa3385d9ddef3393e55587c0a55de661562322bc51dfda93a04
+        Get-Checked "$base/stories260K.gguf" C:\models\small.gguf 047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b
+        $server = (Get-ChildItem C:\models\llama -Recurse -Filter llama-server.exe).FullName.Replace('\', '/')
+        @"
+        healthCheckTimeout: 60
+        models:
+          big:
+            cmd: $server --port `${PORT} -m C:/models/big.gguf
+          small:
+            cmd: $server --port `${PORT} -m C:/models/small.gguf
+        "@ | Set-Content C:\models\config.yaml
+        Get-Content C:\models\config.yaml
+        @'
+        $ErrorActionPreference='Stop'
+        $base = 'http://127.0.0.1:8080'
+        foreach ($model in 'big', 'small', 'big') {
+          $body = @{ model = $model; prompt = 'Once upon a time'; max_tokens = 24; temperature = 0 } | ConvertTo-Json
+          $answer = Invoke-RestMethod "$base/v1/completions" -Method Post -ContentType application/json -Body $body -TimeoutSec 90
+          Write-Host "$model -> $($answer.choices[0].text)"
+          if (-not $answer.choices[0].text) { throw 'No text came back' }
+          $running = (Invoke-RestMethod "$base/running").running
+          Write-Host "Running: $($running.model -join ', '); llama-server processes: $(@(Get-Process llama-server).Count)"
+          if (@($running).Count -ne 1 -or $running[0].model -ne $model) { throw 'The model was not swapped' }
+        }
+        if ((Invoke-WebRequest "$base/ui/").Content -notmatch '<title>') { throw 'The web page is missing' }
+        foreach ($path in '/api/version', '/api/hardware') { try { Write-Host $path ((Invoke-WebRequest "$base$path").Content) } catch { Write-Host $path $_.Exception.Message } }
+        '@ | Set-Content use.ps1
+    - uses: ./tools/start-test
+      with:
+        path: build/llama-swap_*_windows_${{ matrix.go }}.zip
+        main: llama-swap.exe
+        arguments: -config C:\models\config.yaml -listen 127.0.0.1:8080
+        window: 'false'
+        expect: ${{ matrix.arch }}
+        seconds: '15'
+        script: . ./use.ps1
+        artifact: llama-swap-start-${{ matrix.arch }}
+  tests:
+    name: Run its Windows tests on Arm64
+    runs-on: windows-11-arm
+    timeout-minutes: 40
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: mostlygeek/llama-swap
+        ref: 3a2f487fe3ce26885c0107817669a90b1ce1c9b9
+        persist-credentials: false
+    - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+      with:
+        go-version-file: go.mod
+    # The commands of `make test-windows`, without -race, which Go doesn't have for Windows Arm64
+    - name: Tests
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        go version
+        go build -o build/simple-responder.exe cmd/simple-responder/simple-responder.go
+        go test -count=1 ./internal/config ./internal/hw ./internal/perf ./internal/process
+        go test -count=1 -run '^TestServer_CapacityProcessLifecycle$' ./internal/server

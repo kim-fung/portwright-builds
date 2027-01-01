@@ -1,0 +1,382 @@
+# Checks when leaf's changed release workflow publishes: an Arm64 step at its limit and a cancelled Arm64 job (published), a cancelled and a failed x64 job (nothing is published). Jobs fail or are cancelled on purpose; only the Check jobs must pass. Publishes nothing.
+name: leaf release safety
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-leaf-timeout.yml
+permissions:
+  contents: read
+jobs:
+  all-built-build:
+    name: all-built build ${{ matrix.artifact_name }}
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.target == 'aarch64-pc-windows-msvc' }}
+    timeout-minutes: ${{ matrix.artifact_name == '-' && 1 || 10 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { artifact_name: leaf-linux-x86_64, target: '' }
+        - { artifact_name: leaf-windows-x86_64.exe, target: '' }
+        - { artifact_name: leaf-windows-arm64.exe, target: aarch64-pc-windows-msvc }
+    steps:
+    - name: Build
+      timeout-minutes: ${{ matrix.artifact_name == '-' && 1 || 8 }}
+      run: |-
+        case '${{ matrix.artifact_name }}' in
+          '-'|'-') sleep 400 ;;
+          '-') exit 1 ;;
+        esac
+        mkdir dist && echo ok > 'dist/${{ matrix.artifact_name }}'
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: all-built-${{ matrix.artifact_name }}
+        path: dist/${{ matrix.artifact_name }}
+        retention-days: 1
+  all-built-publish:
+    name: all-built publish
+    runs-on: ubuntu-24.04
+    needs: all-built-build
+    if: ${{ !cancelled() && needs.all-built-build.result != 'failure' }}
+    outputs:
+      files: ${{ steps.publish.outputs.files }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: all-built-leaf-*
+        path: dist
+        merge-multiple: true
+    - name: Check required binaries
+      shell: bash
+      run: |-
+        for name in linux-x86_64 windows-x86_64.exe; do
+          test -f "dist/leaf-$name"
+        done
+    - id: publish
+      run: echo "files=$(ls dist | xargs)" | tee -a "$GITHUB_OUTPUT"
+  all-built-check:
+    name: Check all-built
+    runs-on: ubuntu-24.04
+    needs: [all-built-build, all-built-publish]
+    if: always()
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.all-built-publish.outputs.files }}
+        WANT: 'leaf-linux-x86_64 leaf-windows-arm64.exe leaf-windows-x86_64.exe'
+      run: |-
+        echo "$NEEDS"
+        echo "Published: '$GOT'. Expected: '$WANT'."
+        [ "$GOT" = "$WANT" ]
+  arm-step-limit-build:
+    name: arm-step-limit build ${{ matrix.artifact_name }}
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.target == 'aarch64-pc-windows-msvc' }}
+    timeout-minutes: ${{ matrix.artifact_name == '-' && 1 || 10 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { artifact_name: leaf-linux-x86_64, target: '' }
+        - { artifact_name: leaf-windows-x86_64.exe, target: '' }
+        - { artifact_name: leaf-windows-arm64.exe, target: aarch64-pc-windows-msvc }
+    steps:
+    - name: Build
+      timeout-minutes: ${{ matrix.artifact_name == 'leaf-windows-arm64.exe' && 1 || 8 }}
+      run: |-
+        case '${{ matrix.artifact_name }}' in
+          '-'|'leaf-windows-arm64.exe') sleep 400 ;;
+          '-') exit 1 ;;
+        esac
+        mkdir dist && echo ok > 'dist/${{ matrix.artifact_name }}'
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-step-limit-${{ matrix.artifact_name }}
+        path: dist/${{ matrix.artifact_name }}
+        retention-days: 1
+  arm-step-limit-publish:
+    name: arm-step-limit publish
+    runs-on: ubuntu-24.04
+    needs: arm-step-limit-build
+    if: ${{ !cancelled() && needs.arm-step-limit-build.result != 'failure' }}
+    outputs:
+      files: ${{ steps.publish.outputs.files }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: arm-step-limit-leaf-*
+        path: dist
+        merge-multiple: true
+    - name: Check required binaries
+      shell: bash
+      run: |-
+        for name in linux-x86_64 windows-x86_64.exe; do
+          test -f "dist/leaf-$name"
+        done
+    - id: publish
+      run: echo "files=$(ls dist | xargs)" | tee -a "$GITHUB_OUTPUT"
+  arm-step-limit-check:
+    name: Check arm-step-limit
+    runs-on: ubuntu-24.04
+    needs: [arm-step-limit-build, arm-step-limit-publish]
+    if: always()
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.arm-step-limit-publish.outputs.files }}
+        WANT: 'leaf-linux-x86_64 leaf-windows-x86_64.exe'
+      run: |-
+        echo "$NEEDS"
+        echo "Published: '$GOT'. Expected: '$WANT'."
+        [ "$GOT" = "$WANT" ]
+  arm-cancelled-build:
+    name: arm-cancelled build ${{ matrix.artifact_name }}
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.target == 'aarch64-pc-windows-msvc' }}
+    timeout-minutes: ${{ matrix.artifact_name == 'leaf-windows-arm64.exe' && 1 || 10 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { artifact_name: leaf-linux-x86_64, target: '' }
+        - { artifact_name: leaf-windows-x86_64.exe, target: '' }
+        - { artifact_name: leaf-windows-arm64.exe, target: aarch64-pc-windows-msvc }
+    steps:
+    - name: Build
+      timeout-minutes: ${{ matrix.artifact_name == '-' && 1 || 8 }}
+      run: |-
+        case '${{ matrix.artifact_name }}' in
+          'leaf-windows-arm64.exe'|'-') sleep 400 ;;
+          '-') exit 1 ;;
+        esac
+        mkdir dist && echo ok > 'dist/${{ matrix.artifact_name }}'
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-cancelled-${{ matrix.artifact_name }}
+        path: dist/${{ matrix.artifact_name }}
+        retention-days: 1
+  arm-cancelled-publish:
+    name: arm-cancelled publish
+    runs-on: ubuntu-24.04
+    needs: arm-cancelled-build
+    if: ${{ !cancelled() && needs.arm-cancelled-build.result != 'failure' }}
+    outputs:
+      files: ${{ steps.publish.outputs.files }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: arm-cancelled-leaf-*
+        path: dist
+        merge-multiple: true
+    - name: Check required binaries
+      shell: bash
+      run: |-
+        for name in linux-x86_64 windows-x86_64.exe; do
+          test -f "dist/leaf-$name"
+        done
+    - id: publish
+      run: echo "files=$(ls dist | xargs)" | tee -a "$GITHUB_OUTPUT"
+  arm-cancelled-check:
+    name: Check arm-cancelled
+    runs-on: ubuntu-24.04
+    needs: [arm-cancelled-build, arm-cancelled-publish]
+    if: always()
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.arm-cancelled-publish.outputs.files }}
+        WANT: 'leaf-linux-x86_64 leaf-windows-x86_64.exe'
+      run: |-
+        echo "$NEEDS"
+        echo "Published: '$GOT'. Expected: '$WANT'."
+        [ "$GOT" = "$WANT" ]
+  arm-failed-build:
+    name: arm-failed build ${{ matrix.artifact_name }}
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.target == 'aarch64-pc-windows-msvc' }}
+    timeout-minutes: ${{ matrix.artifact_name == '-' && 1 || 10 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { artifact_name: leaf-linux-x86_64, target: '' }
+        - { artifact_name: leaf-windows-x86_64.exe, target: '' }
+        - { artifact_name: leaf-windows-arm64.exe, target: aarch64-pc-windows-msvc }
+    steps:
+    - name: Build
+      timeout-minutes: ${{ matrix.artifact_name == '-' && 1 || 8 }}
+      run: |-
+        case '${{ matrix.artifact_name }}' in
+          '-'|'-') sleep 400 ;;
+          'leaf-windows-arm64.exe') exit 1 ;;
+        esac
+        mkdir dist && echo ok > 'dist/${{ matrix.artifact_name }}'
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-failed-${{ matrix.artifact_name }}
+        path: dist/${{ matrix.artifact_name }}
+        retention-days: 1
+  arm-failed-publish:
+    name: arm-failed publish
+    runs-on: ubuntu-24.04
+    needs: arm-failed-build
+    if: ${{ !cancelled() && needs.arm-failed-build.result != 'failure' }}
+    outputs:
+      files: ${{ steps.publish.outputs.files }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: arm-failed-leaf-*
+        path: dist
+        merge-multiple: true
+    - name: Check required binaries
+      shell: bash
+      run: |-
+        for name in linux-x86_64 windows-x86_64.exe; do
+          test -f "dist/leaf-$name"
+        done
+    - id: publish
+      run: echo "files=$(ls dist | xargs)" | tee -a "$GITHUB_OUTPUT"
+  arm-failed-check:
+    name: Check arm-failed
+    runs-on: ubuntu-24.04
+    needs: [arm-failed-build, arm-failed-publish]
+    if: always()
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.arm-failed-publish.outputs.files }}
+        WANT: 'leaf-linux-x86_64 leaf-windows-x86_64.exe'
+      run: |-
+        echo "$NEEDS"
+        echo "Published: '$GOT'. Expected: '$WANT'."
+        [ "$GOT" = "$WANT" ]
+  x64-cancelled-build:
+    name: x64-cancelled build ${{ matrix.artifact_name }}
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.target == 'aarch64-pc-windows-msvc' }}
+    timeout-minutes: ${{ matrix.artifact_name == 'leaf-windows-x86_64.exe' && 1 || 10 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { artifact_name: leaf-linux-x86_64, target: '' }
+        - { artifact_name: leaf-windows-x86_64.exe, target: '' }
+        - { artifact_name: leaf-windows-arm64.exe, target: aarch64-pc-windows-msvc }
+    steps:
+    - name: Build
+      timeout-minutes: ${{ matrix.artifact_name == '-' && 1 || 8 }}
+      run: |-
+        case '${{ matrix.artifact_name }}' in
+          'leaf-windows-x86_64.exe'|'-') sleep 400 ;;
+          '-') exit 1 ;;
+        esac
+        mkdir dist && echo ok > 'dist/${{ matrix.artifact_name }}'
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-cancelled-${{ matrix.artifact_name }}
+        path: dist/${{ matrix.artifact_name }}
+        retention-days: 1
+  x64-cancelled-publish:
+    name: x64-cancelled publish
+    runs-on: ubuntu-24.04
+    needs: x64-cancelled-build
+    if: ${{ !cancelled() && needs.x64-cancelled-build.result != 'failure' }}
+    outputs:
+      files: ${{ steps.publish.outputs.files }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: x64-cancelled-leaf-*
+        path: dist
+        merge-multiple: true
+    - name: Check required binaries
+      shell: bash
+      run: |-
+        for name in linux-x86_64 windows-x86_64.exe; do
+          test -f "dist/leaf-$name"
+        done
+    - id: publish
+      run: echo "files=$(ls dist | xargs)" | tee -a "$GITHUB_OUTPUT"
+  x64-cancelled-check:
+    name: Check x64-cancelled
+    runs-on: ubuntu-24.04
+    needs: [x64-cancelled-build, x64-cancelled-publish]
+    if: always()
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.x64-cancelled-publish.outputs.files }}
+        WANT: ''
+      run: |-
+        echo "$NEEDS"
+        echo "Published: '$GOT'. Expected: '$WANT'."
+        [ "$GOT" = "$WANT" ]
+  x64-failed-build:
+    name: x64-failed build ${{ matrix.artifact_name }}
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.target == 'aarch64-pc-windows-msvc' }}
+    timeout-minutes: ${{ matrix.artifact_name == '-' && 1 || 10 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { artifact_name: leaf-linux-x86_64, target: '' }
+        - { artifact_name: leaf-windows-x86_64.exe, target: '' }
+        - { artifact_name: leaf-windows-arm64.exe, target: aarch64-pc-windows-msvc }
+    steps:
+    - name: Build
+      timeout-minutes: ${{ matrix.artifact_name == '-' && 1 || 8 }}
+      run: |-
+        case '${{ matrix.artifact_name }}' in
+          '-'|'-') sleep 400 ;;
+          'leaf-windows-x86_64.exe') exit 1 ;;
+        esac
+        mkdir dist && echo ok > 'dist/${{ matrix.artifact_name }}'
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-failed-${{ matrix.artifact_name }}
+        path: dist/${{ matrix.artifact_name }}
+        retention-days: 1
+  x64-failed-publish:
+    name: x64-failed publish
+    runs-on: ubuntu-24.04
+    needs: x64-failed-build
+    if: ${{ !cancelled() && needs.x64-failed-build.result != 'failure' }}
+    outputs:
+      files: ${{ steps.publish.outputs.files }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: x64-failed-leaf-*
+        path: dist
+        merge-multiple: true
+    - name: Check required binaries
+      shell: bash
+      run: |-
+        for name in linux-x86_64 windows-x86_64.exe; do
+          test -f "dist/leaf-$name"
+        done
+    - id: publish
+      run: echo "files=$(ls dist | xargs)" | tee -a "$GITHUB_OUTPUT"
+  x64-failed-check:
+    name: Check x64-failed
+    runs-on: ubuntu-24.04
+    needs: [x64-failed-build, x64-failed-publish]
+    if: always()
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.x64-failed-publish.outputs.files }}
+        WANT: ''
+      run: |-
+        echo "$NEEDS"
+        echo "Published: '$GOT'. Expected: '$WANT'."
+        [ "$GOT" = "$WANT" ]

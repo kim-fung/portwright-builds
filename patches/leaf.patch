@@ -1,0 +1,139 @@
+diff --git a/.github/workflows/release-build.yml b/.github/workflows/release-build.yml
+index 9dec01b..9bbb046 100644
+--- a/.github/workflows/release-build.yml
++++ b/.github/workflows/release-build.yml
+@@ -12,6 +12,7 @@ jobs:
+   build:
+     name: Release build
+     runs-on: ${{ matrix.os }}
++    continue-on-error: ${{ matrix.target == 'aarch64-pc-windows-msvc' }}
+     strategy:
+       fail-fast: false
+       matrix:
+@@ -40,6 +41,10 @@ jobs:
+             artifact_name: leaf-windows-x86_64.exe
+             binary_path: target/release/leaf.exe
+             target: ""
++          - os: windows-2022
++            artifact_name: leaf-windows-arm64.exe
++            binary_path: target/aarch64-pc-windows-msvc/release/leaf.exe
++            target: aarch64-pc-windows-msvc
+ 
+     steps:
+       - name: Checkout
+@@ -90,6 +95,7 @@ jobs:
+ 
+       - name: Build targeted release
+         if: matrix.target != '' && matrix.target != 'aarch64-linux-android'
++        timeout-minutes: ${{ matrix.target == 'aarch64-pc-windows-msvc' && 30 || 360 }}
+         run: cargo build --release --target ${{ matrix.target }}
+ 
+       - name: Stage artifact
+@@ -108,6 +114,8 @@ jobs:
+     name: Release publish
+     runs-on: ubuntu-latest
+     needs: build
++    # Only the Windows ARM64 binary may be missing
++    if: ${{ !cancelled() && needs.build.result != 'failure' }}
+ 
+     steps:
+       - name: Download artifacts
+@@ -116,6 +124,13 @@ jobs:
+           path: dist
+           merge-multiple: true
+ 
++      - name: Check required binaries
++        shell: bash
++        run: |
++          for name in macos-x86_64 macos-arm64 linux-x86_64 linux-arm64 android-arm64 windows-x86_64.exe; do
++            test -f "dist/leaf-$name"
++          done
++
+       - name: Generate checksums
+         shell: bash
+         run: |
+diff --git a/README.md b/README.md
+index d1b5585..a57b76d 100644
+--- a/README.md
++++ b/README.md
+@@ -484,6 +484,10 @@ Direct download for the latest supported **X64** Microsoft Visual C++ Redistribu
+ 
+ For `leaf-windows-x86_64.exe`, the relevant package is the latest supported **X64** Visual C++ v14 Redistributable.
+ 
++For `leaf-windows-arm64.exe`, use the **ARM64** package instead:
++
++- https://aka.ms/vc14/vc_redist.arm64.exe
++
+ ### Windows: update or file replacement error
+ 
+ If `leaf --update` fails on Windows with an error about replacing, renaming, or writing `leaf.exe`, the running executable was likely locked by the OS.
+diff --git a/scripts/install.ps1 b/scripts/install.ps1
+index 26a4956..e20d508 100644
+--- a/scripts/install.ps1
++++ b/scripts/install.ps1
+@@ -6,6 +6,7 @@ $ErrorActionPreference = "Stop"
+ 
+ $Repo = "RivoLink/leaf"
+ $AssetName = "leaf-windows-x86_64.exe"
++$Arm64AssetName = "leaf-windows-arm64.exe"
+ 
+ function Write-Info {
+     param([string]$Message)
+@@ -18,14 +19,14 @@ function Ensure-InstallDir {
+     New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+ }
+ 
+-function Get-LatestTag {
++function Get-LatestRelease {
+     param([string]$Repo)
+ 
+     $release = Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/latest"
+     if (-not $release.tag_name) {
+         throw "Unable to resolve latest release tag for $Repo"
+     }
+-    return $release.tag_name
++    return $release
+ }
+ 
+ function Get-DownloadUrl {
+@@ -111,7 +112,12 @@ if ($currentVersion) {
+     Write-Info "Installing leaf..."
+ }
+ 
+-$tagName = Get-LatestTag -Repo $Repo
++$release = Get-LatestRelease -Repo $Repo
++$tagName = $release.tag_name
++$isArm64 = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq "Arm64"
++if ($isArm64 -and $release.assets.name -contains $Arm64AssetName) {
++    $AssetName = $Arm64AssetName
++}
+ $downloadUrl = Get-DownloadUrl -Repo $Repo -Tag $tagName -Asset $AssetName
+ 
+ $tempFile = Download-Binary -Url $downloadUrl
+diff --git a/src/tests/update.rs b/src/tests/update.rs
+index 098fe63..eab8aa0 100644
+--- a/src/tests/update.rs
++++ b/src/tests/update.rs
+@@ -27,6 +27,10 @@ fn asset_name_matches_supported_release_targets() {
+         asset_name_for_target("windows", "x86_64"),
+         Some("leaf-windows-x86_64.exe")
+     );
++    assert_eq!(
++        asset_name_for_target("windows", "aarch64"),
++        Some("leaf-windows-arm64.exe")
++    );
+     assert_eq!(asset_name_for_target("linux", "arm"), None);
+ }
+ 
+diff --git a/src/update.rs b/src/update.rs
+index d16bbe1..f3d56c4 100644
+--- a/src/update.rs
++++ b/src/update.rs
+@@ -91,6 +91,7 @@ pub(crate) fn asset_name_for_target(os: &str, arch: &str) -> Option<&'static str
+         ("linux", "aarch64") => Some("leaf-linux-arm64"),
+         ("android", "aarch64") => Some("leaf-android-arm64"),
+         ("windows", "x86_64") => Some("leaf-windows-x86_64.exe"),
++        ("windows", "aarch64") => Some("leaf-windows-arm64.exe"),
+         _ => None,
+     }
+ }

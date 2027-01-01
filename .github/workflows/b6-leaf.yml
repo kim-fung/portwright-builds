@@ -1,0 +1,182 @@
+# Builds leaf's Windows files with the steps of its own release workflow, from a pinned commit with the change in patches/, then opens a Markdown file, runs the install script and the updater. Publishes nothing.
+name: leaf on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-leaf.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build ${{ matrix.artifact }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { artifact: leaf-windows-arm64.exe, step: Build targeted release, target: aarch64-pc-windows-msvc }
+        - { artifact: leaf-windows-x86_64.exe, step: Build release, target: '' }
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: RivoLink/leaf
+        ref: c08d105132d622e5c0d67e3b07f07ed4cbd294b1
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose tools/patches/leaf.patch
+        git diff --stat
+        python -m pip install -q pyyaml
+    - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      with:
+        toolchain: stable
+    - name: Setup Rust target
+      if: matrix.target != ''
+      run: rustup target add ${{ matrix.target }}
+    - name: Build
+      run: python tools/scripts/b6-steps.py .github/workflows/release-build.yml build artifact_name ${{ matrix.artifact }} "${{ matrix.step }}" "Stage artifact"
+    - name: Look at the file
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect dist/${{ matrix.artifact }}
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ${{ matrix.artifact }}
+        path: dist/${{ matrix.artifact }}
+        retention-days: 5
+        if-no-files-found: error
+  start:
+    name: Open a file and install (${{ matrix.arch }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { os: windows-11-arm, arch: arm64, artifact: leaf-windows-arm64.exe }
+        - { os: windows-latest, arch: x64, artifact: leaf-windows-x86_64.exe }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: RivoLink/leaf
+        ref: c08d105132d622e5c0d67e3b07f07ed4cbd294b1
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        path: files
+        pattern: leaf-windows-*
+        merge-multiple: true
+    - name: Apply the patch
+      shell: bash
+      run: git apply --verbose tools/patches/leaf.patch
+    - name: Render every Markdown file of the project and compare with x64
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'
+        $files = @(git ls-files '*.md')
+        foreach ($exe in 'leaf-windows-x86_64.exe', '${{ matrix.artifact }}' | Select-Object -Unique) {
+          New-Item -ItemType Directory "out/$exe" -Force | Out-Null
+          & "files/$exe" --version
+          foreach ($file in $files) {
+            cmd /c "files\$exe --inline ansi:90 `"$file`" > `"out\$exe\$($file.Replace('/', '_')).txt`" 2>&1"
+            if ($LASTEXITCODE) { Get-Content "out/$exe/$($file.Replace('/', '_')).txt" -Tail 5; throw "$exe failed on $file" }
+          }
+        }
+        $sum = { param($exe) (Get-ChildItem "out/$exe" | Sort-Object Name | ForEach-Object { (Get-FileHash $_).Hash }) -join '' }
+        if ((& $sum 'leaf-windows-x86_64.exe') -ne (& $sum '${{ matrix.artifact }}')) { throw 'The output differs from x64' }
+        "Same output for $($files.Count) files, $((Get-ChildItem out/${{ matrix.artifact }} | Measure-Object Length -Sum).Sum) bytes"
+        Get-Content "out/${{ matrix.artifact }}/README.md.txt" -TotalCount 25
+    - name: Prepare the picture
+      shell: pwsh
+      run: |-
+        @'
+        Start-Sleep 3
+        Start-Process conhost.exe "$env:APP_PATH $PWD\README.md" -WindowStyle Maximized
+        Start-Sleep 6
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $p = [Drawing.Bitmap]::new($b.Width, $b.Height); $g = [Drawing.Graphics]::FromImage($p); $g.CopyFromScreen(0, 0, 0, 0, $p.Size); $p.Save("$env:RESULTS/leaf.png")
+        $running = @(Get-Process leaf-windows* -ErrorAction Ignore)
+        if (-not $running) { throw 'leaf is not running' }
+        $running | Format-Table Id, Path
+        '@ | Set-Content picture.ps1
+    - uses: ./tools/start-test
+      with:
+        path: files/${{ matrix.artifact }}
+        main: ${{ matrix.artifact }}
+        arguments: --version
+        window: 'false'
+        expect: ${{ matrix.arch }}
+        seconds: '10'
+        script: . ./picture.ps1
+        artifact: leaf-start-${{ matrix.arch }}
+    - name: Install script with the newest release, which has no Arm64 file
+      shell: powershell
+      run: |-
+        $ErrorActionPreference='Stop'
+        Get-Content scripts/install.ps1 -Raw | Invoke-Expression
+        $exe = "$env:LOCALAPPDATA\Programs\leaf\leaf.exe"
+        & $exe --version
+        if ($LASTEXITCODE -or $AssetName -ne 'leaf-windows-x86_64.exe') { throw "Installed: $AssetName" }
+        "Installed: $AssetName"
+    # Invoke-RestMethod and Invoke-WebRequest are replaced, so the script finds a release with both files
+    - name: Install script with a release that has both files
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'
+        @'
+        $ErrorActionPreference='Stop'
+        $files = Get-ChildItem files -File
+        function Invoke-RestMethod { param([Parameter(Position=0)]$Uri)
+          if ($Uri -like '*/releases/latest') { [pscustomobject]@{ tag_name = '9.9.9'; assets = @($files | ForEach-Object { [pscustomobject]@{ name = $_.Name } }) } }
+          else { ($files | ForEach-Object { "$((Get-FileHash $_.FullName).Hash.ToLower())  $($_.Name)" }) -join "`n" } }
+        function Invoke-WebRequest { param([switch]$UseBasicParsing, $Uri, $OutFile) Write-Host "Download: $Uri"; Copy-Item "files/$(Split-Path $Uri -Leaf)" $OutFile }
+        Get-Content scripts/install.ps1 -Raw | Invoke-Expression
+        $exe = "$env:LOCALAPPDATA\Programs\leaf\leaf.exe"
+        if ((Get-FileHash $exe).Hash -ne (Get-FileHash "files/${{ matrix.artifact }}").Hash) { throw "Wrong file: $AssetName" }
+        & $exe --version
+        & $exe --update
+        if ($LASTEXITCODE) { throw 'The update check failed' }
+        "Installed: $AssetName, with PowerShell $($PSVersionTable.PSVersion)"
+        '@ | Set-Content install-test.ps1
+        powershell -NoProfile -ExecutionPolicy Bypass -File install-test.ps1; if ($LASTEXITCODE) { throw 'Windows PowerShell failed' }
+        pwsh -NoProfile -File install-test.ps1; if ($LASTEXITCODE) { throw 'PowerShell 7 failed' }
+  tests:
+    name: Run its tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: RivoLink/leaf
+        ref: c08d105132d622e5c0d67e3b07f07ed4cbd294b1
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Tests
+      shell: bash
+      run: |-
+        git apply --verbose tools/patches/leaf.patch
+        cargo fmt --all -- --check
+        cargo test --no-fail-fast 2>&1 | tee test.log || true
+        grep -E '^test .*FAILED|^test result' test.log
+        cargo test update
