@@ -27,7 +27,7 @@ if ($Filter) {
 }
 $p = Start-Process $editorPath -ArgumentList 'play', '--project', $project -WorkingDirectory $work -PassThru -RedirectStandardOutput "$work\out.txt" -RedirectStandardError "$work\err.txt"
 $null = $p.Handle
-$bad = 'Failed to load library|Build failed|CMake configuration failed|Build exception|Cannot play|Failed to'
+$bad = 'Failed to load library|Build failed|CMake configuration failed|Build exception|Cannot play|Failed to (?!initialize audio output)' # GitHub's machines have no sound device
 $log = ''; $end = (Get-Date).AddMinutes(25)
 while ((Get-Date) -lt $end) {
   Start-Sleep 5
@@ -51,6 +51,6 @@ Get-ChildItem "$project\.doriax" -Recurse -Filter *.dll | ForEach-Object {
   "Script library: $($_.Name) is $($machines[$m])"; if ($machines[$m] -ne $Arch) { $script:wrong = $true }
 }
 if (Test-Path "$project\CMakeUserPresets.json") { $c = (Get-Content "$project\CMakeUserPresets.json" -Raw | ConvertFrom-Json).configurePresets[0]; "IDE preset: generator $($c.generator), architecture $($c.architecture | ConvertTo-Json -Compress)" }
-$ok = $running -and !$wrong -and $log -match 'Build completed successfully' -and $log -notmatch $bad
+$ok = $running -and !$wrong -and $log -match 'Build completed successfully' -and $log -match 'Successfully connected to library' -and $log -match "Scene '.*' started" -and $log -notmatch $bad
 "RESULT $Name on ${Arch}: $(if ($ok) { 'passed' } else { 'FAILED' })"
 exit [int](!$ok)

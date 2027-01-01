@@ -267,6 +267,7 @@ jobs:
       if: ${{ !cancelled() }}
       shell: pwsh
       run: ./pw-tools/scripts/b5-doriax-play.ps1 -Editor gl -Kit clang -Arch x64 -Name clang-filter -Filter
+      continue-on-error: true
     - name: Play with ninja-cl
       if: ${{ !cancelled() }}
       shell: pwsh

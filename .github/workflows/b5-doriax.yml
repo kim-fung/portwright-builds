@@ -95,6 +95,7 @@ jobs:
           -DDORIAX_DOCS_DIR:PATH=doriax-docs \
           -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
     - name: Build
+      timeout-minutes: ${{ matrix.config.artifact == 'doriax_windows_arm64' && 90 || 120 }}
       env:
         CC: ${{ matrix.config.cc }}
         CXX: ${{ matrix.config.cxx }}
@@ -123,6 +124,36 @@ jobs:
         name: ${{ matrix.config.artifact }}
         path: ./instdir/bin/*
         if-no-files-found: error
+        retention-days: 5
+    - name: Put a software OpenGL next to a copy of the app
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        Invoke-WebRequest https://github.com/mmozeiko/build-mesa/releases/download/26.3.3/mesa-llvmpipe-arm64-26.3.3.7z -OutFile mesa.7z
+        if ((Get-FileHash mesa.7z).Hash -ne '90145336fa754b454938318b8f2d9f58cc121ec7f27eed25eb4da387bad26ca8') { throw 'Wrong checksum' }
+        7z x mesa.7z -omesa | Out-Null
+        Copy-Item instdir/bin gl -Recurse
+        Get-ChildItem mesa -Recurse -File -Filter *.dll | ForEach-Object { $_.Name; Copy-Item $_ gl }
+    - if: ${{ !cancelled() }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: doriaxengine/lostslime
+        ref: 0d0eeeab08739d7a0932e4f9d84fe310aa7b8188
+        persist-credentials: false
+        path: lostslime
+    - name: Play with msvc
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: ./pw-tools/scripts/b5-doriax-play.ps1 -Editor gl -Kit msvc -Arch arm64
+    - name: Play with ninja-cl
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: ./pw-tools/scripts/b5-doriax-play.ps1 -Editor gl -Kit ninja-cl -Arch arm64
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: doriax-arm64-scripts
+        path: play-logs
         retention-days: 5
     - name: Set up the MSVC environment
       if: matrix.config.cc == 'cl' && github.event_name != 'release'
@@ -155,22 +186,6 @@ jobs:
         foreach ($f in Get-Item Doriax-windows-arm64.zip) { python -m portwright inspect $f.FullName }
         exit 0
       if: ${{ !cancelled() }}
-    - name: Put a software OpenGL next to a copy of the app
-      if: ${{ !cancelled() }}
-      shell: pwsh
-      run: |-
-        Invoke-WebRequest https://github.com/mmozeiko/build-mesa/releases/download/26.3.3/mesa-llvmpipe-arm64-26.3.3.7z -OutFile mesa.7z
-        if ((Get-FileHash mesa.7z).Hash -ne '90145336fa754b454938318b8f2d9f58cc121ec7f27eed25eb4da387bad26ca8') { throw 'Wrong checksum' }
-        7z x mesa.7z -omesa | Out-Null
-        Copy-Item instdir/bin gl -Recurse
-        Get-ChildItem mesa -Recurse -File -Filter *.dll | ForEach-Object { $_.Name; Copy-Item $_ gl }
-    - if: ${{ !cancelled() }}
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        repository: doriaxengine/lostslime
-        ref: 0d0eeeab08739d7a0932e4f9d84fe310aa7b8188
-        persist-credentials: false
-        path: lostslime
     - uses: ./pw-tools/start-test
       if: ${{ !cancelled() }}
       with:
@@ -288,6 +303,7 @@ jobs:
           -DDORIAX_DOCS_DIR:PATH=doriax-docs \
           -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
     - name: Build
+      timeout-minutes: ${{ matrix.config.artifact == 'doriax_windows_arm64' && 90 || 120 }}
       env:
         CC: ${{ matrix.config.cc }}
         CXX: ${{ matrix.config.cxx }}
@@ -316,6 +332,36 @@ jobs:
         name: ${{ matrix.config.artifact }}
         path: ./instdir/bin/*
         if-no-files-found: error
+        retention-days: 5
+    - name: Put a software OpenGL next to a copy of the app
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        Invoke-WebRequest https://github.com/mmozeiko/build-mesa/releases/download/26.3.3/mesa-llvmpipe-x64-26.3.3.7z -OutFile mesa.7z
+        if ((Get-FileHash mesa.7z).Hash -ne '4c4480b7378bc82658dcc7c78a8e0a2cff74490f7738e06771678b3f897fae47') { throw 'Wrong checksum' }
+        7z x mesa.7z -omesa | Out-Null
+        Copy-Item instdir/bin gl -Recurse
+        Get-ChildItem mesa -Recurse -File -Filter *.dll | ForEach-Object { $_.Name; Copy-Item $_ gl }
+    - if: ${{ !cancelled() }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: doriaxengine/lostslime
+        ref: 0d0eeeab08739d7a0932e4f9d84fe310aa7b8188
+        persist-credentials: false
+        path: lostslime
+    - name: Play with msvc
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: ./pw-tools/scripts/b5-doriax-play.ps1 -Editor gl -Kit msvc -Arch x64
+    - name: Play with ninja-cl
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: ./pw-tools/scripts/b5-doriax-play.ps1 -Editor gl -Kit ninja-cl -Arch x64
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: doriax-x64-scripts
+        path: play-logs
         retention-days: 5
     - name: Set up the MSVC environment
       if: matrix.config.cc == 'cl' && github.event_name != 'release'
@@ -348,22 +394,6 @@ jobs:
         foreach ($f in Get-Item Doriax-windows-x64.zip) { python -m portwright inspect $f.FullName }
         exit 0
       if: ${{ !cancelled() }}
-    - name: Put a software OpenGL next to a copy of the app
-      if: ${{ !cancelled() }}
-      shell: pwsh
-      run: |-
-        Invoke-WebRequest https://github.com/mmozeiko/build-mesa/releases/download/26.3.3/mesa-llvmpipe-x64-26.3.3.7z -OutFile mesa.7z
-        if ((Get-FileHash mesa.7z).Hash -ne '4c4480b7378bc82658dcc7c78a8e0a2cff74490f7738e06771678b3f897fae47') { throw 'Wrong checksum' }
-        7z x mesa.7z -omesa | Out-Null
-        Copy-Item instdir/bin gl -Recurse
-        Get-ChildItem mesa -Recurse -File -Filter *.dll | ForEach-Object { $_.Name; Copy-Item $_ gl }
-    - if: ${{ !cancelled() }}
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        repository: doriaxengine/lostslime
-        ref: 0d0eeeab08739d7a0932e4f9d84fe310aa7b8188
-        persist-credentials: false
-        path: lostslime
     - uses: ./pw-tools/start-test
       if: ${{ !cancelled() }}
       with:
