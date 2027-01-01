@@ -150,20 +150,36 @@ jobs:
         foreach ($level in 1..3) {
           foreach ($i in 1..15) { Send 'x' 2500 }
           Save-Picture "level-$level"
-          Send '>' 6000; Send ' ' 1000
+          Send '>' 2000; Send '>' 8000
         }
         Save-Picture 'before-saving'
         Send 'S' 2000
         Send 'y' 2000
         Save-Picture 'saving'
-        $null = [W.M]::PostMessageW($window, 0x100, [IntPtr]13, [IntPtr]0x1C0001)
-        $null = [W.M]::PostMessageW($window, 0x101, [IntPtr]13, [IntPtr]0xC01C0001L); Start-Sleep 2
-        Send ' ' 3000
+        function Send-Enter { $null = [W.M]::PostMessageW($window, 0x100, [IntPtr]13, [IntPtr]0x1C0001); $null = [W.M]::PostMessageW($window, 0x101, [IntPtr]13, [IntPtr]0xC01C0001L); Start-Sleep 3 }
+        Send-Enter
         Save-Picture 'after-saving'
+        Stop-Process $game; Start-Sleep 2
+        $save = Get-ChildItem *.broguesave | Where-Object Name -notlike 'LastGame*' | Select-Object -First 1
+        "Saved game: $($save.Name), $($save.Length) bytes"
+        # Opens the saved game again, plays on and ends it, which makes a complete recording
+        $game = Start-Process ./brogue.exe -ArgumentList "-o `"$($save.Name)`"" -PassThru
+        Start-Sleep 15
+        $game.Refresh(); $window = $game.MainWindowHandle
+        $null = [W.M]::SetWindowPos($window, [IntPtr]-1, 0, 0, 0, 0, 3)
+        Save-Picture 'opened'
+        foreach ($i in 1..5) { Send 'x' 2500 }
+        Save-Picture 'played-on'
+        Send 'Q' 2000; Send 'y' 4000
+        Save-Picture 'scores'
+        Send ' ' 3000
+        Save-Picture 'recording'
+        Send-Enter
+        Save-Picture 'ended'
         if ($game.HasExited) { "The game ended with code $($game.ExitCode)" } else { Stop-Process $game }
         Get-ChildItem *.brogue* | Format-Table Name, Length
-        $save = Get-ChildItem *.broguesave | Where-Object Name -notlike 'LastGame*' | Select-Object -First 1
-        Copy-Item $save "../played/${{ matrix.arch }}.broguerec"
+        $recording = Get-ChildItem *.broguerec | Sort-Object LastWriteTime | Select-Object -Last 1
+        Copy-Item $recording "../played/${{ matrix.arch }}.broguerec"
     - name: Make the seed catalogs of the three game variants
       if: ${{ !cancelled() }}
       shell: pwsh
