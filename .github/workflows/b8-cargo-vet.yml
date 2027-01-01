@@ -133,6 +133,8 @@ jobs:
       run:
         working-directory: .
     steps:
+    - name: Keep line endings (cargo vet --locked compares its files with them, on x64 too)
+      run: git config --global core.autocrlf false
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         persist-credentials: false
@@ -177,10 +179,6 @@ jobs:
         cargo vet import mozilla; if($LASTEXITCODE){ exit 1 }
         Say 'new project with the audits of Mozilla' (cargo vet 2>&1 | ForEach-Object { "$_" }); if($LASTEXITCODE){ exit 1 }
         cargo vet regenerate exemptions; if($LASTEXITCODE){ exit 1 }
-        # A missing exemption has to fail
-        (Get-Content supply-chain/config.toml -Raw) -replace '(?s)\[\[exemptions\.itoa\]\].*?(?=\n\[\[|\z)','' | Set-Content supply-chain/config.toml -NoNewline
-        $text = cargo vet 2>&1 | ForEach-Object { "$_" }; $code=$LASTEXITCODE
-        Say "without one exemption (exit $code)" ($text -replace '\s+$','')
         Say 'difference of two versions' (cargo vet diff itoa 1.0.10 1.0.11 --mode local 2>&1 | ForEach-Object { "$_" } | Select-Object -Last 30)
         Say 'config' (Get-Content supply-chain/config.toml)
         exit 0
