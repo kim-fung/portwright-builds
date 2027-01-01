@@ -1,0 +1,41 @@
+# Installs and uninstalls Prism Desktop with the installers of an earlier run, and says which files stay. Publishes nothing.
+name: Prism Desktop on Windows Arm64, uninstall
+'on':
+  workflow_dispatch: null
+permissions:
+  contents: read
+  actions: read
+jobs:
+  uninstall:
+    name: ${{ matrix.case }}
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [only Arm64, Arm64 over x64, only x64]
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: PrismDesktop-Windows-*
+        path: new
+        merge-multiple: true
+        run-id: '53209735423'
+        github-token: ${{ github.token }}
+    - run: |-
+        $app = "$env:LOCALAPPDATA\Programs\Prism Desktop"
+        $files = @{ 'only Arm64' = , 'PrismDesktopSetup-arm64.exe'; 'only x64' = , 'PrismDesktopSetup.exe'; 'Arm64 over x64' = 'PrismDesktopSetup.exe', 'PrismDesktopSetup-arm64.exe' }['${{ matrix.case }}']
+        foreach ($f in $files) {
+          $p = Start-Process (Get-Item "new/$f").FullName -ArgumentList '/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES' -PassThru
+          if (!$p.WaitForExit(180000) -or $p.ExitCode) { throw 'The installer failed' }
+          Start-Sleep 10
+        }
+        "Installed: $(@(Get-ChildItem $app -Recurse -File).Count) files"
+        Get-Process PrismDesktop | Stop-Process -Force; Start-Sleep 5
+        $began = Get-Date
+        Start-Process "$app\unins000.exe" -ArgumentList /VERYSILENT, /SUPPRESSMSGBOXES, /NORESTART, "/LOG=$env:RUNNER_TEMP\un.log" -Wait
+        foreach ($s in 1..90) { $n = @(Get-ChildItem $app -Recurse -File -ErrorAction Ignore).Count; if ($s % 10 -eq 1) { "$([int]((Get-Date) - $began).TotalSeconds) s: $n files" }; if (!$n) { break }; Start-Sleep 1 }
+        "Left at the end: $n files"
+        Get-Process | Where-Object { $_.Path -like "$app*" -or $_.ProcessName -like '_iu*' -or $_.ProcessName -like 'unins*' } | Format-Table Id, ProcessName, Path
+        Get-ChildItem $app -Recurse -File -ErrorAction Ignore | ForEach-Object { $_.FullName.Substring($app.Length + 1) }
+        Select-String "$env:RUNNER_TEMP\un.log" -Pattern 'fail|error|in use|need to restart|succeeded' | Select-Object -Last 15 | ForEach-Object Line
