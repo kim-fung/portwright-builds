@@ -1,0 +1,62 @@
+# Checks when Zettlr's changed build workflow prepares a release: also when the Arm64 build fails or reaches its limit, but not when another build fails. Some jobs fail on purpose; only the Check job must pass. Publishes nothing.
+name: Zettlr on Windows Arm64, release conditions
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b7-zettlr-timeout.yml
+permissions:
+  contents: read
+jobs:
+  all-good:
+    uses: ./.github/workflows/b7-zettlr-called.yml
+    with: { name: all-good, version: 4.12.0 }
+  all-good-nightly:
+    uses: ./.github/workflows/b7-zettlr-called.yml
+    with: { name: all-good-nightly, version: 4.11.1+nightly }
+  arm64-failed:
+    uses: ./.github/workflows/b7-zettlr-called.yml
+    with: { name: arm64-failed, version: 4.12.0, win_arm64: 'false' }
+  arm64-time-limit:
+    uses: ./.github/workflows/b7-zettlr-called.yml
+    with: { name: arm64-time-limit, version: 4.12.0, win_arm64: sleep 600 }
+  x64-failed:
+    uses: ./.github/workflows/b7-zettlr-called.yml
+    with: { name: x64-failed, version: 4.12.0, win_x64: 'false' }
+  x64-time-limit:
+    uses: ./.github/workflows/b7-zettlr-called.yml
+    with: { name: x64-time-limit, version: 4.12.0, win_x64: sleep 600 }
+  linux-failed:
+    uses: ./.github/workflows/b7-zettlr-called.yml
+    with: { name: linux-failed, version: 4.12.0, linux_arm64: 'false' }
+  preflight-failed:
+    uses: ./.github/workflows/b7-zettlr-called.yml
+    with: { name: preflight-failed, version: 4.12.0, preflight: 'false' }
+  check:
+    name: Check
+    if: always()
+    needs: [all-good, all-good-nightly, arm64-failed, arm64-time-limit, x64-failed, x64-time-limit, linux-failed, preflight-failed]
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: released-*
+        path: got
+        merge-multiple: true
+    - name: Compare
+      run: |-
+        for s in all-good all-good-nightly arm64-failed arm64-time-limit x64-failed x64-time-limit linux-failed preflight-failed; do
+          if [ ! -f got/$s.txt ]; then r=nothing; elif grep -q 'arm64.exe' got/$s.txt; then r=with-arm64; else r=without-arm64; fi
+          echo "$s: $r ($(cat got/$s.txt 2>/dev/null | wc -l) files)"
+          echo "$s $r" >> result
+        done
+        diff result - <<'EOF'
+        all-good with-arm64
+        all-good-nightly with-arm64
+        arm64-failed without-arm64
+        arm64-time-limit without-arm64
+        x64-failed nothing
+        x64-time-limit nothing
+        linux-failed nothing
+        preflight-failed nothing
+        EOF

@@ -1,0 +1,270 @@
+# Builds Zettlr from a pinned commit with the change in patches/, with the steps of its own build workflow (without signing), then installs and uses it. Publishes nothing.
+name: Zettlr on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b7-zettlr.yml
+permissions:
+  contents: read
+env:
+  REF: 2621c06b3f80a6bec133bfddeae11ea8ff3f0f5c
+jobs:
+  checks:
+    name: yarn lint and yarn test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: Zettlr/Zettlr
+        ref: ${{ env.REF }}
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      run: |-
+        git apply --verbose pw/patches/zettlr.patch
+        mv pw ../pw
+        git diff --stat
+    - uses: actions/setup-node@v6
+      with:
+        node-version: '22'
+    - run: corepack enable
+    - run: corepack prepare "$(jq -r '.packageManager' package.json)" --activate
+    - run: yarn install --immutable
+    - name: yarn lint
+      run: yarn lint
+    - name: yarn test
+      if: ${{ !cancelled() }}
+      run: yarn test
+  build:
+    name: Build (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { arch: arm64, job: build_win_arm64, machine: aa64 }
+        - { arch: x64, job: build_win_x64, machine: '8664' }
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      npm_config_arch: ${{ matrix.arch }}
+      JOB: ${{ matrix.job }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: Zettlr/Zettlr
+        ref: ${{ env.REF }}
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      run: |-
+        git apply --verbose pw/patches/zettlr.patch
+        mv pw ../pw
+        git diff --stat
+    - uses: actions/setup-node@v6
+      with:
+        node-version: '22'
+    - name: Turn off signing, which needs the project's secrets
+      run: |-
+        python -m pip install -q pyyaml
+        python - <<'EOF'
+        import re
+        t = open('electron-builder.yml', encoding='utf-8').read()
+        n = re.sub(r'  azureSignOptions:\n(    .*\n)+', '', t)
+        assert n != t
+        open('electron-builder.yml', 'w', encoding='utf-8', newline='\n').write(n)
+        EOF
+    - run: python ../pw/scripts/b6-p-step.py .github/workflows/build.yml $JOB 'Enable Yarn 4.x'
+      env:
+        STEP_SHELL: bash
+    - run: python ../pw/scripts/b6-p-step.py .github/workflows/build.yml $JOB 'Activate Yarn from package.json (Windows)'
+      env:
+        STEP_SHELL: bash
+    - run: python ../pw/scripts/b6-p-step.py .github/workflows/build.yml $JOB 'Set up build environment'
+      env:
+        STEP_SHELL: bash
+    - run: python ../pw/scripts/b6-p-step.py .github/workflows/build.yml $JOB 'Set tag version to nightly'
+      env:
+        STEP_SHELL: bash
+    - run: python ../pw/scripts/b6-p-step.py .github/workflows/build.yml $JOB 'Retrieve tag version'
+      env:
+        STEP_SHELL: bash
+    - run: python ../pw/scripts/b6-p-step.py .github/workflows/build.yml $JOB 'Install unzip (missing from runner image 20261207.335)'
+    - run: python ../pw/scripts/b6-p-step.py .github/workflows/build.yml $JOB 'Package & Release' secrets.AZURE_TENANT_ID= secrets.AZURE_CLIENT_ID= secrets.AZURE_CLIENT_SECRET=
+    - run: python ../pw/scripts/b6-p-step.py .github/workflows/build.yml $JOB 'Rename installer' "env.old_version=$old_version" "env.version=$version"
+      env:
+        STEP_SHELL: bash
+    - name: Only the expected installer, and the right architecture of each file
+      run: |-
+        ls -l release/*.exe
+        [ "$(ls release/*.exe)" = "release/Zettlr-$version-${{ matrix.arch }}.exe" ]
+        cat > ../machine.cjs <<'EOF'
+        const fs = require('fs'), path = require('path')
+        const [dir, want] = process.argv.slice(2)
+        let bad = 0
+        for (const f of fs.readdirSync(dir, { recursive: true }).filter((f) => /\.(exe|dll|node)$/i.test(f))) {
+          const b = fs.readFileSync(path.join(dir, f)), m = b.readUInt16LE(b.readUInt32LE(60) + 4).toString(16)
+          const expected = path.basename(f) === 'pandoc.exe' ? '8664' : want
+          console.log(m, f, m === expected ? '' : 'WRONG')
+          if (m !== expected) bad++
+        }
+        process.exit(bad)
+        EOF
+        node ../machine.cjs out/Zettlr-win32-${{ matrix.arch }} ${{ matrix.machine }}
+        find out -name 'Nodehun.node' | grep .
+        find out -name 'pandoc.exe' | grep .
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect release/Zettlr-*-${{ matrix.arch }}.exe || true
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: zettlr-${{ matrix.arch }}
+        path: release/*.exe
+        if-no-files-found: error
+        retention-days: 5
+  use:
+    name: Install and use (${{ matrix.name }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { name: arm64, os: windows-11-arm, arch: arm64 }
+        - { name: arm64 over the released x64 version, os: windows-11-arm, arch: arm64, over: true }
+        - { name: x64, os: windows-latest, arch: x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      ZT_ARCH: ${{ matrix.arch }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: zettlr-${{ matrix.arch }}
+        path: build
+    - uses: actions/setup-node@v6
+      with:
+        node-version: '24'
+    - name: Test file and settings
+      run: |-
+        $version = (Get-Item build/*.exe).Name -replace '^Zettlr-' -replace '-(x64|arm64)\.exe$'
+        ./pw/scripts/b7-zettlr-prepare.ps1 C:\zt $version
+    - name: Install the released x64 version, then Arm64 over it
+      id: over
+      if: matrix.over
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: ./pw/scripts/b6-p-over.ps1 -Repo Zettlr/Zettlr -Tag '' -Pattern 'Zettlr-*-x64.exe' -New (Get-Item build/*.exe).FullName -Exe 'Zettlr.exe'
+    - uses: ./pw/start-test
+      with:
+        path: ${{ steps.over.outputs.path || 'build/*.exe' }}
+        main: Zettlr.exe
+        expect: ${{ matrix.arch }}
+        seconds: '20'
+        arguments: --data-dir=C:\zt\data --remote-debugging-port=9222 C:\zt\notes\test.md
+        script: |-
+          node "$env:GITHUB_WORKSPACE\pw\scripts\b7-zettlr.mjs"
+          if ($LASTEXITCODE) { Get-ChildItem C:\zt\data\logs -File -Recurse | Get-Content -Tail 60; throw 'The test failed' }
+        artifact: zettlr-start-${{ matrix.name }}
+  develop:
+    name: yarn start on Arm64
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    env:
+      ZT_ARCH: arm64
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: Zettlr/Zettlr
+        ref: ${{ env.REF }}
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/zettlr.patch
+        mv pw ../pw
+    - uses: actions/setup-node@v6
+      with:
+        node-version: '22'
+    - name: Install dependencies
+      shell: bash
+      run: |-
+        corepack enable
+        corepack prepare "$(jq -r '.packageManager' package.json)" --activate
+        yarn install --immutable
+        which unzip || choco install unzip -y --no-progress
+    - name: Test file and settings
+      run: ../pw/scripts/b7-zettlr-prepare.ps1 C:\zt (Get-Content package.json -Raw | ConvertFrom-Json).version -Dev
+    - name: yarn start
+      run: |-
+        $env:RESULTS = "$env:RUNNER_TEMP\results"; New-Item -ItemType Directory -Force $env:RESULTS | Out-Null
+        $p = Start-Process cmd '/c yarn start --clean --remote-debugging-port=9222 C:\zt\notes\test.md' -PassThru -RedirectStandardOutput "$env:RESULTS\start.log" -RedirectStandardError "$env:RESULTS\start-errors.log"
+        $ready = $false
+        for ($i = 0; $i -lt 120 -and -not $ready; $i++) {
+          Start-Sleep 5
+          try { $ready = (Invoke-RestMethod http://127.0.0.1:9222/json).url -match 'main_window' } catch { }
+        }
+        node ../pw/scripts/b7-zettlr.mjs
+        $code = $LASTEXITCODE
+        Get-Process electron -ErrorAction Ignore | Group-Object Path | ForEach-Object { "$($_.Count) x $($_.Name)" }
+        taskkill /t /f /pid $p.Id | Out-Null
+        Get-Content "$env:RESULTS\start.log", "$env:RESULTS\start-errors.log" -Tail 80
+        exit $code
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: zettlr-yarn-start
+        path: ${{ runner.temp }}/results
+        retention-days: 5
+  assets:
+    name: Which files each app is offered
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: Zettlr/Zettlr
+        ref: ${{ env.REF }}
+        persist-credentials: false
+    - name: The app's own filter on the release page with the new file added
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        gh release view -R Zettlr/Zettlr --json assets --jq '[.assets[].name]' > names.json
+        cat > pick.cjs <<'EOF'
+        const fs = require('fs'), assert = require('assert')
+        const source = fs.readFileSync('source/app/service-providers/updates/index.ts', 'utf8')
+        const code = /parsedResponse\.assets\.filter\((\(asset\) => \{[\s\S]*?\n    \})\)/.exec(source)[1]
+        const names = JSON.parse(fs.readFileSync('names.json', 'utf8'))
+        names.push(names.find((n) => n.endsWith('-x64.exe')).replace('x64', 'arm64'))
+        const pick = (platform, arch) => { const filter = new Function('process', 'return ' + code)({ platform, arch }); const got = names.filter((name) => filter({ name })); console.log(platform, arch, got); return got }
+        for (const arch of ['x64', 'arm64']) { const got = pick('win32', arch); assert(got.length === 1 && got[0].endsWith(`-${arch}.exe`)) }
+        for (const platform of ['darwin', 'linux']) for (const arch of ['x64', 'arm64']) assert(pick(platform, arch).every((n) => !n.endsWith('.exe')))
+        EOF
+        node pick.cjs

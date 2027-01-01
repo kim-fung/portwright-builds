@@ -1,0 +1,111 @@
+# Called by b7-zettlr-timeout.yml: Zettlr's build workflow with cheap stand-ins for the builds. Keeps the real names, the real condition and the real checksum steps. Publishes nothing.
+name: Zettlr on Windows Arm64, stand-in for one release
+'on':
+  workflow_call:
+    inputs:
+      name: { required: true, type: string }
+      version: { required: true, type: string }
+      preflight: { default: 'true', type: string }
+      win_x64: { default: 'true', type: string }
+      win_arm64: { default: 'true', type: string }
+      linux_arm64: { default: 'true', type: string }
+permissions:
+  contents: read
+env:
+  version: ${{ inputs.version }}
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: ${{ inputs.preflight }}
+  build_win_x64:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+    - run: ${{ inputs.win_x64 }}
+    - run: echo x64 > "Zettlr-$version-x64.exe"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with: { name: '${{ inputs.name }}-win32_x64', path: '*.exe', retention-days: 1 }
+  build_win_arm64:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+    - run: ${{ inputs.win_arm64 }}
+    - run: echo arm64 > "Zettlr-$version-arm64.exe"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with: { name: '${{ inputs.name }}-win32_arm64', path: '*.exe', retention-days: 1 }
+  build_macos_x64:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    steps:
+    - run: 'true'
+  build_macos_arm64:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    steps:
+    - run: 'true'
+  build_linux_x64:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    steps:
+    - run: 'true'
+  build_linux_arm64:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    steps:
+    - run: ${{ inputs.linux_arm64 }}
+  prepare_release:
+    if: >-
+      ${{ !cancelled() &&
+      needs.build_win_x64.result == 'success' &&
+      needs.build_macos_x64.result == 'success' &&
+      needs.build_macos_arm64.result == 'success' &&
+      needs.build_linux_x64.result == 'success' &&
+      needs.build_linux_arm64.result == 'success' }}
+    needs:
+      - build_win_x64
+      - build_win_arm64
+      - build_macos_x64
+      - build_macos_arm64
+      - build_linux_x64
+      - build_linux_arm64
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: Zettlr/Zettlr
+        ref: 2621c06b3f80a6bec133bfddeae11ea8ff3f0f5c
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: The condition here is the one in the patch
+      run: |-
+        git apply pw/patches/zettlr.patch
+        python3 - <<'EOF'
+        import yaml
+        a = yaml.safe_load(open('.github/workflows/build.yml'))['jobs']['prepare_release']
+        b = yaml.safe_load(open('pw/.github/workflows/b7-zettlr-called.yml'))['jobs']['prepare_release']
+        assert a['if'] == b['if'] and a['needs'] == b['needs'], (a['if'], b['if'])
+        step = next(s for s in a['steps'] if s.get('name') == 'Retrieve installers (Windows arm64)')
+        assert step['if'] == "${{ needs.build_win_arm64.result == 'success' }}"
+        EOF
+        mkdir release
+        for f in x64.dmg arm64.dmg x86_64.AppImage arm64.AppImage amd64.deb arm64.deb x86_64.rpm aarch64.rpm; do echo $f > "release/Zettlr-$version-$f"; done
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with: { name: '${{ inputs.name }}-win32_x64', path: release }
+    - if: ${{ needs.build_win_arm64.result == 'success' }}
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with: { name: '${{ inputs.name }}-win32_arm64', path: release }
+    - name: The project's checksum steps
+      env:
+        STEP_SHELL: bash
+      run: |-
+        for s in 'Generate SHA256 checksums' 'Verify checksums'; do python3 pw/scripts/b6-p-step.py .github/workflows/build.yml prepare_release "$s" "env.version=$version"; done
+        cat release/SHA256SUMS.txt
+        mkdir done; cp release/SHA256SUMS.txt "done/${{ inputs.name }}.txt"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with: { name: 'released-${{ inputs.name }}', path: done, retention-days: 1 }
