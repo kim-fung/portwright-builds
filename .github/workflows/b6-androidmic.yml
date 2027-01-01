@@ -32,30 +32,19 @@ jobs:
     - uses: taiki-e/install-action@27118d232013f3d985a08697bca275c0b1447a4e
     - name: Prepare
       run: python tools/scripts/b6-steps.py .github/workflows/release.yml build-app platform windows "Install dependencies (Windows)" "Install Rust toolchain" "Install cargo-packager"
-    # The build of rnnoise2-sys downloads a file from media.xiph.org, which times out now and then. Then the same step runs again.
-    - name: Build and package x64 and x86
+    # The build of rnnoise2-sys downloads this file for every target and gives up after 30 seconds, but the server is slow at times
+    - name: Get the noise reduction model
       shell: pwsh
       run: |-
-        foreach ($try in 1..5) {
-          python tools/scripts/b6-steps.py .github/workflows/release.yml build-app platform windows "Package (Windows)"
-          $missing = @('x86_64', 'i686' | Where-Object { -not (Test-Path "RustApp/target/$_-pc-windows-msvc/release/*setup.exe") })
-          if (-not $missing) { exit 0 }
-          Write-Host "Try ${try}: no installer for $($missing -join ', ')"
-          Start-Sleep 60
-        }
-        exit 1
+        $file = "$env:RUNNER_TEMP\rnnoise_data-0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37.tar.gz"
+        curl.exe -fsSL --retry 8 --retry-all-errors --max-time 900 -o $file https://media.xiph.org/rnnoise/models/rnnoise_data-0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37.tar.gz
+        if ($LASTEXITCODE -or (Get-FileHash $file).Hash -ne '0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37') { throw 'The download failed' }
+        "RNNOISE_MODEL_PATH=$file" >> $env:GITHUB_ENV
+    - name: Build and package x64 and x86
+      run: python tools/scripts/b6-steps.py .github/workflows/release.yml build-app platform windows "Package (Windows)"
     - name: Build and package Arm64
       timeout-minutes: 60
-      shell: pwsh
-      run: |-
-        foreach ($try in 1..5) {
-          python tools/scripts/b6-steps.py .github/workflows/release.yml build-app platform windows "Package (Windows ARM64)"
-          $missing = @('aarch64' | Where-Object { -not (Test-Path "RustApp/target/$_-pc-windows-msvc/release/*setup.exe") })
-          if (-not $missing) { exit 0 }
-          Write-Host "Try ${try}: no installer for $($missing -join ', ')"
-          Start-Sleep 60
-        }
-        exit 1
+      run: python tools/scripts/b6-steps.py .github/workflows/release.yml build-app platform windows "Package (Windows ARM64)"
     - name: Look at the files
       shell: pwsh
       run: |-
@@ -167,6 +156,14 @@ jobs:
         repository: teamclouday/AndroidMic
         ref: e2171b11580a5f7f131faa78e7d6c6ae6a8456a2
         persist-credentials: false
+    # The build of rnnoise2-sys downloads this file for every target and gives up after 30 seconds, but the server is slow at times
+    - name: Get the noise reduction model
+      shell: pwsh
+      run: |-
+        $file = "$env:RUNNER_TEMP\rnnoise_data-0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37.tar.gz"
+        curl.exe -fsSL --retry 8 --retry-all-errors --max-time 900 -o $file https://media.xiph.org/rnnoise/models/rnnoise_data-0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37.tar.gz
+        if ($LASTEXITCODE -or (Get-FileHash $file).Hash -ne '0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37') { throw 'The download failed' }
+        "RNNOISE_MODEL_PATH=$file" >> $env:GITHUB_ENV
     - name: Tests
       shell: pwsh
       working-directory: RustApp
