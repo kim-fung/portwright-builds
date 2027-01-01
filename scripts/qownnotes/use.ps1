@@ -9,6 +9,8 @@ $env:PATH = 'C:\Windows\System32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\
 Get-ChildItem env: | Where-Object Name -Match '^(QT|QML|Qt\d|VC|VS)' | ForEach-Object { Remove-Item "env:$($_.Name)" }
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
 New-Item $Out -ItemType Directory -Force | Out-Null
+. "$PSScriptRoot\..\b6-window.ps1"
+Add-Type -Namespace Win -Name Front -MemberDefinition '[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr window, out uint id); [DllImport("user32.dll")] public static extern bool IsWindowEnabled(System.IntPtr window);'
 $exe = "$Dir\QOwnNotes.exe"
 $notes = "$Dir\Data\Notes"
 $script:failed = @()
@@ -22,8 +24,6 @@ function Save-Screen($name) {
   [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
   $bmp.Save("$Out\$name.png")
 }
-# GitHub's Arm64 machine opens a window about WSL that covers the app.
-function Close-Wsl { if ($Expect -eq 'arm64') { Get-Process WindowsTerminal, wsl -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue } }
 function Windows-Of($id) { @($AE::RootElement.FindAll($Scope::Children, (New-Object System.Windows.Automation.PropertyCondition $AE::ProcessIdProperty, $id))) }
 function Names-Of($element, $type) {
   @($element.FindAll($Scope::Descendants, (New-Object System.Windows.Automation.PropertyCondition $AE::ControlTypeProperty, ([System.Windows.Automation.ControlType]::$type))))
@@ -44,7 +44,20 @@ function Action($name) {
   Start-Process $exe -ArgumentList '--portable', '--action', $name -Wait -RedirectStandardError "$Out\second.txt"
   Start-Sleep 2; Close-Wsl
 }
-function Keys($text) { Close-Wsl; [System.Windows.Forms.SendKeys]::SendWait($text); Start-Sleep 1 }
+function Is-Front { $id = [uint32]0; [void][Win.Front]::GetWindowThreadProcessId([Desk]::GetForegroundWindow(), [ref]$id); $id -eq $script:app.Id }
+function Click($x, $y) { [void][Desk]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 200; [Desk]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [Desk]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1 }
+# Windows doesn't let the app come to the front by itself, so click on its title bar.
+function To-Front {
+  foreach ($try in 1..5) {
+    Close-Wsl
+    if (Is-Front) { return }
+    Get-Process StartMenuExperienceHost -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore
+    $w = Windows-Of $script:app.Id | Where-Object { [Win.Front]::IsWindowEnabled([IntPtr]$_.Current.NativeWindowHandle) } | Select-Object -First 1
+    if ($w) { $b = $w.Current.BoundingRectangle; Click ([int]($b.Left + [Math]::Min(300, $b.Width / 2))) ([int]$b.Top + 15) }
+  }
+  if (!(Is-Front)) { 'The app is not in front.' | Out-Host }
+}
+function Keys($text) { To-Front; [System.Windows.Forms.SendKeys]::SendWait($text); Start-Sleep 1 }
 function Search($name) {
   Action 'action_Find_note'
   Keys '^a'; Keys 'quagga'; Start-Sleep 3
@@ -129,12 +142,13 @@ Check 'all notes are in the last commit' ($tree.Count -eq @(Get-ChildItem $notes
 # After a restart the note is found again.
 Start-App
 Search 'search-after-restart'
-Keys '{ENTER}'; Start-Sleep 2
+$item = Windows-Of $script:app.Id | ForEach-Object { Names-Of $_ 'TreeItem' } | Where-Object { $_.Current.Name -like "*$($script:note.BaseName)*" } | Select-Object -First 1
+if ($item) { To-Front; $b = $item.Current.BoundingRectangle; Click ([int]$b.Left + 40) ([int]($b.Top + $b.Height / 2)) }
 Action 'actionShow_note_git_versions'; Start-Sleep 5
 Save-Screen 'git-versions'
 $titles = Windows-Of $script:app.Id | ForEach-Object { $_; Names-Of $_ 'Window' } | ForEach-Object { $_.Current.Name }
 "Windows: $($titles -join ' | ')"
-Check 'the version history of a note opens' (@($titles | Where-Object { $_ -match 'git versions of note' }).Count -gt 0)
+Check 'the version history of a note opens' (@($titles | Where-Object { $_ -match 'git versions of note' -and $_ -like "*$($script:note.BaseName)*" }).Count -gt 0)
 Keys '{ESC}'
 Stop-App 'restart'
 
@@ -163,9 +177,11 @@ Action 'actionCheck_for_updates'
 Show-Update 'update-by-menu'
 if ($script:updateWindow) {
   if ($Expect -eq 'arm64') {
-    Press 'Download latest'; Start-Sleep 15
-    Save-Screen 'download-page'
-    $browser = Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $script:app.Id -and $_.CommandLine -match 'qownnotes\.org/installation' } | Select-Object -First 1
+    # A browser that runs already would take the address without showing it in its command line.
+    Get-Process msedge -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore; Start-Sleep 2
+    Press 'Download latest'
+    foreach ($i in 1..20) { $browser = Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $script:app.Id -and $_.CommandLine -match 'qownnotes\.org/installation' } | Select-Object -First 1; if ($browser) { break }; Start-Sleep 1 }
+    Start-Sleep 12; Save-Screen 'download-page'
     "Browser: $($browser.Name) $($browser.CommandLine)"
     Check 'the button opens the download page' ($null -ne $browser)
     Check 'no update was downloaded' (!(Get-ChildItem $env:TEMP -Filter 'QOwnNotes-*'))
