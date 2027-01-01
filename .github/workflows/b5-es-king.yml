@@ -114,7 +114,8 @@ jobs:
         $es = (Get-Item elastic/*).FullName
         "`nxpack.security.enabled: false`nxpack.ml.enabled: false`ndiscovery.type: single-node`ningest.geoip.downloader.enabled: false" | Add-Content "$es\config\elasticsearch.yml"
         $env:ES_JAVA_OPTS = '-Xms1g -Xmx1g'
-        Start-Process "$es\bin\elasticsearch.bat" -WindowStyle Hidden -RedirectStandardOutput "$env:RUNNER_TEMP\elastic.log" -RedirectStandardError "$env:RUNNER_TEMP\elastic-error.log"
+        # Its own console, so that it keeps running after this step.
+        Start-Process cmd -ArgumentList "/c $es\bin\elasticsearch.bat > $env:RUNNER_TEMP\elastic.log 2>&1" -WindowStyle Hidden
         for ($i = 0; $i -lt 60; $i++) { try { $info = Invoke-RestMethod http://127.0.0.1:9200; break } catch { Start-Sleep 5 } }
         if (-not $info) { Get-Content "$env:RUNNER_TEMP\elastic*.log" -Tail 40; exit 1 }
         "Elasticsearch $($info.version.number)"
@@ -148,7 +149,7 @@ jobs:
         console.log(await run('window.go.system.Update.GetProcessInfo()'))
         await until('Test cluster', 'clusters')
         await run(`document.querySelector('.conn_card').click()`)
-        await sleep(4000); await shot('after-connect'); console.log('after-connect:', (await text()).slice(0, 500))
+        await sleep(1500); await shot('after-connect'); console.log('after-connect:', (await text()).slice(0, 500))
         const menu = n => run(`document.querySelectorAll('.n-menu-item-content')[${n}].click()`)
         await menu(3); await sleep(2000)
         await run(`document.querySelector('.n-tab-pane .n-base-selection').click()`); await sleep(1500)

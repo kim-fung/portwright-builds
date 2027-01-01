@@ -166,7 +166,7 @@ jobs:
         # Three tests expect Linux or macOS. The job linux runs all of them.
         python -m pytest tests/services/test_auto_updater.py tests/test_build_scripts.py -k "not (test_frozen_update_downloads_verifies_and_applies or test_apply_linux_replaces_target_atomically or test_find_appimagetool_uses_local_file_and_makes_it_executable)"
         exit $LASTEXITCODE
-    - name: Home Assistant stand-in
+    - name: Remove the app and start a Home Assistant stand-in
       shell: pwsh
       run: |-
         @'
@@ -214,6 +214,10 @@ jobs:
         '@ | Set-Content ha.py
         python -m pip install -q aiohttp
         Get-Process PrismDesktop -ErrorAction Ignore | Stop-Process -Force
+        $app = "$env:LOCALAPPDATA\Programs\Prism Desktop"
+        Start-Process "$app\unins000.exe" -ArgumentList /VERYSILENT, /SUPPRESSMSGBOXES, /NORESTART -Wait
+        for ($i = 0; $i -lt 30 -and (Test-Path "$app\PrismDesktop.exe"); $i++) { Start-Sleep 1 }
+        if (Test-Path "$app\PrismDesktop.exe") { throw 'Prism is still installed' }
         Start-Process python -ArgumentList "ha.py", "$env:RUNNER_TEMP\ha.log" -WindowStyle Hidden
         $dir = Join-Path $env:APPDATA 'PrismDesktop'; New-Item -ItemType Directory -Force $dir | Out-Null
         @{ home_assistant = @{ url = 'http://127.0.0.1:8123'; token = 'test-token' }; welcome_shown = $true
