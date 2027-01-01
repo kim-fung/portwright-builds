@@ -71,6 +71,7 @@ jobs:
       timeout-minutes: ${{ matrix.arch == 'arm64' && 30 || 360 }}
       run: python build_exe.py
     - name: Build PrismDesktopSetup.exe
+      timeout-minutes: ${{ matrix.arch == 'arm64' && 10 || 360 }}
       run: |
         $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
         if (-not (Test-Path $iscc)) {
@@ -244,7 +245,7 @@ jobs:
           $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $pic = [Drawing.Bitmap]::new($b.Width, $b.Height); $g = [Drawing.Graphics]::FromImage($pic)
           $g.CopyFromScreen(0, 0, 0, 0, $pic.Size); $pic.Save("$env:RESULTS\light-on.png")
           Copy-Item $log $env:RESULTS
-          $call = Select-String -Path $log -Pattern '/api/services/light/|call_service.*light' | Where-Object Line -notmatch 'subscribe_events'; $call.Line
+          $call = Select-String -Path $log -Pattern 'POST /api/services/.*light.kitchen'; $call.Line
           if (-not $call) { throw 'The click did not switch the light' }
         artifact: prism-start-${{ matrix.arch }}
   linux:

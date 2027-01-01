@@ -67,6 +67,7 @@ jobs:
         git apply --verbose pw/patches/simutil.patch
         git diff --stat
     - uses: ./.github/actions/setup-dart
+      timeout-minutes: 20
       with:
         run-codegen: 'false'
     - name: Build app
@@ -80,11 +81,13 @@ jobs:
           Copy-Item "C:\Windows\System32\$dll" app\build\windows\arm64\runner\Release\
         }
     - name: Build installer
+      timeout-minutes: 10
       shell: pwsh
       run: |
         choco install innosetup -y --no-progress
         & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=0.8.0 /DArch=arm64 app\packaging\windows\simutil.iss
     - name: Verify silent install
+      timeout-minutes: 5
       shell: pwsh
       run: |
         Start-Process app\build\installer\SimUtil-windows-arm64-setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait

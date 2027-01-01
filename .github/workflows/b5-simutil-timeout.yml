@@ -1,0 +1,245 @@
+# Checks the `if:` of the release job in the change for SimUtil: an Arm64 step at its limit and a cancelled Arm64 job (the release is drafted), a cancelled and a failed x64 job (nothing is drafted). Jobs fail or are cancelled on purpose; only the Check jobs must pass. Publishes nothing.
+name: b5-simutil-timeout
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b5-simutil-timeout.yml
+permissions:
+  contents: read
+jobs:
+  arm-step-limit-version:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-step-limit-macos:
+    needs: arm-step-limit-version
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-step-limit-windows:
+    needs: arm-step-limit-version
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-step-limit-linux:
+    needs: arm-step-limit-version
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-step-limit-windows-arm64:
+    needs: arm-step-limit-version
+    runs-on: ubuntu-24.04
+    steps:
+    - timeout-minutes: 1
+      run: sleep 600
+    continue-on-error: true
+  arm-step-limit-release:
+    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.arm-step-limit-version.result == 'success' && needs.arm-step-limit-macos.result == 'success' && needs.arm-step-limit-windows.result == 'success' && needs.arm-step-limit-linux.result == 'success' }}
+    needs:
+    - arm-step-limit-version
+    - arm-step-limit-macos
+    - arm-step-limit-windows
+    - arm-step-limit-windows-arm64
+    - arm-step-limit-linux
+    runs-on: ubuntu-24.04
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - id: r
+      run: echo "Here the release would be drafted."; echo released=yes >> "$GITHUB_OUTPUT"
+  arm-step-limit-check:
+    name: Check arm-step-limit
+    if: always()
+    needs:
+    - arm-step-limit-windows-arm64
+    - arm-step-limit-windows
+    - arm-step-limit-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        RELEASED: ${{ needs.arm-step-limit-release.outputs.released }}
+        WANT: released
+      run: |-
+        echo "$NEEDS"
+        got=nothing; [ "$RELEASED" = yes ] && got=released
+        echo "Got: $got. Expected: $WANT."
+        [ "$got" = "$WANT" ]
+  arm-cancelled-version:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-cancelled-macos:
+    needs: arm-cancelled-version
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-cancelled-windows:
+    needs: arm-cancelled-version
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-cancelled-linux:
+    needs: arm-cancelled-version
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-cancelled-windows-arm64:
+    needs: arm-cancelled-version
+    runs-on: ubuntu-24.04
+    steps:
+    - run: sleep 600
+    continue-on-error: true
+    timeout-minutes: 1
+  arm-cancelled-release:
+    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.arm-cancelled-version.result == 'success' && needs.arm-cancelled-macos.result == 'success' && needs.arm-cancelled-windows.result == 'success' && needs.arm-cancelled-linux.result == 'success' }}
+    needs:
+    - arm-cancelled-version
+    - arm-cancelled-macos
+    - arm-cancelled-windows
+    - arm-cancelled-windows-arm64
+    - arm-cancelled-linux
+    runs-on: ubuntu-24.04
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - id: r
+      run: echo "Here the release would be drafted."; echo released=yes >> "$GITHUB_OUTPUT"
+  arm-cancelled-check:
+    name: Check arm-cancelled
+    if: always()
+    needs:
+    - arm-cancelled-windows-arm64
+    - arm-cancelled-windows
+    - arm-cancelled-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        RELEASED: ${{ needs.arm-cancelled-release.outputs.released }}
+        WANT: released
+      run: |-
+        echo "$NEEDS"
+        got=nothing; [ "$RELEASED" = yes ] && got=released
+        echo "Got: $got. Expected: $WANT."
+        [ "$got" = "$WANT" ]
+  x64-cancelled-version:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  x64-cancelled-macos:
+    needs: x64-cancelled-version
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  x64-cancelled-windows:
+    needs: x64-cancelled-version
+    runs-on: ubuntu-24.04
+    steps:
+    - run: sleep 600
+    timeout-minutes: 1
+  x64-cancelled-linux:
+    needs: x64-cancelled-version
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  x64-cancelled-windows-arm64:
+    needs: x64-cancelled-version
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+    continue-on-error: true
+  x64-cancelled-release:
+    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.x64-cancelled-version.result == 'success' && needs.x64-cancelled-macos.result == 'success' && needs.x64-cancelled-windows.result == 'success' && needs.x64-cancelled-linux.result == 'success' }}
+    needs:
+    - x64-cancelled-version
+    - x64-cancelled-macos
+    - x64-cancelled-windows
+    - x64-cancelled-windows-arm64
+    - x64-cancelled-linux
+    runs-on: ubuntu-24.04
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - id: r
+      run: echo "Here the release would be drafted."; echo released=yes >> "$GITHUB_OUTPUT"
+  x64-cancelled-check:
+    name: Check x64-cancelled
+    if: always()
+    needs:
+    - x64-cancelled-windows-arm64
+    - x64-cancelled-windows
+    - x64-cancelled-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        RELEASED: ${{ needs.x64-cancelled-release.outputs.released }}
+        WANT: nothing
+      run: |-
+        echo "$NEEDS"
+        got=nothing; [ "$RELEASED" = yes ] && got=released
+        echo "Got: $got. Expected: $WANT."
+        [ "$got" = "$WANT" ]
+  x64-failed-version:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  x64-failed-macos:
+    needs: x64-failed-version
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  x64-failed-windows:
+    needs: x64-failed-version
+    runs-on: ubuntu-24.04
+    steps:
+    - run: exit 1
+  x64-failed-linux:
+    needs: x64-failed-version
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  x64-failed-windows-arm64:
+    needs: x64-failed-version
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+    continue-on-error: true
+  x64-failed-release:
+    if: ${{ !cancelled() && github.ref_type == 'branch' && needs.x64-failed-version.result == 'success' && needs.x64-failed-macos.result == 'success' && needs.x64-failed-windows.result == 'success' && needs.x64-failed-linux.result == 'success' }}
+    needs:
+    - x64-failed-version
+    - x64-failed-macos
+    - x64-failed-windows
+    - x64-failed-windows-arm64
+    - x64-failed-linux
+    runs-on: ubuntu-24.04
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - id: r
+      run: echo "Here the release would be drafted."; echo released=yes >> "$GITHUB_OUTPUT"
+  x64-failed-check:
+    name: Check x64-failed
+    if: always()
+    needs:
+    - x64-failed-windows-arm64
+    - x64-failed-windows
+    - x64-failed-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        RELEASED: ${{ needs.x64-failed-release.outputs.released }}
+        WANT: nothing
+      run: |-
+        echo "$NEEDS"
+        got=nothing; [ "$RELEASED" = yes ] && got=released
+        echo "Got: $got. Expected: $WANT."
+        [ "$got" = "$WANT" ]

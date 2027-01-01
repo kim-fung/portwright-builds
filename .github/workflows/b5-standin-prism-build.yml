@@ -1,7 +1,11 @@
-# The two jobs of b5-standin-prism.yml: x64 works, Arm64 runs into the time limit of its step on purpose.
+# The two Windows jobs of b5-standin-prism.yml. One of them fails or is cancelled on purpose. Publishes nothing.
 name: b5-standin-prism-build
 'on':
-  workflow_call: null
+  workflow_call:
+    inputs:
+      case:
+        type: string
+        required: true
 permissions:
   contents: read
 jobs:
@@ -10,10 +14,29 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [x64, arm64]
-    runs-on: ubuntu-24.04
+        include:
+        - arch: x64
+          setup: PrismDesktopSetup
+        - arch: arm64
+          setup: PrismDesktopSetup-arm64
     continue-on-error: ${{ matrix.arch == 'arm64' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ (inputs.case == 'arm-cancelled' && matrix.arch == 'arm64' || inputs.case == 'x64-cancelled' && matrix.arch == 'x64') && 1 || 360 }}
     steps:
     - name: Build
-      timeout-minutes: ${{ matrix.arch == 'arm64' && 1 || 360 }}
-      run: if [ "${{ matrix.arch }}" = arm64 ]; then sleep 600; fi
+      timeout-minutes: ${{ inputs.case == 'arm-step-limit' && matrix.arch == 'arm64' && 1 || 360 }}
+      env:
+        CASE: ${{ inputs.case }}
+        ARCH: ${{ matrix.arch }}
+      run: |-
+        case "$CASE $ARCH" in
+          "arm-step-limit arm64" | "arm-cancelled arm64" | "x64-cancelled x64") sleep 600 ;;
+          "x64-failed x64") exit 1 ;;
+        esac
+        echo test > "${{ matrix.setup }}.exe"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ${{ inputs.case }}-${{ matrix.arch }}
+        path: ${{ matrix.setup }}.exe
+        if-no-files-found: error
+        retention-days: 1

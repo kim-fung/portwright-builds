@@ -1,4 +1,4 @@
-# Checks that a failed Arm64 build in a called workflow doesn't stop the release job, as in the change for Prism Desktop. The Arm64 job fails on purpose. Publishes nothing.
+# Checks the `if:` and the file check of the publish job in the change for Prism Desktop: an Arm64 step at its limit and a cancelled Arm64 job (the release goes out), a cancelled and a failed x64 job (nothing is published). Jobs fail or are cancelled on purpose; only the Check jobs must pass. Publishes nothing.
 name: b5-standin-prism
 'on':
   workflow_dispatch: null
@@ -8,17 +8,243 @@ name: b5-standin-prism
 permissions:
   contents: read
 jobs:
-  windows:
-    name: Windows
+  arm-step-limit-windows:
     uses: ./.github/workflows/b5-standin-prism-build.yml
-  linux:
-    name: Linux
+    with:
+      case: arm-step-limit
+  arm-step-limit-linux:
     runs-on: ubuntu-24.04
     steps:
     - run: echo ok
-  publish:
-    name: Publish GitHub Release
-    needs: [windows, linux]
+  arm-step-limit-macos:
     runs-on: ubuntu-24.04
     steps:
-    - run: echo "The release job runs."
+    - run: echo ok
+  arm-step-limit-publish:
+    if: ${{ !cancelled() && needs.arm-step-limit-windows.result != 'failure' && needs.arm-step-limit-linux.result == 'success' && needs.arm-step-limit-macos.result == 'success' }}
+    needs:
+    - arm-step-limit-windows
+    - arm-step-limit-linux
+    - arm-step-limit-macos
+    runs-on: ubuntu-24.04
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        path: dist
+        pattern: arm-step-limit-*
+        merge-multiple: true
+    - name: The files of the other systems
+      run: mkdir -p dist; for f in PrismDesktop-x86_64.AppImage PrismDesktop-macOS-arm64.dmg PrismDesktop-macOS-arm64.zip PrismDesktop-macOS-x86_64.dmg PrismDesktop-macOS-x86_64.zip; do echo test > "dist/$f"; done
+    - name: Check the files
+      run: |
+        set -euo pipefail
+        missing=0
+        for f in PrismDesktopSetup.exe PrismDesktop-x86_64.AppImage \
+                 PrismDesktop-macOS-arm64.dmg PrismDesktop-macOS-arm64.zip \
+                 PrismDesktop-macOS-x86_64.dmg PrismDesktop-macOS-x86_64.zip; do
+          if [ ! -s "dist/$f" ]; then echo "::error::dist/$f is missing or empty"; missing=1; fi
+        done
+        [ "$missing" = 0 ] || exit 1
+        ls -l dist
+    - id: r
+      run: echo "Here the release would be published."; echo released=yes >> "$GITHUB_OUTPUT"
+  arm-step-limit-check:
+    name: Check arm-step-limit
+    if: always()
+    needs:
+    - arm-step-limit-windows
+    - arm-step-limit-publish
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        RELEASED: ${{ needs.arm-step-limit-publish.outputs.released }}
+        WANT: released
+      run: |-
+        echo "$NEEDS"
+        got=nothing; [ "$RELEASED" = yes ] && got=released
+        echo "Got: $got. Expected: $WANT."
+        [ "$got" = "$WANT" ]
+  arm-cancelled-windows:
+    uses: ./.github/workflows/b5-standin-prism-build.yml
+    with:
+      case: arm-cancelled
+  arm-cancelled-linux:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-cancelled-macos:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-cancelled-publish:
+    if: ${{ !cancelled() && needs.arm-cancelled-windows.result != 'failure' && needs.arm-cancelled-linux.result == 'success' && needs.arm-cancelled-macos.result == 'success' }}
+    needs:
+    - arm-cancelled-windows
+    - arm-cancelled-linux
+    - arm-cancelled-macos
+    runs-on: ubuntu-24.04
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        path: dist
+        pattern: arm-cancelled-*
+        merge-multiple: true
+    - name: The files of the other systems
+      run: mkdir -p dist; for f in PrismDesktop-x86_64.AppImage PrismDesktop-macOS-arm64.dmg PrismDesktop-macOS-arm64.zip PrismDesktop-macOS-x86_64.dmg PrismDesktop-macOS-x86_64.zip; do echo test > "dist/$f"; done
+    - name: Check the files
+      run: |
+        set -euo pipefail
+        missing=0
+        for f in PrismDesktopSetup.exe PrismDesktop-x86_64.AppImage \
+                 PrismDesktop-macOS-arm64.dmg PrismDesktop-macOS-arm64.zip \
+                 PrismDesktop-macOS-x86_64.dmg PrismDesktop-macOS-x86_64.zip; do
+          if [ ! -s "dist/$f" ]; then echo "::error::dist/$f is missing or empty"; missing=1; fi
+        done
+        [ "$missing" = 0 ] || exit 1
+        ls -l dist
+    - id: r
+      run: echo "Here the release would be published."; echo released=yes >> "$GITHUB_OUTPUT"
+  arm-cancelled-check:
+    name: Check arm-cancelled
+    if: always()
+    needs:
+    - arm-cancelled-windows
+    - arm-cancelled-publish
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        RELEASED: ${{ needs.arm-cancelled-publish.outputs.released }}
+        WANT: released
+      run: |-
+        echo "$NEEDS"
+        got=nothing; [ "$RELEASED" = yes ] && got=released
+        echo "Got: $got. Expected: $WANT."
+        [ "$got" = "$WANT" ]
+  x64-cancelled-windows:
+    uses: ./.github/workflows/b5-standin-prism-build.yml
+    with:
+      case: x64-cancelled
+  x64-cancelled-linux:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  x64-cancelled-macos:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  x64-cancelled-publish:
+    if: ${{ !cancelled() && needs.x64-cancelled-windows.result != 'failure' && needs.x64-cancelled-linux.result == 'success' && needs.x64-cancelled-macos.result == 'success' }}
+    needs:
+    - x64-cancelled-windows
+    - x64-cancelled-linux
+    - x64-cancelled-macos
+    runs-on: ubuntu-24.04
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        path: dist
+        pattern: x64-cancelled-*
+        merge-multiple: true
+    - name: The files of the other systems
+      run: mkdir -p dist; for f in PrismDesktop-x86_64.AppImage PrismDesktop-macOS-arm64.dmg PrismDesktop-macOS-arm64.zip PrismDesktop-macOS-x86_64.dmg PrismDesktop-macOS-x86_64.zip; do echo test > "dist/$f"; done
+    - name: Check the files
+      run: |
+        set -euo pipefail
+        missing=0
+        for f in PrismDesktopSetup.exe PrismDesktop-x86_64.AppImage \
+                 PrismDesktop-macOS-arm64.dmg PrismDesktop-macOS-arm64.zip \
+                 PrismDesktop-macOS-x86_64.dmg PrismDesktop-macOS-x86_64.zip; do
+          if [ ! -s "dist/$f" ]; then echo "::error::dist/$f is missing or empty"; missing=1; fi
+        done
+        [ "$missing" = 0 ] || exit 1
+        ls -l dist
+    - id: r
+      run: echo "Here the release would be published."; echo released=yes >> "$GITHUB_OUTPUT"
+  x64-cancelled-check:
+    name: Check x64-cancelled
+    if: always()
+    needs:
+    - x64-cancelled-windows
+    - x64-cancelled-publish
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        RELEASED: ${{ needs.x64-cancelled-publish.outputs.released }}
+        WANT: nothing
+      run: |-
+        echo "$NEEDS"
+        got=nothing; [ "$RELEASED" = yes ] && got=released
+        echo "Got: $got. Expected: $WANT."
+        [ "$got" = "$WANT" ]
+  x64-failed-windows:
+    uses: ./.github/workflows/b5-standin-prism-build.yml
+    with:
+      case: x64-failed
+  x64-failed-linux:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  x64-failed-macos:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  x64-failed-publish:
+    if: ${{ !cancelled() && needs.x64-failed-windows.result != 'failure' && needs.x64-failed-linux.result == 'success' && needs.x64-failed-macos.result == 'success' }}
+    needs:
+    - x64-failed-windows
+    - x64-failed-linux
+    - x64-failed-macos
+    runs-on: ubuntu-24.04
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        path: dist
+        pattern: x64-failed-*
+        merge-multiple: true
+    - name: The files of the other systems
+      run: mkdir -p dist; for f in PrismDesktop-x86_64.AppImage PrismDesktop-macOS-arm64.dmg PrismDesktop-macOS-arm64.zip PrismDesktop-macOS-x86_64.dmg PrismDesktop-macOS-x86_64.zip; do echo test > "dist/$f"; done
+    - name: Check the files
+      run: |
+        set -euo pipefail
+        missing=0
+        for f in PrismDesktopSetup.exe PrismDesktop-x86_64.AppImage \
+                 PrismDesktop-macOS-arm64.dmg PrismDesktop-macOS-arm64.zip \
+                 PrismDesktop-macOS-x86_64.dmg PrismDesktop-macOS-x86_64.zip; do
+          if [ ! -s "dist/$f" ]; then echo "::error::dist/$f is missing or empty"; missing=1; fi
+        done
+        [ "$missing" = 0 ] || exit 1
+        ls -l dist
+    - id: r
+      run: echo "Here the release would be published."; echo released=yes >> "$GITHUB_OUTPUT"
+  x64-failed-check:
+    name: Check x64-failed
+    if: always()
+    needs:
+    - x64-failed-windows
+    - x64-failed-publish
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        RELEASED: ${{ needs.x64-failed-publish.outputs.released }}
+        WANT: nothing
+      run: |-
+        echo "$NEEDS"
+        got=nothing; [ "$RELEASED" = yes ] && got=released
+        echo "Got: $got. Expected: $WANT."
+        [ "$got" = "$WANT" ]
