@@ -6,7 +6,8 @@ $cli = 'C:\editor\Prowl\Prowl.Cli.exe'; $project = 'C:\games\Second'
 New-Item -ItemType Directory "$project\Assets" -Force | Out-Null
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 function Save-Picture($name) {
-  Get-Process wsl, WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore
+  # GitHub's machine opens its own windows over the app.
+  Get-Process wsl, WindowsTerminal, WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore; Start-Sleep 3
   $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $b = [Drawing.Bitmap]::new($s.Width, $s.Height); $g = [Drawing.Graphics]::FromImage($b)
   $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$results\$name.png"); $g.Dispose(); $b.Dispose()
 }
@@ -82,5 +83,9 @@ if ($game.HasExited) { throw "The game ended with $($game.ExitCode)" }
 $game.Refresh(); "Game window: '$($game.MainWindowTitle)' $($game.MainWindowHandle)"
 $game.Modules | Where-Object ModuleName -Match 'miniaudio|SDL|vulkan' | ForEach-Object { "game module $($_.FileName)" } | Tee-Object "$results\game-modules.txt"
 Save-Picture 'built-game'
+# The middle of the picture must show the game: its sky and floor, not one flat color.
+$b = [Drawing.Bitmap]::new("$results\built-game.png"); $c = @{}
+for ($x = 200; $x -lt 1000; $x += 7) { for ($y = 120; $y -lt 680; $y += 7) { $c[$b.GetPixel($x, $y).ToArgb()] = 1 } }
+$b.Dispose(); "built-game: $($c.Count) colors"; if ($c.Count -lt 20) { throw 'The game window is nearly empty' }
 Stop-Process $game -Force
 'All passed'
