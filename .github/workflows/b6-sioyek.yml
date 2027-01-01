@@ -41,7 +41,10 @@ jobs:
       uses: microsoft/setup-msbuild@v1.0.2
     - name: Add msvc-dev-cmd
       uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+      with:
+        arch: x64
     - name: Build Sioyek
+      timeout-minutes: 360
       run: .\build_windows.bat non_portable
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
@@ -156,7 +159,6 @@ jobs:
       uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06
       with:
         version: 6.12.1
-        host: windows_arm64
         arch: win64_msvc2022_arm64
         aqtsource: git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4
         modules: qtmultimedia qtspeech
@@ -169,9 +171,7 @@ jobs:
         arch: arm64
     - name: Build Sioyek
       timeout-minutes: 60
-      run: |
-        .\build_windows.bat non_portable
-        mv sioyek-release-windows.zip sioyek-release-windows-arm.zip
+      run: .\build_windows.bat non_portable
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: sioyek-arm64

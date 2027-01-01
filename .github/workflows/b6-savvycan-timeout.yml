@@ -49,6 +49,12 @@ jobs:
     steps:
     - name: Build
       run: echo ok
+    - run: echo file > l.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: all-fine--SavvyCAN-Linux
+        path: l.txt
+        retention-days: 1
   all-fine-unittests:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -141,6 +147,12 @@ jobs:
     steps:
     - name: Build
       run: echo ok
+    - run: echo file > l.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-failed--SavvyCAN-Linux
+        path: l.txt
+        retention-days: 1
   arm-failed-unittests:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -233,6 +245,12 @@ jobs:
     steps:
     - name: Build
       run: echo ok
+    - run: echo file > l.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-step-limit--SavvyCAN-Linux
+        path: l.txt
+        retention-days: 1
   arm-step-limit-unittests:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -325,6 +343,12 @@ jobs:
     steps:
     - name: Build
       run: echo ok
+    - run: echo file > l.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-cancelled--SavvyCAN-Linux
+        path: l.txt
+        retention-days: 1
   arm-cancelled-unittests:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -417,6 +441,12 @@ jobs:
     steps:
     - name: Build
       run: echo ok
+    - run: echo file > l.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-failed--SavvyCAN-Linux
+        path: l.txt
+        retention-days: 1
   x64-failed-unittests:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -509,6 +539,12 @@ jobs:
     steps:
     - name: Build
       run: echo ok
+    - run: echo file > l.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-cancelled--SavvyCAN-Linux
+        path: l.txt
+        retention-days: 1
   x64-cancelled-unittests:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -601,6 +637,12 @@ jobs:
     steps:
     - name: Build
       run: echo ok
+    - run: echo file > l.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: mac-failed--SavvyCAN-Linux
+        path: l.txt
+        retention-days: 1
   mac-failed-unittests:
     runs-on: ubuntu-24.04
     timeout-minutes: 5

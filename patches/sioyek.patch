@@ -1,104 +1,17 @@
-diff --git a/.github/workflows/build_and_release.yml b/.github/workflows/build_and_release.yml
-index 6d19d21..9a54eb2 100644
---- a/.github/workflows/build_and_release.yml
-+++ b/.github/workflows/build_and_release.yml
-@@ -14,9 +14,9 @@ on:
- jobs:
-   upload-release:
-     # Manual branch runs build the artifacts without creating a release.
--    if: startsWith(github.ref, 'refs/tags/v')
-+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.build-mac.result == 'success' && needs.build-mac-arm.result == 'success' && needs.build-linux.result == 'success' && needs.build-windows.result == 'success' }}
-     runs-on: ubuntu-24.04
--    needs: [build-mac, build-mac-arm, build-linux, build-windows]
-+    needs: [build-mac, build-mac-arm, build-linux, build-windows, build-windows-arm]
- 
-     steps:
-     - uses: actions/checkout@v1
-@@ -76,6 +76,17 @@ jobs:
-         asset_path: ./windows-uploads/sioyek-release-windows.zip
-         asset_name: sioyek-release-windows.zip
-         asset_content_type: application/zip
-+    - name: upload windows arm
-+      id: upload-windows-arm
-+      if: ${{ hashFiles('windows-arm-uploads/*.zip') != '' }}
-+      uses: actions/upload-release-asset@v1.0.1
-+      env:
-+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-+      with:
-+        upload_url: ${{ steps.create_release.outputs.upload_url }}
-+        asset_path: ./windows-arm-uploads/sioyek-release-windows-arm.zip
-+        asset_name: sioyek-release-windows-arm.zip
-+        asset_content_type: application/zip
- 
-   build-linux:
- 
-@@ -165,6 +176,50 @@ jobs:
-         name: windows-uploads
-         path: sioyek-release-windows.zip
-         
-+  build-windows-arm:
-+
-+    runs-on: windows-11-arm
-+    # A failed Arm64 build doesn't stop the release.
-+    continue-on-error: true
-+    timeout-minutes: 90
-+
-+    steps:
-+    - uses: actions/checkout@v4
-+      with:
-+            submodules: 'recursive'
-+
-+    - name: Install Qt
-+      uses: jurplel/install-qt-action@v4
-+      with:
-+        version: '6.12.1'
-+        host: windows_arm64
-+        arch: win64_msvc2022_arm64
-+        # aqt 3.3.0 predates the architecture-specific Windows repositories in Qt 6.11+.
-+        aqtsource: git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4
-+        modules: 'qtmultimedia qtspeech'
-+        cache: true
-+
-+    - name: Add MSBuild to PATH
-+      uses: microsoft/setup-msbuild@v1.0.2
-+
-+    - name: Add msvc-dev-cmd
-+      uses: ilammy/msvc-dev-cmd@v1
-+      with:
-+        arch: arm64
-+
-+    - name: Build Sioyek
-+      timeout-minutes: 60
-+      working-directory: ${{env.GITHUB_WORKSPACE}}
-+      run: |
-+        .\build_windows.bat non_portable
-+        mv sioyek-release-windows.zip sioyek-release-windows-arm.zip
-+
-+    - name: upload windows arm artifact
-+      uses: actions/upload-artifact@v4
-+      with:
-+        name: windows-arm-uploads
-+        path: sioyek-release-windows-arm.zip
-+
-   build-mac:
- 
-     runs-on: macos-15-intel
 diff --git a/.github/workflows/preview_release.yml b/.github/workflows/preview_release.yml
-index 39f3b48..e09d8a8 100644
+index 39f3b48..ddce121 100644
 --- a/.github/workflows/preview_release.yml
 +++ b/.github/workflows/preview_release.yml
-@@ -16,16 +16,16 @@ permissions:
+@@ -16,7 +16,7 @@ permissions:
  
  jobs:
    upload-release:
 -    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/development'
-+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/development' && needs.build-mac.result == 'success' && needs.build-mac-arm.result == 'success' && needs.build-linux.result == 'success' && needs.build-windows.result == 'success' }}
++    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/development' && needs.build-mac.result == 'success' && needs.build-mac-arm.result == 'success' && needs.build-linux.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.build-windows.result) }}
      runs-on: ubuntu-24.04
--    needs: [build-mac, build-mac-arm, build-linux, build-windows]
-+    needs: [build-mac, build-mac-arm, build-linux, build-windows, build-windows-arm]
+     needs: [build-mac, build-mac-arm, build-linux, build-windows]
      permissions:
-       contents: write
-     steps:
+@@ -25,7 +25,7 @@ jobs:
      - uses: actions/download-artifact@v4
        with:
          path: artifacts
@@ -107,72 +20,75 @@ index 39f3b48..e09d8a8 100644
        env:
          GH_TOKEN: ${{ github.token }}
          TAG: ${{ inputs.tag }}
-@@ -44,6 +44,11 @@ jobs:
+@@ -44,6 +44,9 @@ jobs:
            unzip -tq "$file"
            packages+=("$file")
          done
++        # Missing when the Arm64 build failed.
 +        file=artifacts/windows-arm-uploads/sioyek-release-windows-arm.zip
-+        if [[ -f "$file" ]]; then
-+          unzip -tq "$file"
-+          packages+=("$file")
-+        fi
++        if [[ -f "$file" ]]; then packages+=("$file"); fi
          gh release create "$TAG" "${packages[@]}" \
            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
            --prerelease --latest=false --title "Release $GITHUB_SHA" \
-@@ -139,6 +144,51 @@ jobs:
-         if-no-files-found: error
-         path: sioyek-release-windows.zip
-         
-+  build-windows-arm:
-+
-+    runs-on: windows-11-arm
+@@ -104,7 +107,22 @@ jobs:
+ 
+   build-windows:
+ 
+-    runs-on: windows-latest
++    name: build-windows${{ matrix.suffix }}
++    strategy:
++      fail-fast: false
++      matrix:
++        include:
++        - os: windows-latest
++          arch: x64
++          qt-arch: win64_msvc2022_64
++        - os: windows-11-arm
++          arch: arm64
++          qt-arch: win64_msvc2022_arm64
++          suffix: -arm
++    runs-on: ${{ matrix.os }}
 +    # A failed Arm64 build doesn't stop the release.
-+    continue-on-error: true
-+    timeout-minutes: 90
-+
-+    steps:
-+    - uses: actions/checkout@v4
++    continue-on-error: ${{ matrix.arch == 'arm64' }}
++    timeout-minutes: ${{ matrix.arch == 'arm64' && 90 || 360 }}
+ 
+     steps:
+     - uses: actions/checkout@v4
+@@ -115,7 +133,7 @@ jobs:
+       uses: jurplel/install-qt-action@v4
+       with:
+         version: '6.12.1'
+-        arch: win64_msvc2022_64
++        arch: ${{ matrix.qt-arch }}
+         # aqt 3.3.0 predates the architecture-specific Windows repositories in Qt 6.11+.
+         aqtsource: git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4
+         modules: 'qtmultimedia qtspeech'
+@@ -126,18 +144,21 @@ jobs:
+ 
+     - name: Add msvc-dev-cmd
+       uses: ilammy/msvc-dev-cmd@v1
 +      with:
-+            submodules: 'recursive'
-+
-+    - name: Install Qt
-+      uses: jurplel/install-qt-action@v4
-+      with:
-+        version: '6.12.1'
-+        host: windows_arm64
-+        arch: win64_msvc2022_arm64
-+        # aqt 3.3.0 predates the architecture-specific Windows repositories in Qt 6.11+.
-+        aqtsource: git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4
-+        modules: 'qtmultimedia qtspeech'
-+        cache: true
-+
-+    - name: Add MSBuild to PATH
-+      uses: microsoft/setup-msbuild@v1.0.2
-+
-+    - name: Add msvc-dev-cmd
-+      uses: ilammy/msvc-dev-cmd@v1
-+      with:
-+        arch: arm64
-+
-+    - name: Build Sioyek
-+      timeout-minutes: 60
-+      working-directory: ${{env.GITHUB_WORKSPACE}}
-+      run: |
-+        .\build_windows.bat non_portable
-+        mv sioyek-release-windows.zip sioyek-release-windows-arm.zip
-+
-+    - name: upload windows arm artifact
-+      uses: actions/upload-artifact@v4
-+      with:
-+        name: windows-arm-uploads
-+        if-no-files-found: error
-+        path: sioyek-release-windows-arm.zip
-+
++        arch: ${{ matrix.arch }}
+       
+       
+     - name: Build Sioyek
++      timeout-minutes: ${{ matrix.arch == 'arm64' && 60 || 360 }}
+       working-directory: ${{env.GITHUB_WORKSPACE}}
+       run: .\build_windows.bat non_portable
+       
+     - name: upload windows artifact
+       uses: actions/upload-artifact@v4
+       with:
+-        name: windows-uploads
++        name: windows${{ matrix.suffix }}-uploads
+         if-no-files-found: error
+-        path: sioyek-release-windows.zip
++        path: sioyek-release-windows${{ matrix.suffix }}.zip
+         
    build-mac:
  
-     runs-on: macos-15-intel
 diff --git a/build_windows.bat b/build_windows.bat
-index f8ad7e9..6e13e2e 100644
+index f8ad7e9..e9e0d3c 100644
 --- a/build_windows.bat
 +++ b/build_windows.bat
 @@ -1,13 +1,15 @@
@@ -193,7 +109,7 @@ index f8ad7e9..6e13e2e 100644
  if exist sioyek-release-windows rmdir /s /q sioyek-release-windows
  mkdir sioyek-release-windows || exit /b 1
  copy /Y release\sioyek.exe sioyek-release-windows\ || exit /b 1
-@@ -20,7 +22,7 @@ if errorlevel 1 exit /b 1
+@@ -20,12 +22,13 @@ if errorlevel 1 exit /b 1
  REM Qt Network uses the native Windows TLS backend.
  if not exist sioyek-release-windows\tls\qschannelbackend.dll exit /b 1
  REM Ship the matching MSVC runtime for portable installs.
@@ -202,6 +118,12 @@ index f8ad7e9..6e13e2e 100644
      copy /Y "%%D\*.dll" sioyek-release-windows\ > nul
  )
  if not exist sioyek-release-windows\vcruntime140_1.dll exit /b 1
+ 
+ set "archive=sioyek-release-windows.zip"
++if "%arch%" == "ARM64" set "archive=sioyek-release-windows-arm.zip"
+ if /I "%~1" == "portable" (
+     copy /Y pdf_viewer\keys_user.config sioyek-release-windows\ || exit /b 1
+     copy /Y pdf_viewer\prefs_user.config sioyek-release-windows\ || exit /b 1
 diff --git a/pdf_viewer_build_config.pro b/pdf_viewer_build_config.pro
 index e2beac4..8aa903c 100644
 --- a/pdf_viewer_build_config.pro
