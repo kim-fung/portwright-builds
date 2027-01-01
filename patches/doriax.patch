@@ -60,3 +60,62 @@ index a26a6bbb7..5b735409b 100644
            (cd artifacts/doriax_linux && zip -qr "$GITHUB_WORKSPACE/release/Doriax-${VERSION}-linux-x86_64.zip" .)
            (cd artifacts/doriax_macos && zip -qr "$GITHUB_WORKSPACE/release/Doriax-${VERSION}-macos-universal.zip" .)
  
+diff --git a/engine/libs/soloud/src/audiosource/wav/dr_mp3.h b/engine/libs/soloud/src/audiosource/wav/dr_mp3.h
+index 7d752d072..b68f59c79 100644
+--- a/engine/libs/soloud/src/audiosource/wav/dr_mp3.h
++++ b/engine/libs/soloud/src/audiosource/wav/dr_mp3.h
+@@ -2103,7 +2103,11 @@ static void drmp3d_synth(float *xl, drmp3d_sample_t *dstl, int nch, float *lins)
+             vst1_lane_s16(dstl + (49 + i)*nch, pcmb, 2);
+ #endif
+ #else
++        #if DRMP3_HAVE_SSE
+             static const drmp3_f4 g_scale = { 1.0f/32768.0f, 1.0f/32768.0f, 1.0f/32768.0f, 1.0f/32768.0f };
++        #else
++            const drmp3_f4 g_scale = vdupq_n_f32(1.0f/32768.0f);
++        #endif
+             a = DRMP3_VMUL(a, g_scale);
+             b = DRMP3_VMUL(b, g_scale);
+ #if DRMP3_HAVE_SSE
+diff --git a/engine/libs/soloud/src/backend/miniaudio/miniaudio.h b/engine/libs/soloud/src/backend/miniaudio/miniaudio.h
+index 1e4e2c655..a83ed2e13 100644
+--- a/engine/libs/soloud/src/backend/miniaudio/miniaudio.h
++++ b/engine/libs/soloud/src/backend/miniaudio/miniaudio.h
+@@ -14266,6 +14266,29 @@ typedef int ma_atomic_memory_order;
+             } break; \
+         } \
+         return result;
++    #define MA_ATOMIC_MSVC_ARM_INTRINSIC_NORETURN(dst, src, order, intrin, ma_atomicType, msvcType)   \
++        switch (order) \
++        { \
++            case ma_atomic_memory_order_relaxed: \
++            { \
++                intrin##_nf((volatile msvcType*)dst, (msvcType)src); \
++            } break; \
++            case ma_atomic_memory_order_consume: \
++            case ma_atomic_memory_order_acquire: \
++            { \
++                intrin##_acq((volatile msvcType*)dst, (msvcType)src); \
++            } break; \
++            case ma_atomic_memory_order_release: \
++            { \
++                intrin##_rel((volatile msvcType*)dst, (msvcType)src); \
++            } break; \
++            case ma_atomic_memory_order_acq_rel: \
++            case ma_atomic_memory_order_seq_cst: \
++            default: \
++            { \
++                intrin((volatile msvcType*)dst, (msvcType)src); \
++            } break; \
++        }
+     typedef ma_uint32 ma_atomic_flag;
+     static MA_INLINE ma_atomic_flag ma_atomic_flag_test_and_set_explicit(volatile ma_atomic_flag* dst, ma_atomic_memory_order order)
+     {
+@@ -14284,7 +14307,7 @@ typedef int ma_atomic_memory_order;
+     {
+         #if defined(MA_ARM)
+         {
+-            MA_ATOMIC_MSVC_ARM_INTRINSIC(dst, 0, order, _InterlockedExchange, ma_atomic_flag, long);
++            MA_ATOMIC_MSVC_ARM_INTRINSIC_NORETURN(dst, 0, order, _InterlockedExchange, ma_atomic_flag, long);
+         }
+         #else
+         {
