@@ -84,7 +84,7 @@ jobs:
         ctl=.claude/skills/verify/bin/hatchzip-ctl
         python $ctl launch
         python $ctl doctor || true
-        for f in zip-extract 7z-solid-extract tar-extract resume-after-crash; do python $ctl drive $f || true; done
+        for f in zip-extract 7z-solid-extract tar-extract resume-after-crash; do python $ctl drive $f; done
   arm64-tests:
     runs-on: windows-11-arm
     timeout-minutes: 180
@@ -117,13 +117,44 @@ jobs:
         cargo clippy --all-targets --locked -- -D warnings
         cargo test --locked -p hatchzip-gui --features rar platform
         cargo test --locked --manifest-path updater/Cargo.toml
-    - name: All tests
-      if: ${{ !cancelled() }}
+  # The tests as in the project's ci.yml: cargo-nextest, in two halves.
+  arm64-suite:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/2, 2/2]
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw-tools
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: xevrion/hatchzip
+        ref: b65cdd0eb7158d1df283706685deeb9839f897e0
+        persist-credentials: false
+        path: app
+    - name: Apply the patch
       shell: pwsh
+      working-directory: app
+      run: |-
+        git apply --verbose ../pw-tools/patches/hatchzip.patch
+        if ($LASTEXITCODE) { exit 1 }
+        git diff --stat
+    - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02
+      with:
+        tool: cargo-nextest@0.9.151
+    - name: Test suite
+      shell: bash
       working-directory: app
       env:
         HATCHZIP_EXPECT_PUNCH: '1'
-      run: cargo test --workspace --locked --no-fail-fast --features rar
+        SHARD: ${{ matrix.shard }}
+      run: cargo nextest run --workspace --locked --no-fail-fast --features rar --partition "count:$SHARD"
   x64:
     runs-on: windows-2025
     timeout-minutes: 120
