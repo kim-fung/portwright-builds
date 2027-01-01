@@ -1,0 +1,143 @@
+diff --git a/.github/signpath/installer.xml b/.github/signpath/installer.xml
+index 4967223..bf5f953 100644
+--- a/.github/signpath/installer.xml
++++ b/.github/signpath/installer.xml
+@@ -5,7 +5,7 @@
+     <parameter name="version" required="true" />
+   </parameters>
+   <zip-file>
+-    <pe-file path="headsetcontrol-windows-x86_64-setup.exe" product-name="HeadsetControl" product-version="${version}">
++    <pe-file path="headsetcontrol-windows-*-setup.exe" product-name="HeadsetControl" product-version="${version}">
+       <authenticode-sign />
+     </pe-file>
+   </zip-file>
+diff --git a/.github/workflows/build-artifacts.yml b/.github/workflows/build-artifacts.yml
+index 80eae43..8b5f01f 100644
+--- a/.github/workflows/build-artifacts.yml
++++ b/.github/workflows/build-artifacts.yml
+@@ -34,6 +34,8 @@ env:
+ jobs:
+   build:
+     runs-on: ${{ matrix.os }}
++    # A failed Windows Arm64 build does not hold back the release
++    continue-on-error: ${{ matrix.architecture == 'arm64' }}
+     # Release signing waits for two manual approvals in SignPath
+     timeout-minutes: ${{ inputs.signing-policy != '' && 350 || 30 }}
+     defaults:
+@@ -49,6 +51,13 @@ jobs:
+             architecture: x86_64
+             shell: pwsh
+             build_type: msvc
++            preset: windows-msvc
++          - os: windows-11-arm
++            os_name: windows
++            architecture: arm64
++            shell: pwsh
++            build_type: msvc
++            preset: windows-msvc-arm64
+           # Linux
+           - os: ubuntu-22.04
+             os_name: linux
+@@ -183,11 +192,12 @@ jobs:
+       # =========== Build ===========
+       - name: Build and test (Windows)
+         if: matrix.build_type == 'msvc'
++        timeout-minutes: ${{ matrix.architecture == 'arm64' && 20 || 360 }}
+         uses: lukka/run-cmake@5d55ea7949e25f69f0ecb516d8d572297e03a956 # v10.9
+         with:
+-          configurePreset: 'windows-msvc'
+-          buildPreset: 'windows-msvc'
+-          testPreset: 'windows-msvc'
++          configurePreset: ${{ matrix.preset }}
++          buildPreset: ${{ matrix.preset }}
++          testPreset: ${{ matrix.preset }}
+ 
+       - name: Build and test (Linux)
+         if: matrix.os_name == 'linux'
+@@ -310,7 +320,7 @@ jobs:
+         id: unsigned-binary
+         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+         with:
+-          name: unsigned-binary
++          name: unsigned-binary${{ matrix.architecture == 'arm64' && '-arm64' || '' }}
+           path: build-msvc/headsetcontrol.exe
+           if-no-files-found: error
+           retention-days: 1
+@@ -348,7 +358,7 @@ jobs:
+         id: unsigned-installer
+         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+         with:
+-          name: unsigned-installer
++          name: unsigned-installer${{ matrix.architecture == 'arm64' && '-arm64' || '' }}
+           path: build-msvc/headsetcontrol-${{ matrix.os_name }}-${{ matrix.architecture }}-setup.exe
+           if-no-files-found: error
+           retention-days: 1
+@@ -435,7 +445,7 @@ jobs:
+         if: matrix.build_type == 'msvc'
+         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+         with:
+-          name: headsetcontrol-${{ matrix.os_name }}
++          name: headsetcontrol-${{ matrix.os_name }}${{ matrix.architecture == 'arm64' && '-arm64' || '' }}
+           path: |
+             build-msvc/headsetcontrol-${{ matrix.os_name }}-${{ matrix.architecture }}-setup.exe
+             build-msvc/headsetcontrol-${{ matrix.os_name }}-${{ matrix.architecture }}-setup.exe.sha256
+diff --git a/CMakePresets.json b/CMakePresets.json
+index a21f95c..b22bec6 100644
+--- a/CMakePresets.json
++++ b/CMakePresets.json
+@@ -46,6 +46,14 @@
+         "lhs": "${hostSystemName}",
+         "rhs": "Windows"
+       }
++    },
++    {
++      "name": "windows-msvc-arm64",
++      "displayName": "Windows MSVC Arm64",
++      "inherits": "windows-msvc",
++      "cacheVariables": {
++        "VCPKG_TARGET_TRIPLET": "arm64-windows-static"
++      }
+     }
+   ],
+   "buildPresets": [
+@@ -66,6 +74,12 @@
+       "displayName": "Windows MSVC Build",
+       "configurePreset": "windows-msvc",
+       "verbose": true
++    },
++    {
++      "name": "windows-msvc-arm64",
++      "displayName": "Windows MSVC Arm64 Build",
++      "configurePreset": "windows-msvc-arm64",
++      "verbose": true
+     }
+   ],
+   "testPresets": [
+@@ -92,6 +106,14 @@
+       "output": {
+         "outputOnFailure": true
+       }
++    },
++    {
++      "name": "windows-msvc-arm64",
++      "displayName": "Windows MSVC Arm64 Test",
++      "configurePreset": "windows-msvc-arm64",
++      "output": {
++        "outputOnFailure": true
++      }
+     }
+   ]
+ }
+diff --git a/README.md b/README.md
+index f859995..441b488 100644
+--- a/README.md
++++ b/README.md
+@@ -77,7 +77,7 @@ Append `--HEAD` for the latest development version. A portable binary is also av
+ 
+ ### Windows
+ 
+-Download the installer or the portable `.exe` from the [Releases](https://github.com/Sapd/HeadsetControl/releases) page.
++Download the installer or the portable `.exe` from the [Releases](https://github.com/Sapd/HeadsetControl/releases) page (`x86_64` for most PCs, `arm64` for Windows on Arm).
+ 
+ ### Build from source
+ 

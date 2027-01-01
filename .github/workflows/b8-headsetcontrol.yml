@@ -1,0 +1,198 @@
+# Builds HeadsetControl for Arm64 and x64 from a pinned commit with the change in patches/, with the build steps of its own workflow, runs its tests and every command on its test device, and compares both. Publishes nothing.
+name: HeadsetControl on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-headsetcontrol.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build (Windows, ${{ matrix.architecture }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            os_name: windows
+            architecture: x86_64
+            preset: windows-msvc
+          - os: windows-11-arm
+            os_name: windows
+            architecture: arm64
+            preset: windows-msvc-arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Sapd/HeadsetControl
+          ref: 8607b295be4866fd8b7c1dc2993a82a1eef2d780
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: pw-tools
+      - name: Apply the patch
+        run: |
+          git apply --verbose pw-tools/patches/headsetcontrol.patch
+          git diff --stat
+          Get-Content CMakePresets.json -Raw | ConvertFrom-Json | Out-Null
+      - name: Setup vcpkg (Windows)
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11.6
+        with:
+          vcpkgGitCommitId: '9e593bb18ea69cc5095e012465dcd675a822ed0d'
+          vcpkgJsonGlob: 'vcpkg.json'
+      - name: Setup CMake and Ninja (Windows)
+        uses: lukka/get-cmake@a1a8216777d3cbbf5602c73b9ddd3e98257ecdc4 # v4.5.1
+      - name: Install NSIS with Large Strings (Windows)
+        run: |
+          $nsisVersion = "3.10"
+          $nsisPath = "C:\NSIS"
+          Invoke-WebRequest -Uri "https://sourceforge.net/projects/nsis/files/NSIS%203/$nsisVersion/nsis-$nsisVersion.zip/download" -OutFile nsis.zip -UserAgent "Wget"
+          Expand-Archive nsis.zip -DestinationPath nsis-base
+          Move-Item "nsis-base\nsis-$nsisVersion" $nsisPath
+          Invoke-WebRequest -Uri "https://sourceforge.net/projects/nsis/files/NSIS%203/$nsisVersion/nsis-$nsisVersion-strlen_8192.zip/download" -OutFile nsis-large.zip -UserAgent "Wget"
+          Expand-Archive nsis-large.zip -DestinationPath nsis-large
+          Copy-Item "nsis-large\*" $nsisPath -Recurse -Force
+          echo $nsisPath | Out-File -FilePath $env:GITHUB_PATH -Append
+          & "$nsisPath\makensis.exe" /VERSION
+      - name: Build and test (Windows)
+        timeout-minutes: ${{ matrix.architecture == 'arm64' && 20 || 360 }}
+        uses: lukka/run-cmake@5d55ea7949e25f69f0ecb516d8d572297e03a956 # v10.9
+        with:
+          configurePreset: ${{ matrix.preset }}
+          buildPreset: ${{ matrix.preset }}
+          testPreset: ${{ matrix.preset }}
+      - name: Generate Windows installer
+        run: |
+          cd build-msvc
+          cpack -G NSIS -D CPACK_NSIS_EXECUTABLE="C:/NSIS/makensis.exe"
+          $installer = Get-ChildItem -Filter "headsetcontrol-*.exe" | Where-Object { $_.Name -ne "headsetcontrol.exe" } | Select-Object -First 1
+          if (-not $installer) { throw "cpack produced no installer" }
+          $installer.Name
+          Rename-Item -Path $installer.FullName -NewName "headsetcontrol-${{ matrix.os_name }}-${{ matrix.architecture }}-setup.exe"
+      - name: Checksum installer (Windows)
+        run: |
+          cd build-msvc
+          $setup = "headsetcontrol-${{ matrix.os_name }}-${{ matrix.architecture }}-setup.exe"
+          $hash = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLower()
+          Set-Content -NoNewline -Path "$setup.sha256" -Value "$hash  $setup`n"
+      - name: Package portable binary (Windows)
+        run: |
+          cd build-msvc
+          Copy-Item headsetcontrol.exe "headsetcontrol-${{ matrix.os_name }}-${{ matrix.architecture }}.exe"
+          $hash = (Get-FileHash -Algorithm SHA256 "headsetcontrol-${{ matrix.os_name }}-${{ matrix.architecture }}.exe").Hash.ToLower()
+          Set-Content -NoNewline -Path "headsetcontrol-${{ matrix.os_name }}-${{ matrix.architecture }}.exe.sha256" -Value "$hash  headsetcontrol-${{ matrix.os_name }}-${{ matrix.architecture }}.exe`n"
+      - name: Upload artifacts (Windows)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: headsetcontrol-${{ matrix.os_name }}${{ matrix.architecture == 'arm64' && '-arm64' || '' }}
+          path: |
+            build-msvc/headsetcontrol-${{ matrix.os_name }}-${{ matrix.architecture }}-setup.exe
+            build-msvc/headsetcontrol-${{ matrix.os_name }}-${{ matrix.architecture }}-setup.exe.sha256
+            build-msvc/headsetcontrol-${{ matrix.os_name }}-${{ matrix.architecture }}.exe
+            build-msvc/headsetcontrol-${{ matrix.os_name }}-${{ matrix.architecture }}.exe.sha256
+          retention-days: 5
+  use:
+    name: Use the files (${{ matrix.architecture }})
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            architecture: x86_64
+            expect: x64
+          - os: windows-11-arm
+            architecture: arm64
+            expect: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: pw-tools
+      # The names and the way the release job downloads the files
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: headsetcontrol-*
+          merge-multiple: true
+          path: ./artifacts
+      - name: Files of a release, and which of them winget would take
+        run: |
+          Get-ChildItem artifacts | ForEach-Object { '{0} {1}' -f $_.Name, $_.Length }
+          $winget = @(Get-ChildItem artifacts | Where-Object Name -Match 'headsetcontrol-windows-x86_64\.exe$')
+          "winget: $($winget.Name)"
+          if ($winget.Count -ne 1) { throw 'winget would take something else' }
+          foreach ($f in Get-ChildItem artifacts/*.sha256) {
+            $hash, $name = (Get-Content $f) -split '  '
+            if ((Get-FileHash "artifacts/$name").Hash -ne $hash) { throw "Wrong checksum: $name" }
+          }
+      - name: Inspect
+        run: |
+          python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+          foreach ($f in 'headsetcontrol-windows-${{ matrix.architecture }}.exe', 'headsetcontrol-windows-${{ matrix.architecture }}-setup.exe') {
+            python -m portwright inspect "artifacts/$f"
+          }
+          exit 0
+      - name: Get the released version 4.4.0 (x64)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download 4.4.0 -R Sapd/HeadsetControl -p 'headsetcontrol-windows-*.exe' -D released
+      - name: Install the released x64 version first
+        run: |
+          Start-Process -Wait released/headsetcontrol-windows-x86_64-setup.exe /S
+          & "C:\Program Files\HeadsetControl\bin\headsetcontrol.exe" --version
+      - name: Install this version over it and run it
+        uses: ./pw-tools/start-test
+        with:
+          path: artifacts/headsetcontrol-windows-${{ matrix.architecture }}-setup.exe
+          main: headsetcontrol.exe
+          arguments: --test-device -b
+          window: 'false'
+          seconds: '5'
+          expect: ${{ matrix.expect }}
+          artifact: headsetcontrol-${{ matrix.architecture }}-start
+      - name: What is installed now
+        if: ${{ !cancelled() }}
+        run: |
+          Get-ChildItem "C:\Program Files*\HeadsetControl*" -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { '{0} {1}' -f $_.FullName, $_.Length }
+          Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* |
+            Where-Object DisplayName -Match HeadsetControl | Format-List DisplayName, DisplayVersion, UninstallString, PSPath
+          & "C:\Program Files\HeadsetControl\bin\headsetcontrol.exe" --version
+      - name: Every command on the project's test device
+        run: |
+          python pw-tools/scripts/headsetcontrol/commands.py artifacts/headsetcontrol-windows-${{ matrix.architecture }}.exe out
+      - name: List the USB devices of this machine with this version and the released one
+        run: |
+          & artifacts/headsetcontrol-windows-${{ matrix.architecture }}.exe --dev -- --list | Tee-Object new.txt
+          & released/headsetcontrol-windows-x86_64.exe --dev -- --list > old.txt
+          if (Compare-Object (Get-Content new.txt) (Get-Content old.txt)) { Get-Content old.txt; throw 'Different' }
+          "Same list as the released x64 version"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: results-${{ matrix.architecture }}
+          path: out
+          retention-days: 5
+  compare:
+    name: Compare Arm64 with x64
+    needs: use
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: results-*
+      - run: |
+          wc -l results-*/*
+          diff -r results-x86_64 results-arm64 && echo "All answers are the same"
