@@ -877,6 +877,115 @@ jobs:
         GOT: ${{ needs.arm-cancelled-rerun-release.outputs.released || 'nothing' }}
         WANT: ${{ github.run_attempt == 1 && 'nothing' || 'released with arm64' }}
       run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
+  arm-failed-early-build-mac:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - run: echo ok
+    - run: echo file > f.txt; zip sioyek-release-mac.zip f.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-failed-early--mac-uploads
+        path: sioyek-release-mac.zip
+        retention-days: 1
+  arm-failed-early-build-mac-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - run: echo ok
+    - run: echo file > f.txt; zip sioyek-release-mac-arm.zip f.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-failed-early--mac-arm-uploads
+        path: sioyek-release-mac-arm.zip
+        retention-days: 1
+  arm-failed-early-build-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - run: echo ok
+    - run: echo file > f.txt; zip sioyek-release-linux.zip f.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-failed-early--linux-uploads
+        path: sioyek-release-linux.zip
+        retention-days: 1
+  arm-failed-early-build-windows:
+    name: arm-failed-early-build-windows${{ matrix.suffix }}
+    strategy:
+      matrix:
+        include:
+        - arch: x64
+          run: sleep 120
+          limit: 5
+          step: 360
+        - arch: arm64
+          suffix: -arm
+          run: exit 1
+          limit: 5
+          step: 60
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.arch == 'arm64' }}
+    timeout-minutes: ${{ matrix.limit }}
+    steps:
+    - name: Build
+      timeout-minutes: ${{ matrix.step }}
+      run: ${{ matrix.run }}
+    - run: echo file > f.txt; zip sioyek-release-windows${{ matrix.suffix }}.zip f.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-failed-early--windows${{ matrix.suffix }}-uploads
+        path: sioyek-release-windows${{ matrix.suffix }}.zip
+        retention-days: 1
+  arm-failed-early-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs:
+    - arm-failed-early-build-mac
+    - arm-failed-early-build-mac-arm
+    - arm-failed-early-build-linux
+    - arm-failed-early-build-windows
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: arm-failed-early--*
+        path: artifacts
+    - run: cd artifacts; for d in arm-failed-early--*; do mv "$d" "${d#arm-failed-early--}"; done; ls -R
+    - id: r
+      name: The lines of the change, without the release
+      run: |
+        packages=()
+        for platform in linux windows mac mac-arm; do
+          file="artifacts/$platform-uploads/sioyek-release-$platform.zip"
+          unzip -tq "$file"
+          packages+=("$file")
+        done
+        # Missing when the Arm64 build failed.
+        file=artifacts/windows-arm-uploads/sioyek-release-windows-arm.zip
+        if [[ -f "$file" ]]; then packages+=("$file"); fi
+        echo "${packages[@]}"
+        w=without; [[ "${packages[*]}" == *windows-arm.zip* ]] && w=with
+        echo "released=released $w arm64" >> "$GITHUB_OUTPUT"
+  arm-failed-early-check:
+    name: Check arm-failed-early
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+    - arm-failed-early-build-mac
+    - arm-failed-early-build-mac-arm
+    - arm-failed-early-build-linux
+    - arm-failed-early-build-windows
+    - arm-failed-early-release
+    steps:
+    - env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.arm-failed-early-release.outputs.released || 'nothing' }}
+        WANT: released without arm64
+      run: 'echo "$NEEDS"; echo "Got: $GOT. Expected: $WANT."; [ "$GOT" = "$WANT" ]'
   both-cancelled-build-mac:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
