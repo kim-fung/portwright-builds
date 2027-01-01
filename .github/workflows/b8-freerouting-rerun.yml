@@ -1,0 +1,62 @@
+# Stand-ins for the release jobs in the change for Freerouting: the Arm64 job fails in the first attempt, on purpose. Re-running it has to add its file to the staged release. Publishes nothing.
+name: Freerouting release jobs, re-run of the Arm64 build
+'on':
+  workflow_dispatch: null
+permissions:
+  contents: read
+jobs:
+  build-windows-x64:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo "x64, attempt $GITHUB_RUN_ATTEMPT" > freerouting-2.7.0-windows-x64.msi
+    - uses: actions/upload-artifact@v4
+      with:
+        name: release-dist-windows-x64
+        path: freerouting-2.7.0-windows-x64.msi
+        retention-days: 1
+  build-windows-arm64:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+    - name: Fail in the first attempt
+      run: '[ "$GITHUB_RUN_ATTEMPT" != 1 ]'
+    - run: echo "arm64, attempt $GITHUB_RUN_ATTEMPT" > freerouting-2.7.0-windows-arm64.msi
+    - uses: actions/upload-artifact@v4
+      with:
+        name: release-dist-windows-arm64
+        path: freerouting-2.7.0-windows-arm64.msi
+        retention-days: 1
+  submit-signing:
+    needs: [build-windows-x64, build-windows-arm64]
+    if: '!cancelled() && needs.build-windows-x64.result == ''success'''
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        path: ./staging
+        merge-multiple: true
+    - run: head staging/*
+    - uses: actions/upload-artifact@v4
+      with:
+        name: release-staging-v2.7.0
+        path: ./staging
+        retention-days: 1
+    - run: mkdir unsigned && cp staging/freerouting-2.7.0-windows-x64.msi unsigned/
+    - uses: actions/upload-artifact@v4
+      with:
+        name: unsigned-signpath-2.7.0
+        path: ./unsigned
+        retention-days: 1
+  check:
+    name: Check the staged release
+    needs: submit-signing
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: release-staging-v2.7.0
+        path: staged
+    - run: |-
+        head staged/*
+        if [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then [ ! -e staged/freerouting-2.7.0-windows-arm64.msi ]; else [ -e staged/freerouting-2.7.0-windows-arm64.msi ]; fi
