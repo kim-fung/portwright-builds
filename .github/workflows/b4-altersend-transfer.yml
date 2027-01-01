@@ -34,6 +34,8 @@ jobs:
         $all = [Windows.Automation.Condition]::TrueCondition
         $exe = (Get-ChildItem C:\t\app -Recurse -Filter AlterSend.exe)[0].FullName
         New-Item -ItemType Directory pictures, C:\t\from, C:\t\to, C:\t\sender-data, C:\t\receiver-data | Out-Null
+        # The same as Allow in the question that Windows asks when the app first uses the network.
+        foreach ($program in Get-ChildItem C:\t\app -Recurse -Include AlterSend.exe, bare.exe) { $null = New-NetFirewallRule -DisplayName "Test $($program.Name)" -Direction Inbound -Program $program.FullName -Action Allow -Profile Any; "Allowed $($program.FullName)" }
 
         function Machine($file) { $b = [IO.File]::ReadAllBytes($file); '0x{0:x}' -f [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4) }
         function Start-Copy($name, $file) {
@@ -67,8 +69,8 @@ jobs:
           Write-Host "$($copy.Name): pressed '$($part.Name)'"; Start-Sleep 2
         }
         function Show($copy) {
-          # A Windows setup page covers the screen of a new machine.
-          Get-Process WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost* -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore
+          # A setup page and the Start menu cover the screen of a new machine.
+          Get-Process StartMenuExperienceHost, WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost* -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore
           $w = [IntPtr](Get-Window $copy).Current.NativeWindowHandle
           foreach ($after in -1, -2, 0) { $null = [W.M]::SetWindowPos($w, [IntPtr]::new($after), 0, 0, 0, 0, 0x43) }
           $null = [W.M]::SetForegroundWindow($w); Start-Sleep 1
