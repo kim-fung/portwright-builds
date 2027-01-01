@@ -168,6 +168,7 @@ jobs:
         - { name: arm64, os: windows-11-arm, arch: arm64 }
         - { name: arm64 over the released x64 version, os: windows-11-arm, arch: arm64, over: true }
         - { name: x64, os: windows-latest, arch: x64 }
+        - { name: released x64 version for comparison, os: windows-latest, arch: x64, released: true }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -178,16 +179,25 @@ jobs:
         persist-credentials: false
         path: pw
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      if: ${{ !matrix.released }}
       with:
         name: zettlr-${{ matrix.arch }}
         path: build
+    - name: Download the released version
+      if: matrix.released
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: gh release download v4.11.1 -R Zettlr/Zettlr -p 'Zettlr-*-x64.exe' -D build
     - uses: actions/setup-node@v6
       with:
         node-version: '24'
+    # Since commit 53a9bfc78, packaged builds of develop don't find their built-in dictionaries (fs.accessSync on a folder in app.asar), on x64 too.
+    # So the new builds get the project's own dictionary as a user dictionary. The released version uses its built-in one.
     - name: Test file and settings
       run: |-
         $version = (Get-Item build/*.exe).Name -replace '^Zettlr-' -replace '-(x64|arm64)\.exe$'
-        ./pw/scripts/b7-zettlr-prepare.ps1 C:\zt $version
+        $dictionary = if ('${{ matrix.released }}' -ne 'true') { "https://raw.githubusercontent.com/Zettlr/Zettlr/$env:REF/static/dict/en-US" }
+        ./pw/scripts/b7-zettlr-prepare.ps1 C:\zt $version -Dictionary $dictionary
     - name: Install the released x64 version, then Arm64 over it
       id: over
       if: matrix.over

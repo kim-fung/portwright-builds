@@ -1,5 +1,5 @@
 # Writes a small Markdown file and Zettlr's settings for the test.
-param($Folder, $Version, [switch]$Dev)
+param($Folder, $Version, [switch]$Dev, $Dictionary)
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force "$Folder\notes", "$Folder\data" | Out-Null
 @'
@@ -15,6 +15,10 @@ Some **bold** text, a formula $x^2 + y^2 = z^2$ and a table:
 | Two  | 2     |
 
 '@ | Set-Content "$Folder\notes\test.md"
+if ($Dictionary) {
+  New-Item -ItemType Directory -Force "$Folder\data\dict\en-US" | Out-Null
+  foreach ($f in 'en-US.aff', 'en-US.dic') { Invoke-WebRequest "$Dictionary/$f" -OutFile "$Folder\data\dict\en-US\$f" }
+}
 $settings = @{
   version = $Version; appLang = 'en-US'; selectedDicts = @('en-US'); debug = $false
   editor = @{ autoSave = 'immediately' }
