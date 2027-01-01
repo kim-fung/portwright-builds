@@ -1,0 +1,159 @@
+# Builds Eternal Terminal for Windows Arm64 and x64 from pinned commits with the change in patches/, with the lines of its own release workflow, and connects it to a Linux server. Publishes nothing.
+name: Eternal Terminal on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b7-eternalterminal.yml
+permissions:
+  contents: read
+env:
+  MASTER: 1475ffa0a8e28ed72758e64c39acba39e98c7510
+jobs:
+  build:
+    name: Build ${{ matrix.version }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+        version: [7.1.1, master]
+        include:
+        - arch: arm64
+          os: windows-11-arm
+        - arch: x64
+          os: windows-latest
+        - version: 7.1.1
+          ref: et-v7.1.1
+        - version: master
+          ref: 1475ffa0a8e28ed72758e64c39acba39e98c7510
+        exclude:
+        - arch: x64
+          version: master
+    defaults:
+      run:
+        shell: bash
+    env:
+      CMAKE_BUILD_DIR: ${{ github.workspace }}/build
+      VCPKG_ROOT: ${{ github.workspace }}/external/vcpkg
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-binary-cache
+      VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/.vcpkg-binary-cache,readwrite
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: MisterTea/EternalTerminal
+        ref: ${{ matrix.ref }}
+        submodules: recursive
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: MisterTea/EternalTerminal
+        ref: ${{ env.MASTER }}
+        path: patched
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        path: pw-tools
+        persist-credentials: false
+    - name: Apply the patch
+      working-directory: patched
+      run: |
+        git apply --verbose ../pw-tools/patches/eternalterminal.patch
+        git diff --stat
+        python -m pip install --quiet pyyaml
+    - name: Install Dependencies (Windows)
+      run: choco install -y ninja
+    - uses: actions/cache@v6
+      with:
+        path: |
+          ${{ github.workspace }}/.vcpkg-binary-cache
+        key: b7-et-vcpkg-bin-${{ hashFiles('vcpkg.json') }}-${{ matrix.version }}-${{ matrix.os }}-11-release
+    - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+      with:
+        arch: ${{ matrix.arch }}
+    - name: Take the lines from the changed release workflow
+      run: |
+        version=${{ matrix.version }}
+        {
+          echo "PACKAGE_DIR=${RUNNER_TEMP}/EternalTerminal-${version}-windows-${{ matrix.arch }}"
+          echo "PACKAGE_PATH=${RUNNER_TEMP}/EternalTerminal-${version}-windows-${{ matrix.arch }}.zip"
+        } >> "$GITHUB_ENV"
+        take() {
+          python pw-tools/scripts/b7_run_steps.py patched/.github/workflows/deploy_windows_winget.yml deploy_windows "$1" \
+            matrix.arch=${{ matrix.arch }} 'github.workspace=${{ github.workspace }}' 'env.CMAKE_BUILD_DIR=${{ env.CMAKE_BUILD_DIR }}' -- "${@:2}"
+        }
+        take configure.sh 'Ensure vcpkg binary cache directory' 'Install dependencies and generate project files (windows)'
+        take build.sh 'Build' 'Package'
+    - name: Install dependencies and generate project files
+      run: bash configure.sh
+    - name: The vcpkg logs
+      if: ${{ failure() }}
+      run: tail -n 60 external*/vcpkg/buildtrees/*/*-err.log external*/vcpkg/buildtrees/*/config-*-out.log || true
+    - name: Build and package
+      run: bash build.sh
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: EternalTerminal-${{ matrix.version }}-windows-${{ matrix.arch }}
+        path: ${{ env.PACKAGE_PATH }}
+        if-no-files-found: error
+        retention-days: 5
+    - name: The project's own tests
+      if: ${{ matrix.version == '7.1.1' || matrix.arch == 'arm64' }}
+      timeout-minutes: 60
+      run: ctest --test-dir build --parallel 2 --timeout 300 --output-on-failure
+  connect:
+    name: Connect ${{ matrix.version }} (arm64)
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [7.1.1, master]
+    env:
+      WSL_MSI_URL: https://github.com/microsoft/WSL/releases/download/3.0.5/wsl.3.0.5.0.arm64.msi
+      WSL_MSI_SHA: 0596d4e3f4df1d7c78eed39ac83576863a9fd663c90fac35f76ba7d2c8d79157
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: EternalTerminal-${{ matrix.version }}-windows-arm64
+        path: package
+    - name: Inspect the ZIP
+      shell: pwsh
+      run: |
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+        $zip = (Get-Item package/*.zip).FullName
+        python -m portwright inspect $zip
+        if ($LASTEXITCODE) { throw 'inspect failed' }
+        Expand-Archive $zip arm64; Get-ChildItem arm64 | Format-Table Name, Length
+    - name: Start et.exe
+      uses: ./start-test
+      with:
+        path: arm64
+        main: et.exe
+        arguments: --version
+        window: 'false'
+        expect: arm64
+        artifact: eternalterminal-${{ matrix.version }}-start
+    - name: Start a Linux server in WSL
+      timeout-minutes: 15
+      shell: pwsh
+      run: ./scripts/b7-eternalterminal-server.ps1
+    - name: Connect with the Arm64 version
+      timeout-minutes: 15
+      shell: pwsh
+      run: ./scripts/b7-eternalterminal-connect.ps1 -Et "$PWD\arm64\et.exe" -Name arm64
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: eternalterminal-${{ matrix.version }}-connect
+        path: |
+          results
+          *.txt
+        retention-days: 5
