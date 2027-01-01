@@ -1,0 +1,121 @@
+# Checks with cheap jobs what Prowl's changed release workflow does when one of its builds fails or is cancelled. Jobs fail on purpose; only the Check jobs must pass. Publishes nothing.
+name: Prowl release job, stand-in
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b7-prowl-timeout.yml
+permissions:
+  contents: read
+jobs:
+  fine-build:
+    name: fine, ${{ matrix.runtime }}
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.runtime == 'win-arm64' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [win-x64, win-arm64, linux-x64]
+        include:
+        - { runtime: win-x64, run: exit 0 }
+        - { runtime: win-arm64, run: exit 0 }
+        - { runtime: linux-x64, run: exit 0 }
+    steps:
+    - run: ${{ matrix.run }}
+    - run: echo ${{ matrix.runtime }} > Prowl-${{ matrix.runtime }}.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: fine-${{ matrix.runtime }}
+        path: Prowl-${{ matrix.runtime }}.zip
+        retention-days: 1
+  fine-release:
+    needs: fine-build
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: fine-*
+        path: ./artifacts
+        merge-multiple: true
+    - run: ls artifacts
+  fine-check:
+    name: Check fine
+    needs: fine-release
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+    - run: test '${{ needs.fine-release.result }}' = 'success'
+  arm64-fails-build:
+    name: arm64-fails, ${{ matrix.runtime }}
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.runtime == 'win-arm64' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [win-x64, win-arm64, linux-x64]
+        include:
+        - { runtime: win-x64, run: exit 0 }
+        - { runtime: win-arm64, run: exit 1 }
+        - { runtime: linux-x64, run: exit 0 }
+    steps:
+    - run: ${{ matrix.run }}
+    - run: echo ${{ matrix.runtime }} > Prowl-${{ matrix.runtime }}.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm64-fails-${{ matrix.runtime }}
+        path: Prowl-${{ matrix.runtime }}.zip
+        retention-days: 1
+  arm64-fails-release:
+    needs: arm64-fails-build
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: arm64-fails-*
+        path: ./artifacts
+        merge-multiple: true
+    - run: ls artifacts
+  arm64-fails-check:
+    name: Check arm64-fails
+    needs: arm64-fails-release
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+    - run: test '${{ needs.arm64-fails-release.result }}' = 'success'
+  x64-fails-build:
+    name: x64-fails, ${{ matrix.runtime }}
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.runtime == 'win-arm64' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [win-x64, win-arm64, linux-x64]
+        include:
+        - { runtime: win-x64, run: exit 1 }
+        - { runtime: win-arm64, run: exit 0 }
+        - { runtime: linux-x64, run: exit 0 }
+    steps:
+    - run: ${{ matrix.run }}
+    - run: echo ${{ matrix.runtime }} > Prowl-${{ matrix.runtime }}.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-fails-${{ matrix.runtime }}
+        path: Prowl-${{ matrix.runtime }}.zip
+        retention-days: 1
+  x64-fails-release:
+    needs: x64-fails-build
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: x64-fails-*
+        path: ./artifacts
+        merge-multiple: true
+    - run: ls artifacts
+  x64-fails-check:
+    name: Check x64-fails
+    needs: x64-fails-release
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+    - run: test '${{ needs.x64-fails-release.result }}' = 'skipped'
