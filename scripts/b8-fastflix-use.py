@@ -6,11 +6,13 @@ from pywinauto.keyboard import send_keys
 
 exe, video, out = (pathlib.Path(p).resolve() for p in sys.argv[1:4]); expect = sys.argv[4]
 out.mkdir(parents=True, exist_ok=True)
-subprocess.run('taskkill /f /im wsl.exe & taskkill /f /im WindowsTerminal.exe', shell=True, capture_output=True)  # a prompt of the machine that covers the screen
+def clear(): subprocess.run(['powershell', '-Command', 'Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost*, wsl, WindowsTerminal -ErrorAction Ignore | Stop-Process -Force'], capture_output=True)  # windows of a new machine that cover the screen
 log = open(out / 'console.txt', 'w', encoding='utf-8')
+clear()
 app = subprocess.Popen([str(exe)], stdout=log, stderr=subprocess.STDOUT, env=os.environ | {'PYTHONIOENCODING': 'utf-8'}, creationflags=subprocess.CREATE_NEW_CONSOLE)
 
 def picture(name):
+    clear(); time.sleep(1)
     try: ImageGrab.grab().save(out / f'{name}.png')
     except Exception as e: print('No picture:', e)
 
@@ -38,7 +40,7 @@ def button(text):
 source = wait(120, lambda: button('Source')) or end('The main window did not appear')
 time.sleep(8); picture('1-start')
 window = source.top_level_parent(); ctypes.windll.user32.SetWindowPos(window.handle, 0, 0, 0, 0, 0, 1)
-source.click_input()
+clear(); time.sleep(1); source.click_input()
 time.sleep(6); picture('2-open')
 send_keys(str(video).replace(' ', '{SPACE}').replace('+', '{+}').replace('(', '{(}').replace(')', '{)}') + '{ENTER}')
 time.sleep(20); picture('3-video')
