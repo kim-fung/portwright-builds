@@ -16,7 +16,7 @@ function Connect($test, $port, $command, $seconds, $more) {
   $end = (Get-Date).AddSeconds($seconds)
   while ((Get-Date) -lt $end -and !(Test-Path "results\$Name-$test-code.txt")) { Start-Sleep 1 }
   Start-Sleep 1
-  Get-Process wsl, WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction Ignore | Where-Object MainWindowHandle | Stop-Process -Force -ErrorAction Ignore; Start-Sleep 1
+  Get-Process WindowsTerminal, WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction Ignore | Where-Object MainWindowHandle | Stop-Process -Force -ErrorAction Ignore; Start-Sleep 1
   $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = [Drawing.Bitmap]::new($s.Width, $s.Height); $g = [Drawing.Graphics]::FromImage($i)
   $g.CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save("$PWD\results\$Name-$test.png"); $g.Dispose(); $i.Dispose()
   if (!$p.HasExited) { $null = $p.WaitForExit(15000) }
@@ -34,7 +34,7 @@ if ($text -notmatch 'Linux aarch64\n/dev/pts/\d+\ntester') { $failed += 'command
 # A small relay that cuts every connection after 8 seconds, once. ET has to connect again and lose nothing.
 @"
 import socket, threading, time
-s = socket.create_server(('127.0.0.1', 2023)); n = 0; live = []
+s = socket.create_server(('127.0.0.1', 2023)); n = 0; live = []; print('READY', flush=True)
 def cut():
     time.sleep(8)
     for c in list(live):
@@ -54,10 +54,11 @@ while True:
     if n == 1: threading.Thread(target=cut, daemon=True).start()
     threading.Thread(target=pipe, args=(a, b), daemon=True).start(); threading.Thread(target=pipe, args=(b, a), daemon=True).start()
 "@ | Set-Content relay.py
-$relay = Start-Process python -ArgumentList 'relay.py' -PassThru -WindowStyle Hidden -RedirectStandardOutput relay.txt
-Start-Sleep 3
+$relay = Start-Process python -ArgumentList 'relay.py' -PassThru -WindowStyle Hidden -RedirectStandardOutput relay.txt -RedirectStandardError relay-errors.txt
+for ($k = 0; $k -lt 30 -and "$(Get-Content relay.txt -ErrorAction Ignore)" -notmatch 'READY'; $k++) { Start-Sleep 1 }
+"Relay after $k seconds: $(Get-Content relay.txt, relay-errors.txt)"
 $text = Connect 'reconnect' 2023 'for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do echo tick $i; echo tick $i >> /tmp/reconnect.txt; sleep 1; done' 90
-Stop-Process $relay -Force; Get-Content relay.txt
+Stop-Process $relay -Force; Get-Content relay.txt, relay-errors.txt
 $code = Get-Content "results\$Name-reconnect-code.txt" -ErrorAction Ignore
 if ($text -notmatch 'tick 20' -or $code -ne '0' -or (Get-Content relay.txt -Raw) -notmatch 'CUT 1 connection[\s\S]*connection 2') { $failed += 'reconnect' }
 
