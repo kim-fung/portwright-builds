@@ -1,0 +1,76 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 2fa2626..c2adcae 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -317,6 +317,18 @@ jobs:
+           node ./node_modules/electron-builder/cli.js --win --x64 --ia32 --publish ${{ needs.release-context.outputs.publish_policy }}
+           node ./.github/scripts/assert-release-artifacts.js Windows .exe .7z
+ 
++      # Uses its own update file, latest-arm64.yml, so latest.yml stays x64 and
++      # ia32 only. A failure here must not hold back the release.
++      - name: Build and publish Windows arm64 artifacts
++        continue-on-error: true
++        timeout-minutes: 15
++        env:
++          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
++          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
++          LEPTON_GITHUB_RELEASE_TYPE: ${{ needs.release-context.outputs.github_release_type }}
++          LEPTON_UPDATE_CHANNEL: latest-arm64
++        run: node ./node_modules/electron-builder/cli.js --win nsis 7z --arm64 --publish ${{ needs.release-context.outputs.publish_policy }}
++
+       - name: Upload Windows artifacts
+         uses: actions/upload-artifact@v4
+         with:
+diff --git a/electron-builder.js b/electron-builder.js
+index ef18a92..5efed97 100644
+--- a/electron-builder.js
++++ b/electron-builder.js
+@@ -3,9 +3,11 @@ const { getElectronLanguages } = require('./configs/electronLanguages')
+ 
+ function buildGithubPublishConfig () {
+   const releaseType = process.env.LEPTON_GITHUB_RELEASE_TYPE
++  const channel = process.env.LEPTON_UPDATE_CHANNEL
+   return {
+     provider: 'github',
+-    ...(releaseType ? { releaseType } : {})
++    ...(releaseType ? { releaseType } : {}),
++    ...(channel ? { channel } : {})
+   }
+ }
+ 
+diff --git a/wiki/publish-flow.md b/wiki/publish-flow.md
+index 86cb183..7770d2d 100644
+--- a/wiki/publish-flow.md
++++ b/wiki/publish-flow.md
+@@ -89,6 +89,7 @@ Release workflow
+     +--> build Windows:
+     |       NSIS installer for x64 and ia32
+     |       7z archive for x64 and ia32
++    |       NSIS installer and 7z archive for arm64 (optional, own step)
+     |       unsigned by policy
+     |
+     +--> build Linux:
+@@ -108,6 +109,9 @@ stable auto-update metadata is available
+ The macOS job builds Intel and Apple Silicon artifacts in one electron-builder
+ run so `latest-mac.yml` is generated once for the full macOS artifact set.
+ 
++The Windows arm64 artifacts are built in a separate step with their own
++`latest-arm64.yml`. If that step fails, the release goes out without them.
++
+ ## macOS Gatekeeper And Windows SmartScreen
+ 
+ Lepton does not require paid Apple Developer Program or Windows code-signing
+@@ -215,11 +219,12 @@ Lepton-1.10.2-mac-x64.dmg
+ Lepton-1.10.2-mac-arm64.zip
+ Lepton-1.10.2-win-x64.exe
+ Lepton-1.10.2-win-ia32.7z
++Lepton-1.10.2-win-arm64.exe
+ Lepton-1.10.2-linux-x64.AppImage
+ Lepton-1.10.2-linux-x64.snap
+ ```
+ 
+-Updater metadata files such as `latest.yml` and `latest-mac.yml` are also
++Updater metadata files such as `latest.yml`, `latest-arm64.yml` and `latest-mac.yml` are also
+ generated and published with GitHub release assets.
+ 
+ ## Failure Handling

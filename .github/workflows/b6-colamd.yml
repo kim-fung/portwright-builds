@@ -1,0 +1,153 @@
+# Builds ColaMD from a pinned commit with the change in patches/, with the steps of its release workflow, then installs it and edits a Markdown file. Publishes nothing.
+name: ColaMD on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-colamd.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: marswaveai/ColaMD
+        ref: 4ecb319f4ac8c1a3b5bef6579502000438ba36a6
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/colamd.patch
+        git diff --stat
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 20
+    - run: npm install
+    - run: npm run build
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - name: Build x64 with the unchanged step
+      shell: bash
+      run: |-
+        python -m pip install -q pyyaml
+        python pw/scripts/b6-p-step.py .github/workflows/release.yml build 'Build distributables' matrix.platform=win "inputs.mac_arch || 'separate'=separate" \
+          "matrix.sign && secrets.CSC_LINK || ''=" "matrix.sign && secrets.CSC_KEY_PASSWORD || ''=" "matrix.sign && secrets.APPLE_ID || ''=" \
+          "matrix.sign && secrets.APPLE_APP_SPECIFIC_PASSWORD || ''=" "matrix.sign && secrets.APPLE_TEAM_ID || ''="
+        mkdir before; cp release/latest.yml before/; (cd release && sha256sum *.exe *.zip *.blockmap) > before/sums.txt
+    - name: Build Arm64 with the new step
+      shell: bash
+      run: python pw/scripts/b6-p-step.py .github/workflows/release.yml build 'Build Windows arm64 distributables'
+    - name: Compare the files and the update files
+      shell: bash
+      run: |-
+        ls -l release/*.exe release/*.zip release/*.yml release/*.blockmap
+        cmp before/latest.yml release/latest.yml
+        (cd release && sha256sum -c ../before/sums.txt)
+        cat release/latest.yml release/latest-arm64.yml release/win-unpacked/resources/app-update.yml release-arm64/win-arm64-unpacked/resources/app-update.yml
+        cat > pick.cjs <<'EOF'
+        const fs = require('fs'), assert = require('assert'), yaml = require('js-yaml')
+        const { GitHubProvider } = require('electron-updater/out/providers/GitHubProvider')
+        const load = f => yaml.load(fs.readFileSync(f, 'utf8'))
+        const v = require('./package.json').version
+        for (const [dir, channel, file] of [
+          ['release/win-unpacked', 'latest', `ColaMD-Setup-${v}.exe`], ['release-arm64/win-arm64-unpacked', 'latest-arm64', `ColaMD-Setup-${v}-arm64.exe`]]) {
+          const provider = new GitHubProvider(load(`${dir}/resources/app-update.yml`), { allowPrerelease: false, channel: null }, { platform: 'win32', executor: {}, isUseMultipleRangeRequest: true })
+          const names = load(`release/${channel}.yml`).files.map(f => f.url)
+          console.log(dir, 'asks for', provider.channel + '.yml', names)
+          assert.equal(provider.channel, channel); assert.deepEqual(names, [file]); assert(fs.existsSync('release/' + file))
+        }
+        assert(fs.existsSync(`release/ColaMD-${v}-win-arm64.zip`))
+        EOF
+        node pick.cjs
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect release-arm64/win-arm64-unpacked
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: colamd-windows
+        path: |
+          release/*.exe
+          release/*.zip
+          release/*.yml
+          release/*.blockmap
+        if-no-files-found: error
+        retention-days: 5
+  start:
+    name: Install and use (${{ matrix.name }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { name: arm64, os: windows-11-arm, arch: arm64, file: ColaMD-Setup-*-arm64.exe }
+        - { name: arm64 over the released x64 version, os: windows-11-arm, arch: arm64, file: ColaMD-Setup-*-arm64.exe, over: true }
+        - { name: arm64 ZIP, os: windows-11-arm, arch: arm64, file: ColaMD-*-win-arm64.zip }
+        - { name: x64, os: windows-latest, arch: x64, file: 'ColaMD-Setup-*.?.?.exe' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: colamd-windows
+        path: build
+    - uses: actions/setup-node@v6
+      with:
+        node-version: 24
+    - name: Write a Markdown file
+      shell: bash
+      run: |-
+        mkdir -p /c/b6test
+        cat > /c/b6test/note.md <<'EOF'
+        # Hello from the test file
+
+        Some **bold** text and a formula: $a^2 + b^2 = c^2$
+
+        | Name | Value |
+        | --- | --- |
+        | one | 1 |
+
+        ```js
+        console.log("code")
+        ```
+
+        The last line.
+        EOF
+    - name: Install the released x64 version first
+      if: matrix.over
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        gh release download v2.8.5 -R marswaveai/ColaMD -p 'ColaMD-Setup-2.8.5.exe' -D old
+        $f = (Get-Item old/*.exe).FullName; "Installing $f"
+        Start-Process $f /S -Wait
+        $app = Get-ChildItem "$env:LOCALAPPDATA\Programs", $env:ProgramFiles -Recurse -Filter ColaMD.exe -ErrorAction Ignore
+        if (-not $app) { throw 'The x64 version was not installed' }
+        $app | ForEach-Object { "$($_.FullName) $($_.VersionInfo.ProductVersion) $($_.Length)" }
+    - uses: ./pw/start-test
+      with:
+        path: build/${{ matrix.file }}
+        main: ColaMD.exe
+        expect: ${{ matrix.arch }}
+        seconds: '20'
+        arguments: --remote-debugging-port=9222 C:\b6test\note.md
+        script: |-
+          node "$env:GITHUB_WORKSPACE\pw\scripts\b6-colamd.mjs" C:\b6test\note.md
+          if ($LASTEXITCODE) { throw 'The editing test failed' }
+        artifact: colamd-start-${{ matrix.name }}

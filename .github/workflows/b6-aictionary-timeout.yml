@@ -1,0 +1,508 @@
+# Checks when the changed release workflow of Aictionary publishes, with its real conditions and its real step for latest.json, but cheap stand-ins for the builds: Arm64 at its step limit or cancelled (released without Arm64), x64 failed or cancelled (not released). Jobs fail on purpose; only the Check jobs must pass. Publishes nothing.
+name: Aictionary on Windows Arm64, release conditions
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-aictionary-timeout.yml
+permissions:
+  contents: read
+jobs:
+  arm-step-limit-build:
+    name: 'arm-step-limit: build ${{ matrix.os_name }} ${{ matrix.arch }}'
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.os == 'windows-11-arm' }}
+    timeout-minutes: ${{ matrix.job-limit || 360 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: macos-latest
+          os_name: macos
+          arch: arm64
+          ext: app.tar.gz
+          run: 'true'
+        - os: macos-latest
+          os_name: macos
+          arch: x86_64
+          ext: app.tar.gz
+          run: 'true'
+        - os: ubuntu-22.04
+          os_name: linux
+          arch: x86_64
+          ext: AppImage
+          run: 'true'
+        - os: windows-latest
+          os_name: windows
+          arch: x86_64
+          ext: msi
+          run: 'true'
+        - os: windows-11-arm
+          os_name: windows
+          arch: arm64
+          ext: msi
+          run: sleep 600
+          step-limit: 1
+    steps:
+    - name: Build
+      timeout-minutes: ${{ matrix.step-limit || 360 }}
+      run: ${{ matrix.run }}
+    - run: mkdir release; f=release/Aictionary-v3.6.1_${{ matrix.os_name }}_${{ matrix.arch }}.${{ matrix.ext }}; echo test > $f; echo test > $f.sig
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-step-limit_${{ matrix.os_name }}_${{ matrix.arch }}
+        path: release/*
+        retention-days: 1
+  arm-step-limit-android:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-step-limit-release:
+    needs:
+    - arm-step-limit-build
+    - arm-step-limit-android
+    if: ${{ !cancelled() && needs.arm-step-limit-android.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.arm-step-limit-build.result) }}
+    runs-on: ubuntu-latest
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: ahpxex/Aictionary
+        ref: 5dcc813499e7ab217015483c7ab4cc4fba2e92e0
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: arm-step-limit_*
+        path: dist
+        merge-multiple: true
+    - name: The changed step that writes latest.json
+      env:
+        STEP_SHELL: bash
+      run: |-
+        git apply pw/patches/aictionary.patch
+        python3 pw/scripts/b6-p-step.py .github/workflows/tauri-release.yml release 'Generate updater manifest' env.RELEASE_TAG=v3.6.1 github.repository=ahpxex/Aictionary
+    - id: r
+      run: |-
+        ls dist; echo "Here the release would be published."
+        if grep -q windows-aarch64 dist/latest.json; then echo released=with-arm64; else echo released=without-arm64; fi >> "$GITHUB_OUTPUT"
+  arm-step-limit-check:
+    name: Check arm-step-limit
+    if: always()
+    needs:
+    - arm-step-limit-build
+    - arm-step-limit-android
+    - arm-step-limit-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.arm-step-limit-release.outputs.released || 'nothing' }}
+        WANT: without-arm64
+      run: |-
+        echo "$NEEDS"
+        echo "Released: $GOT. Expected: $WANT."
+        [ "$GOT" = "$WANT" ]
+  arm-cancelled-build:
+    name: 'arm-cancelled: build ${{ matrix.os_name }} ${{ matrix.arch }}'
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.os == 'windows-11-arm' }}
+    timeout-minutes: ${{ matrix.job-limit || 360 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: macos-latest
+          os_name: macos
+          arch: arm64
+          ext: app.tar.gz
+          run: 'true'
+        - os: macos-latest
+          os_name: macos
+          arch: x86_64
+          ext: app.tar.gz
+          run: 'true'
+        - os: ubuntu-22.04
+          os_name: linux
+          arch: x86_64
+          ext: AppImage
+          run: 'true'
+        - os: windows-latest
+          os_name: windows
+          arch: x86_64
+          ext: msi
+          run: 'true'
+        - os: windows-11-arm
+          os_name: windows
+          arch: arm64
+          ext: msi
+          run: sleep 600
+          job-limit: 1
+    steps:
+    - name: Build
+      timeout-minutes: ${{ matrix.step-limit || 360 }}
+      run: ${{ matrix.run }}
+    - run: mkdir release; f=release/Aictionary-v3.6.1_${{ matrix.os_name }}_${{ matrix.arch }}.${{ matrix.ext }}; echo test > $f; echo test > $f.sig
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-cancelled_${{ matrix.os_name }}_${{ matrix.arch }}
+        path: release/*
+        retention-days: 1
+  arm-cancelled-android:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  arm-cancelled-release:
+    needs:
+    - arm-cancelled-build
+    - arm-cancelled-android
+    if: ${{ !cancelled() && needs.arm-cancelled-android.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.arm-cancelled-build.result) }}
+    runs-on: ubuntu-latest
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: ahpxex/Aictionary
+        ref: 5dcc813499e7ab217015483c7ab4cc4fba2e92e0
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: arm-cancelled_*
+        path: dist
+        merge-multiple: true
+    - name: The changed step that writes latest.json
+      env:
+        STEP_SHELL: bash
+      run: |-
+        git apply pw/patches/aictionary.patch
+        python3 pw/scripts/b6-p-step.py .github/workflows/tauri-release.yml release 'Generate updater manifest' env.RELEASE_TAG=v3.6.1 github.repository=ahpxex/Aictionary
+    - id: r
+      run: |-
+        ls dist; echo "Here the release would be published."
+        if grep -q windows-aarch64 dist/latest.json; then echo released=with-arm64; else echo released=without-arm64; fi >> "$GITHUB_OUTPUT"
+  arm-cancelled-check:
+    name: Check arm-cancelled
+    if: always()
+    needs:
+    - arm-cancelled-build
+    - arm-cancelled-android
+    - arm-cancelled-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.arm-cancelled-release.outputs.released || 'nothing' }}
+        WANT: without-arm64
+      run: |-
+        echo "$NEEDS"
+        echo "Released: $GOT. Expected: $WANT."
+        [ "$GOT" = "$WANT" ]
+  all-good-build:
+    name: 'all-good: build ${{ matrix.os_name }} ${{ matrix.arch }}'
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.os == 'windows-11-arm' }}
+    timeout-minutes: ${{ matrix.job-limit || 360 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: macos-latest
+          os_name: macos
+          arch: arm64
+          ext: app.tar.gz
+          run: 'true'
+        - os: macos-latest
+          os_name: macos
+          arch: x86_64
+          ext: app.tar.gz
+          run: 'true'
+        - os: ubuntu-22.04
+          os_name: linux
+          arch: x86_64
+          ext: AppImage
+          run: 'true'
+        - os: windows-latest
+          os_name: windows
+          arch: x86_64
+          ext: msi
+          run: 'true'
+        - os: windows-11-arm
+          os_name: windows
+          arch: arm64
+          ext: msi
+          run: 'true'
+    steps:
+    - name: Build
+      timeout-minutes: ${{ matrix.step-limit || 360 }}
+      run: ${{ matrix.run }}
+    - run: mkdir release; f=release/Aictionary-v3.6.1_${{ matrix.os_name }}_${{ matrix.arch }}.${{ matrix.ext }}; echo test > $f; echo test > $f.sig
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: all-good_${{ matrix.os_name }}_${{ matrix.arch }}
+        path: release/*
+        retention-days: 1
+  all-good-android:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  all-good-release:
+    needs:
+    - all-good-build
+    - all-good-android
+    if: ${{ !cancelled() && needs.all-good-android.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.all-good-build.result) }}
+    runs-on: ubuntu-latest
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: ahpxex/Aictionary
+        ref: 5dcc813499e7ab217015483c7ab4cc4fba2e92e0
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: all-good_*
+        path: dist
+        merge-multiple: true
+    - name: The changed step that writes latest.json
+      env:
+        STEP_SHELL: bash
+      run: |-
+        git apply pw/patches/aictionary.patch
+        python3 pw/scripts/b6-p-step.py .github/workflows/tauri-release.yml release 'Generate updater manifest' env.RELEASE_TAG=v3.6.1 github.repository=ahpxex/Aictionary
+    - id: r
+      run: |-
+        ls dist; echo "Here the release would be published."
+        if grep -q windows-aarch64 dist/latest.json; then echo released=with-arm64; else echo released=without-arm64; fi >> "$GITHUB_OUTPUT"
+  all-good-check:
+    name: Check all-good
+    if: always()
+    needs:
+    - all-good-build
+    - all-good-android
+    - all-good-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.all-good-release.outputs.released || 'nothing' }}
+        WANT: with-arm64
+      run: |-
+        echo "$NEEDS"
+        echo "Released: $GOT. Expected: $WANT."
+        [ "$GOT" = "$WANT" ]
+  x64-failed-build:
+    name: 'x64-failed: build ${{ matrix.os_name }} ${{ matrix.arch }}'
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.os == 'windows-11-arm' }}
+    timeout-minutes: ${{ matrix.job-limit || 360 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: macos-latest
+          os_name: macos
+          arch: arm64
+          ext: app.tar.gz
+          run: 'true'
+        - os: macos-latest
+          os_name: macos
+          arch: x86_64
+          ext: app.tar.gz
+          run: 'true'
+        - os: ubuntu-22.04
+          os_name: linux
+          arch: x86_64
+          ext: AppImage
+          run: 'true'
+        - os: windows-latest
+          os_name: windows
+          arch: x86_64
+          ext: msi
+          run: exit 1
+        - os: windows-11-arm
+          os_name: windows
+          arch: arm64
+          ext: msi
+          run: 'true'
+    steps:
+    - name: Build
+      timeout-minutes: ${{ matrix.step-limit || 360 }}
+      run: ${{ matrix.run }}
+    - run: mkdir release; f=release/Aictionary-v3.6.1_${{ matrix.os_name }}_${{ matrix.arch }}.${{ matrix.ext }}; echo test > $f; echo test > $f.sig
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-failed_${{ matrix.os_name }}_${{ matrix.arch }}
+        path: release/*
+        retention-days: 1
+  x64-failed-android:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  x64-failed-release:
+    needs:
+    - x64-failed-build
+    - x64-failed-android
+    if: ${{ !cancelled() && needs.x64-failed-android.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.x64-failed-build.result) }}
+    runs-on: ubuntu-latest
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: ahpxex/Aictionary
+        ref: 5dcc813499e7ab217015483c7ab4cc4fba2e92e0
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: x64-failed_*
+        path: dist
+        merge-multiple: true
+    - name: The changed step that writes latest.json
+      env:
+        STEP_SHELL: bash
+      run: |-
+        git apply pw/patches/aictionary.patch
+        python3 pw/scripts/b6-p-step.py .github/workflows/tauri-release.yml release 'Generate updater manifest' env.RELEASE_TAG=v3.6.1 github.repository=ahpxex/Aictionary
+    - id: r
+      run: |-
+        ls dist; echo "Here the release would be published."
+        if grep -q windows-aarch64 dist/latest.json; then echo released=with-arm64; else echo released=without-arm64; fi >> "$GITHUB_OUTPUT"
+  x64-failed-check:
+    name: Check x64-failed
+    if: always()
+    needs:
+    - x64-failed-build
+    - x64-failed-android
+    - x64-failed-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.x64-failed-release.outputs.released || 'nothing' }}
+        WANT: nothing
+      run: |-
+        echo "$NEEDS"
+        echo "Released: $GOT. Expected: $WANT."
+        [ "$GOT" = "$WANT" ]
+  x64-cancelled-build:
+    name: 'x64-cancelled: build ${{ matrix.os_name }} ${{ matrix.arch }}'
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.os == 'windows-11-arm' }}
+    timeout-minutes: ${{ matrix.job-limit || 360 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: macos-latest
+          os_name: macos
+          arch: arm64
+          ext: app.tar.gz
+          run: 'true'
+        - os: macos-latest
+          os_name: macos
+          arch: x86_64
+          ext: app.tar.gz
+          run: 'true'
+        - os: ubuntu-22.04
+          os_name: linux
+          arch: x86_64
+          ext: AppImage
+          run: 'true'
+        - os: windows-latest
+          os_name: windows
+          arch: x86_64
+          ext: msi
+          run: sleep 600
+          job-limit: 1
+        - os: windows-11-arm
+          os_name: windows
+          arch: arm64
+          ext: msi
+          run: 'true'
+    steps:
+    - name: Build
+      timeout-minutes: ${{ matrix.step-limit || 360 }}
+      run: ${{ matrix.run }}
+    - run: mkdir release; f=release/Aictionary-v3.6.1_${{ matrix.os_name }}_${{ matrix.arch }}.${{ matrix.ext }}; echo test > $f; echo test > $f.sig
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-cancelled_${{ matrix.os_name }}_${{ matrix.arch }}
+        path: release/*
+        retention-days: 1
+  x64-cancelled-android:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  x64-cancelled-release:
+    needs:
+    - x64-cancelled-build
+    - x64-cancelled-android
+    if: ${{ !cancelled() && needs.x64-cancelled-android.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.x64-cancelled-build.result) }}
+    runs-on: ubuntu-latest
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: ahpxex/Aictionary
+        ref: 5dcc813499e7ab217015483c7ab4cc4fba2e92e0
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: x64-cancelled_*
+        path: dist
+        merge-multiple: true
+    - name: The changed step that writes latest.json
+      env:
+        STEP_SHELL: bash
+      run: |-
+        git apply pw/patches/aictionary.patch
+        python3 pw/scripts/b6-p-step.py .github/workflows/tauri-release.yml release 'Generate updater manifest' env.RELEASE_TAG=v3.6.1 github.repository=ahpxex/Aictionary
+    - id: r
+      run: |-
+        ls dist; echo "Here the release would be published."
+        if grep -q windows-aarch64 dist/latest.json; then echo released=with-arm64; else echo released=without-arm64; fi >> "$GITHUB_OUTPUT"
+  x64-cancelled-check:
+    name: Check x64-cancelled
+    if: always()
+    needs:
+    - x64-cancelled-build
+    - x64-cancelled-android
+    - x64-cancelled-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.x64-cancelled-release.outputs.released || 'nothing' }}
+        WANT: nothing
+      run: |-
+        echo "$NEEDS"
+        echo "Released: $GOT. Expected: $WANT."
+        [ "$GOT" = "$WANT" ]

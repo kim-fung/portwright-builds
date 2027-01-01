@@ -1,0 +1,73 @@
+diff --git a/.github/workflows/tauri-release.yml b/.github/workflows/tauri-release.yml
+index c413c34..80c3067 100644
+--- a/.github/workflows/tauri-release.yml
++++ b/.github/workflows/tauri-release.yml
+@@ -20,6 +20,8 @@ jobs:
+   build:
+     name: Build ${{ matrix.os_name }} ${{ matrix.arch }}
+     runs-on: ${{ matrix.os }}
++    # The release goes out without Windows arm64 if only that build fails.
++    continue-on-error: ${{ matrix.os == 'windows-11-arm' }}
+     permissions:
+       contents: read
+     defaults:
+@@ -49,6 +51,11 @@ jobs:
+             arch: x86_64
+             build_args: ""
+             rust_target: ""
++          - os: windows-11-arm
++            os_name: windows
++            arch: arm64
++            build_args: ""
++            rust_target: ""
+ 
+     steps:
+       - name: Checkout
+@@ -120,6 +127,7 @@ jobs:
+           echo "APPLE_API_KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
+ 
+       - name: Build Tauri app
++        timeout-minutes: ${{ matrix.os == 'windows-11-arm' && 45 || 360 }}
+         env:
+           # Signs the updater artifacts (.app.tar.gz / .msi / .AppImage + .sig)
+           # so installed apps can verify what they download.
+@@ -354,6 +362,9 @@ jobs:
+   release:
+     name: Create GitHub Release
+     needs: [build, android]
++    # "cancelled" can also mean that only the optional Windows arm64 build was
++    # cancelled. The manifest step below stops if another build is missing.
++    if: ${{ !cancelled() && needs.android.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.build.result) }}
+     runs-on: ubuntu-latest
+     permissions:
+       contents: write
+@@ -389,11 +400,16 @@ jobs:
+               "darwin-x86_64": f"Aictionary-{tag}_macos_x86_64.app.tar.gz",
+               "linux-x86_64": f"Aictionary-{tag}_linux_x86_64.AppImage",
+               "windows-x86_64": f"Aictionary-{tag}_windows_x86_64.msi",
++              "windows-aarch64": f"Aictionary-{tag}_windows_arm64.msi",
+           }
++          optional = {"windows-aarch64"}
+ 
+           platforms = {}
+           for platform, name in artifacts.items():
+               if not (os.path.exists(f"dist/{name}") and os.path.exists(f"dist/{name}.sig")):
++                  if platform in optional:
++                      print(f"::warning::No updater artifact for {platform}: {name}(.sig)")
++                      continue
+                   raise SystemExit(f"Missing signed updater artifact for {platform}: {name}(.sig)")
+               with open(f"dist/{name}.sig") as f:
+                   platforms[platform] = {"signature": f.read(), "url": base + name}
+diff --git a/README.md b/README.md
+index 765b887..a2b568f 100644
+--- a/README.md
++++ b/README.md
+@@ -33,7 +33,7 @@
+ | 平台 | 安装包 | 说明 |
+ | :--- | :--- | :--- |
+ | **macOS** | `.dmg` | 打开后将 Aictionary 拖入 Applications |
+-| **Windows** | `.msi` / 便携版 `.zip` | 双击安装，或解压便携版直接运行 |
++| **Windows** | `.msi` / 便携版 `.zip` | 双击安装，或解压便携版直接运行；Arm 电脑请选择 `arm64`，其他电脑请选择 `x86_64` |
+ | **Linux** | `.AppImage` | `chmod +x` 赋予可执行权限后直接运行 |
+ | **Android** | `.apk` | 通用包，允许安装未知来源应用后直接安装 |
+ | **iOS** | [加入 TestFlight 测试](https://testflight.apple.com/join/qEzjS8bY) | 需要 iOS 16.4 或更高版本，安装 Apple TestFlight 后通过链接加入 |

@@ -1,0 +1,149 @@
+# Builds Lepton from a pinned commit with the change in patches/, with the steps of its release workflow, then installs it, signs in to a local server and saves a snippet. Publishes nothing.
+name: Lepton on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-lepton.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: hackjutsu/Lepton
+        ref: d1e6738e05684ef32fb6c1517a5ec0d7e09137bd
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/lepton.patch
+        git diff --stat
+    - uses: actions/setup-node@v5
+      with:
+        node-version-file: .nvmrc
+        cache: npm
+    - name: Install npm 11
+      run: npm install -g npm@11
+    - name: Install dependencies
+      run: npm ci
+    - name: Create a dummy OAuth account config
+      run: Copy-Item configs/accountDummy.js configs/account.js
+    - name: Unit tests
+      shell: bash
+      run: npx vitest run --exclude 'pw/**'
+    - name: Prepare package assets
+      run: npm run package:prepare
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - name: Build x64 and ia32 with the unchanged step
+      shell: bash
+      run: |-
+        python -m pip install -q pyyaml
+        python pw/scripts/b6-p-step.py .github/workflows/release.yml build-windows 'Build and publish Windows artifacts' \
+          needs.release-context.outputs.publish_policy=never needs.release-context.outputs.github_release_type=release secrets.GITHUB_TOKEN=
+        mkdir before; cp dist/latest.yml before/; (cd dist && sha256sum *.exe *.7z) > before/sums.txt
+    - name: Build Arm64 with the new step
+      shell: bash
+      run: |-
+        python pw/scripts/b6-p-step.py .github/workflows/release.yml build-windows 'Build and publish Windows arm64 artifacts' \
+          needs.release-context.outputs.publish_policy=never needs.release-context.outputs.github_release_type=release secrets.GITHUB_TOKEN=
+    - name: Compare the files and the update files
+      shell: bash
+      run: |-
+        ls -l dist/*.exe dist/*.7z dist/*.yml
+        cmp before/latest.yml dist/latest.yml
+        (cd dist && sha256sum -c ../before/sums.txt)
+        cat dist/latest.yml dist/latest-arm64.yml dist/win-unpacked/resources/app-update.yml dist/win-arm64-unpacked/resources/app-update.yml
+        cat > pick.cjs <<'EOF'
+        const fs = require('fs'), assert = require('assert'), yaml = require('js-yaml')
+        const { GitHubProvider } = require('electron-updater/out/providers/GitHubProvider')
+        const load = f => yaml.load(fs.readFileSync(f, 'utf8'))
+        const v = require('./package.json').version
+        for (const [dir, channel, files] of [
+          ['win-unpacked', 'latest', [`Lepton-${v}-win.exe`]], ['win-ia32-unpacked', 'latest', null], ['win-arm64-unpacked', 'latest-arm64', [`Lepton-${v}-win-arm64.exe`]]]) {
+          const provider = new GitHubProvider(load(`dist/${dir}/resources/app-update.yml`), { allowPrerelease: false, channel: null }, { platform: 'win32', executor: {}, isUseMultipleRangeRequest: true })
+          const names = load(`dist/${channel}.yml`).files.map(f => f.url)
+          console.log(dir, 'asks for', provider.channel + '.yml', names)
+          assert.equal(provider.channel, channel)
+          for (const n of files ?? []) assert(names.includes(n), n)
+          for (const n of names) assert.equal(n.includes('arm64'), channel === 'latest-arm64')
+        }
+        EOF
+        node pick.cjs
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect dist/win-arm64-unpacked
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: lepton-windows
+        path: |
+          dist/*.exe
+          dist/*.7z
+          dist/*.yml
+        if-no-files-found: error
+        retention-days: 5
+  start:
+    name: Install and use (${{ matrix.name }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { name: arm64, os: windows-11-arm, arch: arm64, file: Lepton-*-win-arm64.exe }
+        - { name: arm64 over the released x64 version, os: windows-11-arm, arch: arm64, file: Lepton-*-win-arm64.exe, over: true }
+        - { name: arm64 7z, os: windows-11-arm, arch: arm64, file: Lepton-*-win-arm64.7z }
+        - { name: x64, os: windows-latest, arch: x64, file: Lepton-*-win-x64.exe }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: lepton-windows
+        path: build
+    - uses: actions/setup-node@v6
+      with:
+        node-version: 24
+    - name: Settings for the local test server
+      run: |-
+        '{"enterprise":{"enable":true,"host":"http://localhost:3999","avatarUrl":""}}' | Set-Content "$HOME/.leptonrc"
+        if ('${{ matrix.file }}' -like '*.7z') { 7z x "-obuild/app" (Get-Item 'build/${{ matrix.file }}').FullName; if ($LASTEXITCODE) { exit 1 } }
+    - name: Install the released x64 version first
+      if: matrix.over
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        gh release download -R hackjutsu/Lepton -p 'Lepton-*-win-x64.exe' -D old
+        $f = (Get-Item old/*.exe).FullName; "Installing $f"
+        Start-Process $f /S -Wait
+        $app = Get-ChildItem "$env:LOCALAPPDATA\Programs", $env:ProgramFiles -Recurse -Filter Lepton.exe -ErrorAction Ignore
+        if (-not $app) { throw 'The x64 version was not installed' }
+        $app | ForEach-Object { "$($_.FullName) $($_.VersionInfo.ProductVersion) $($_.Length)" }
+    - uses: ./pw/start-test
+      with:
+        path: ${{ endsWith(matrix.file, '.7z') && 'build/app' || format('build/{0}', matrix.file) }}
+        main: Lepton.exe
+        expect: ${{ matrix.arch }}
+        seconds: '20'
+        arguments: --remote-debugging-port=9222
+        script: |-
+          node "$env:GITHUB_WORKSPACE\pw\scripts\b6-lepton.mjs"
+          if ($LASTEXITCODE) { throw 'The snippet test failed' }
+        artifact: lepton-start-${{ matrix.name }}

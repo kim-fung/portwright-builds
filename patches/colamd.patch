@@ -1,0 +1,52 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index b3c5339..c944348 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -64,6 +64,21 @@ jobs:
+           APPLE_APP_SPECIFIC_PASSWORD: ${{ matrix.sign && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+           APPLE_TEAM_ID: ${{ matrix.sign && secrets.APPLE_TEAM_ID || '' }}
+ 
++      # Built in its own folder, so a failed build leaves nothing behind for the
++      # upload, and with its own update file (latest-arm64.yml), so latest.yml
++      # stays x64 only. A failure here must not hold back the release.
++      - name: Build Windows arm64 distributables
++        if: matrix.platform == 'win'
++        continue-on-error: true
++        timeout-minutes: 15
++        shell: bash
++        run: |
++          npx electron-builder --win nsis zip --arm64 --publish never \
++            -c.directories.output=release-arm64 \
++            -c.nsis.artifactName='${productName}-Setup-${version}-arm64.${ext}' \
++            -c.publish.channel=latest-arm64
++          mv release-arm64/ColaMD-* release-arm64/latest-arm64.yml release/
++
+       - uses: actions/upload-artifact@v4
+         with:
+           name: dist-${{ matrix.platform }}
+diff --git a/README.md b/README.md
+index cf74661..be1159d 100644
+--- a/README.md
++++ b/README.md
+@@ -70,7 +70,7 @@ ColaMD does not ask you to change your habits. It works well alongside Obsidian,
+ | Platform | Format |
+ |----------|--------|
+ | macOS    | `.dmg` |
+-| Windows  | `.exe` |
++| Windows  | `.exe` (`-arm64.exe` for Arm PCs) |
+ | Linux    | `.AppImage` / `.deb` |
+ 
+ On macOS the community-maintained Homebrew cask follows each release: `brew install --cask colamd`.
+diff --git a/README_CN.md b/README_CN.md
+index 5dad23e..2741f93 100644
+--- a/README_CN.md
++++ b/README_CN.md
+@@ -94,7 +94,7 @@ ColaMD 不要求你改变现有习惯，也适合与 Obsidian、Typora、VS Code
+ | 平台      | 格式                   |
+ | ------- | -------------------- |
+ | macOS   | `.dmg`               |
+-| Windows | `.exe`               |
++| Windows | `.exe`（Arm 电脑选 `-arm64.exe`） |
+ | Linux   | `.AppImage` / `.deb` |
+ 
+ macOS 上也可以用社区维护的 Homebrew Cask，它跟着每次发布更新：`brew install --cask colamd`。

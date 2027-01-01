@@ -1,0 +1,137 @@
+# Builds LRCGET from a pinned commit with the change in patches/, with the steps of its publish workflow, then installs it, scans generated music and downloads lyrics from a local server. Publishes nothing.
+name: LRCGET on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-lrcget.yml
+permissions:
+  contents: read
+jobs:
+  music:
+    name: Generate test music
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+    - run: |-
+        sudo apt-get update -q; sudo apt-get install -y -q ffmpeg
+        mkdir b6music
+        for f in flac mp3 ogg opus m4a wav; do
+          ffmpeg -v error -f lavfi -i sine=frequency=440:duration=5 -ac 2 -metadata title="Tone $f" -metadata artist='Test Artist' -metadata album='Test Album' b6music/tone.$f
+        done
+        ls -l b6music
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: music
+        path: b6music
+        retention-days: 1
+  build:
+    name: Build (${{ matrix.arch }})
+    needs: music
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { os: windows-11-arm, arch: arm64 }
+        - { os: windows-latest, arch: x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: tranxuanthang/lrcget
+        ref: 58eba220a4fe0d288c09dd98978bffea25ee5a73
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/lrcget.patch
+        git diff --stat
+    - uses: actions/setup-node@v4
+      with:
+        node-version: lts/*
+    - uses: dtolnay/rust-toolchain@stable
+    - run: npm ci
+    - name: Build with the command of tauri-action
+      run: npm run tauri build
+    - name: Rust tests
+      run: cargo test --release --manifest-path src-tauri/Cargo.toml
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - name: Inspect
+      run: |-
+        Get-ChildItem src-tauri/target/release/bundle -Recurse -File | ForEach-Object { "$($_.FullName) $($_.Length)" }
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        Get-ChildItem src-tauri/target/release/bundle/*/* -Include *.msi, *.exe | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: lrcget-${{ matrix.arch }}
+        path: |
+          src-tauri/target/release/bundle/msi/*.msi
+          src-tauri/target/release/bundle/nsis/*.exe
+        if-no-files-found: error
+        retention-days: 5
+  start:
+    name: Install and use (${{ matrix.name }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { name: arm64 setup, os: windows-11-arm, arch: arm64, file: nsis/*_arm64-setup.exe }
+        - { name: arm64 MSI, os: windows-11-arm, arch: arm64, file: msi/*_arm64_en-US.msi }
+        - { name: arm64 setup over the released x64 setup, os: windows-11-arm, arch: arm64, file: nsis/*_arm64-setup.exe, over: '*_x64-setup.exe' }
+        - { name: arm64 MSI over the released x64 MSI, os: windows-11-arm, arch: arm64, file: msi/*_arm64_en-US.msi, over: '*_x64_en-US.msi' }
+        - { name: x64 setup, os: windows-latest, arch: x64, file: nsis/*_x64-setup.exe }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --remote-debugging-port=9222 --remote-allow-origins=*
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: lrcget-${{ matrix.arch }}
+        path: build
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: music
+        path: b6music
+    - uses: actions/setup-node@v6
+      with:
+        node-version: 24
+    - name: Debugging port for the test
+      run: |-
+        $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+        New-Item $key -Force | Out-Null; Set-ItemProperty $key '*' $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+    - name: Install the released x64 version first
+      if: matrix.over
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        gh release download -R tranxuanthang/lrcget -p '${{ matrix.over }}' -D old
+        $f = (Get-Item old/*).FullName; "Installing $f"
+        if ($f -like '*.msi') { Start-Process msiexec "/i `"$f`" /qn" -Wait } else { Start-Process $f /S -Wait }
+        $app = Get-ChildItem $env:LOCALAPPDATA, $env:ProgramFiles -Recurse -Filter LRCGET.exe -ErrorAction Ignore
+        if (-not $app) { throw 'The x64 version was not installed' }
+        $app | ForEach-Object { "$($_.FullName) $($_.VersionInfo.ProductVersion) $($_.Length)" }
+    - uses: ./pw/start-test
+      with:
+        path: build/${{ matrix.file }}
+        main: LRCGET.exe
+        expect: ${{ matrix.arch }}
+        seconds: '20'
+        script: |-
+          node "$env:GITHUB_WORKSPACE\pw\scripts\b6-lrcget.mjs" "$env:GITHUB_WORKSPACE\b6music"
+          if ($LASTEXITCODE) { throw 'The lyrics test failed' }
+        artifact: lrcget-start-${{ matrix.name }}

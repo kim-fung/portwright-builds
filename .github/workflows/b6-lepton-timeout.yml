@@ -1,0 +1,288 @@
+# Checks that the Windows job of the changed release workflow of Lepton still passes, so the later job for the release notes runs, when the new Arm64 step reaches its limit, fails or works, and that it fails when the x64 build fails. Runs the real new step with a stand-in for electron-builder and a limit of 1 minute. Some steps fail on purpose; only the Check jobs must pass. Publishes nothing.
+name: Lepton on Windows Arm64, release conditions
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-lepton-timeout.yml
+permissions:
+  contents: read
+jobs:
+  arm-step-limit-windows:
+    name: 'arm-step-limit: Windows build'
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: hackjutsu/Lepton
+        ref: d1e6738e05684ef32fb6c1517a5ec0d7e09137bd
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Prepare
+      run: |-
+        git apply pw/patches/lepton.patch
+        mkdir -p node_modules/electron-builder
+        cat > node_modules/electron-builder/cli.js <<EOF
+        const { execSync } = require("child_process")
+        console.log(process.argv.slice(2), process.env.LEPTON_UPDATE_CHANNEL)
+        execSync("sleep 600", { shell: "/bin/bash", stdio: "inherit" })
+        for (const f of ["Lepton-1-win-arm64.exe", "latest-arm64.yml"]) require("fs").writeFileSync("dist/" + f, "arm64")
+        EOF
+    - name: x64 build
+      run: mkdir -p dist; echo x64 > dist/latest.yml; echo x64 > dist/App-x64.exe
+    - name: The new step, with a stand-in for electron-builder
+      continue-on-error: true
+      timeout-minutes: 1
+      run: python3 pw/scripts/b6-p-step.py .github/workflows/release.yml build-windows 'Build and publish Windows arm64 artifacts' needs.release-context.outputs.publish_policy=never needs.release-context.outputs.github_release_type=release secrets.GITHUB_TOKEN=
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-step-limit
+        path: |-
+          dist/*.exe
+          dist/*.zip
+          dist/*.yml
+          dist/*.blockmap
+        retention-days: 1
+  arm-step-limit-release:
+    needs: arm-step-limit-windows
+    runs-on: ubuntu-24.04
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: arm-step-limit
+        path: dist
+    - id: r
+      run: |-
+        ls dist; grep -qx x64 dist/latest.yml
+        if ls dist/*arm64* > /dev/null 2>&1; then echo released=with-arm64; else echo released=without-arm64; fi >> "$GITHUB_OUTPUT"
+  arm-step-limit-check:
+    name: Check arm-step-limit
+    if: always()
+    needs:
+    - arm-step-limit-windows
+    - arm-step-limit-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.arm-step-limit-release.outputs.released || 'nothing' }}
+        WANT: without-arm64
+      run: |-
+        echo "$NEEDS"
+        echo "Released: $GOT. Expected: $WANT."
+        [ "$GOT" = "$WANT" ]
+  arm-failed-windows:
+    name: 'arm-failed: Windows build'
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: hackjutsu/Lepton
+        ref: d1e6738e05684ef32fb6c1517a5ec0d7e09137bd
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Prepare
+      run: |-
+        git apply pw/patches/lepton.patch
+        mkdir -p node_modules/electron-builder
+        cat > node_modules/electron-builder/cli.js <<EOF
+        const { execSync } = require("child_process")
+        console.log(process.argv.slice(2), process.env.LEPTON_UPDATE_CHANNEL)
+        execSync("exit 1", { shell: "/bin/bash", stdio: "inherit" })
+        for (const f of ["Lepton-1-win-arm64.exe", "latest-arm64.yml"]) require("fs").writeFileSync("dist/" + f, "arm64")
+        EOF
+    - name: x64 build
+      run: mkdir -p dist; echo x64 > dist/latest.yml; echo x64 > dist/App-x64.exe
+    - name: The new step, with a stand-in for electron-builder
+      continue-on-error: true
+      timeout-minutes: 1
+      run: python3 pw/scripts/b6-p-step.py .github/workflows/release.yml build-windows 'Build and publish Windows arm64 artifacts' needs.release-context.outputs.publish_policy=never needs.release-context.outputs.github_release_type=release secrets.GITHUB_TOKEN=
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm-failed
+        path: |-
+          dist/*.exe
+          dist/*.zip
+          dist/*.yml
+          dist/*.blockmap
+        retention-days: 1
+  arm-failed-release:
+    needs: arm-failed-windows
+    runs-on: ubuntu-24.04
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: arm-failed
+        path: dist
+    - id: r
+      run: |-
+        ls dist; grep -qx x64 dist/latest.yml
+        if ls dist/*arm64* > /dev/null 2>&1; then echo released=with-arm64; else echo released=without-arm64; fi >> "$GITHUB_OUTPUT"
+  arm-failed-check:
+    name: Check arm-failed
+    if: always()
+    needs:
+    - arm-failed-windows
+    - arm-failed-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.arm-failed-release.outputs.released || 'nothing' }}
+        WANT: without-arm64
+      run: |-
+        echo "$NEEDS"
+        echo "Released: $GOT. Expected: $WANT."
+        [ "$GOT" = "$WANT" ]
+  all-good-windows:
+    name: 'all-good: Windows build'
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: hackjutsu/Lepton
+        ref: d1e6738e05684ef32fb6c1517a5ec0d7e09137bd
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Prepare
+      run: |-
+        git apply pw/patches/lepton.patch
+        mkdir -p node_modules/electron-builder
+        cat > node_modules/electron-builder/cli.js <<EOF
+        const { execSync } = require("child_process")
+        console.log(process.argv.slice(2), process.env.LEPTON_UPDATE_CHANNEL)
+        execSync("exit 0", { shell: "/bin/bash", stdio: "inherit" })
+        for (const f of ["Lepton-1-win-arm64.exe", "latest-arm64.yml"]) require("fs").writeFileSync("dist/" + f, "arm64")
+        EOF
+    - name: x64 build
+      run: mkdir -p dist; echo x64 > dist/latest.yml; echo x64 > dist/App-x64.exe
+    - name: The new step, with a stand-in for electron-builder
+      continue-on-error: true
+      timeout-minutes: 1
+      run: python3 pw/scripts/b6-p-step.py .github/workflows/release.yml build-windows 'Build and publish Windows arm64 artifacts' needs.release-context.outputs.publish_policy=never needs.release-context.outputs.github_release_type=release secrets.GITHUB_TOKEN=
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: all-good
+        path: |-
+          dist/*.exe
+          dist/*.zip
+          dist/*.yml
+          dist/*.blockmap
+        retention-days: 1
+  all-good-release:
+    needs: all-good-windows
+    runs-on: ubuntu-24.04
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: all-good
+        path: dist
+    - id: r
+      run: |-
+        ls dist; grep -qx x64 dist/latest.yml
+        if ls dist/*arm64* > /dev/null 2>&1; then echo released=with-arm64; else echo released=without-arm64; fi >> "$GITHUB_OUTPUT"
+  all-good-check:
+    name: Check all-good
+    if: always()
+    needs:
+    - all-good-windows
+    - all-good-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.all-good-release.outputs.released || 'nothing' }}
+        WANT: with-arm64
+      run: |-
+        echo "$NEEDS"
+        echo "Released: $GOT. Expected: $WANT."
+        [ "$GOT" = "$WANT" ]
+  x64-failed-windows:
+    name: 'x64-failed: Windows build'
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: hackjutsu/Lepton
+        ref: d1e6738e05684ef32fb6c1517a5ec0d7e09137bd
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Prepare
+      run: |-
+        git apply pw/patches/lepton.patch
+        mkdir -p node_modules/electron-builder
+        cat > node_modules/electron-builder/cli.js <<EOF
+        const { execSync } = require("child_process")
+        console.log(process.argv.slice(2), process.env.LEPTON_UPDATE_CHANNEL)
+        execSync("exit 0", { shell: "/bin/bash", stdio: "inherit" })
+        for (const f of ["Lepton-1-win-arm64.exe", "latest-arm64.yml"]) require("fs").writeFileSync("dist/" + f, "arm64")
+        EOF
+    - name: x64 build
+      run: |-
+        mkdir -p dist; echo x64 > dist/latest.yml; echo x64 > dist/App-x64.exe
+        exit 1
+    - name: The new step, with a stand-in for electron-builder
+      continue-on-error: true
+      timeout-minutes: 1
+      run: python3 pw/scripts/b6-p-step.py .github/workflows/release.yml build-windows 'Build and publish Windows arm64 artifacts' needs.release-context.outputs.publish_policy=never needs.release-context.outputs.github_release_type=release secrets.GITHUB_TOKEN=
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-failed
+        path: |-
+          dist/*.exe
+          dist/*.zip
+          dist/*.yml
+          dist/*.blockmap
+        retention-days: 1
+  x64-failed-release:
+    needs: x64-failed-windows
+    runs-on: ubuntu-24.04
+    outputs:
+      released: ${{ steps.r.outputs.released }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: x64-failed
+        path: dist
+    - id: r
+      run: |-
+        ls dist; grep -qx x64 dist/latest.yml
+        if ls dist/*arm64* > /dev/null 2>&1; then echo released=with-arm64; else echo released=without-arm64; fi >> "$GITHUB_OUTPUT"
+  x64-failed-check:
+    name: Check x64-failed
+    if: always()
+    needs:
+    - x64-failed-windows
+    - x64-failed-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        GOT: ${{ needs.x64-failed-release.outputs.released || 'nothing' }}
+        WANT: nothing
+      run: |-
+        echo "$NEEDS"
+        echo "Released: $GOT. Expected: $WANT."
+        [ "$GOT" = "$WANT" ]

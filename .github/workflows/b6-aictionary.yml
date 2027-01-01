@@ -1,0 +1,161 @@
+# Builds Aictionary from a pinned commit with the change in patches/, with the steps of its release workflow, then installs it and looks up words. Publishes nothing.
+name: Aictionary on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-aictionary.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build windows ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { os: windows-11-arm, arch: arm64 }
+        - { os: windows-latest, arch: x86_64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      RELEASE_TAG: v3.6.1
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: ahpxex/Aictionary
+        ref: 5dcc813499e7ab217015483c7ab4cc4fba2e92e0
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      run: |-
+        git apply --verbose pw/patches/aictionary.patch
+        git diff --stat
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: latest
+    - uses: dtolnay/rust-toolchain@stable
+    - name: Install Windows dependencies (WiX + NSIS)
+      if: matrix.os == 'windows-latest'
+      run: choco install wixtoolset nsis --no-progress -y
+    - run: bun install --frozen-lockfile
+    - name: Build Tauri app, signed with a throwaway key
+      run: |-
+        bun tauri signer generate --ci -p '' -w "$RUNNER_TEMP/test.key" > /dev/null
+        export TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/test.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=''
+        bun tauri build
+        ls -lR src-tauri/target/release/bundle
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - name: The step that renames the files
+      run: |-
+        python -m pip install -q pyyaml "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python pw/scripts/b6-p-step.py .github/workflows/tauri-release.yml build 'Collect and rename artifact' matrix.rust_target= matrix.os_name=windows matrix.arch=${{ matrix.arch }}
+        ls -l release
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        Get-ChildItem release/*.msi, release/*.zip | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: aictionary-${{ matrix.arch }}
+        path: release/*
+        if-no-files-found: error
+        retention-days: 5
+  manifest:
+    name: Write latest.json, with and without Arm64
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TAG: v3.6.1
+      RELEASE_TAG: v3.6.1
+      STEP_SHELL: bash
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: ahpxex/Aictionary
+        ref: 5dcc813499e7ab217015483c7ab4cc4fba2e92e0
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: aictionary-*
+        path: files
+        merge-multiple: true
+    - name: Run the changed step
+      run: |-
+        git apply pw/patches/aictionary.patch
+        for f in macos_arm64.app.tar.gz macos_x86_64.app.tar.gz linux_x86_64.AppImage; do echo test > files/Aictionary-v3.6.1_$f; echo test > files/Aictionary-v3.6.1_$f.sig; done
+        step() { python3 pw/scripts/b6-p-step.py .github/workflows/tauri-release.yml release 'Generate updater manifest' env.RELEASE_TAG=v3.6.1 github.repository=ahpxex/Aictionary; }
+        cp -r files dist; step
+        [ "$(jq -r '.platforms."windows-aarch64".url' dist/latest.json)" = https://github.com/ahpxex/Aictionary/releases/download/v3.6.1/Aictionary-v3.6.1_windows_arm64.msi ]
+        [ "$(jq -r '.platforms."windows-x86_64".url' dist/latest.json)" = https://github.com/ahpxex/Aictionary/releases/download/v3.6.1/Aictionary-v3.6.1_windows_x86_64.msi ]
+        rm -r dist; cp -r files dist; rm dist/*windows_arm64*; step
+        [ "$(jq -r '.platforms | keys | join(" ")' dist/latest.json)" = 'darwin-aarch64 darwin-x86_64 linux-x86_64 windows-x86_64' ]
+        rm -r dist; cp -r files dist; rm dist/*windows_x86_64*
+        if step; then echo 'A release without x64 was accepted'; exit 1; fi
+        echo 'OK: Arm64 may be missing, x64 may not.'
+  start:
+    name: Install and use (${{ matrix.name }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { name: arm64 MSI, os: windows-11-arm, arch: arm64, files: arm64, file: '*_windows_arm64.msi' }
+        - { name: arm64 portable, os: windows-11-arm, arch: arm64, files: arm64, file: '*_windows_arm64_portable.zip' }
+        - { name: arm64 MSI over the released x64 MSI, os: windows-11-arm, arch: arm64, files: arm64, file: '*_windows_arm64.msi', over: true }
+        - { name: x64 MSI, os: windows-latest, arch: x64, files: x86_64, file: '*_windows_x86_64.msi' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --remote-debugging-port=9222 --remote-allow-origins=*
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: aictionary-${{ matrix.files }}
+        path: build
+    - uses: actions/setup-node@v6
+      with:
+        node-version: 24
+    - name: Debugging port for the test
+      run: |-
+        $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+        New-Item $key -Force | Out-Null; Set-ItemProperty $key '*' $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+    - name: Install the released x64 version first
+      if: matrix.over
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        gh release download v3.6.0 -R ahpxex/Aictionary -p '*_windows_x86_64.msi' -D old
+        $f = (Get-Item old/*.msi).FullName; "Installing $f"
+        Start-Process msiexec "/i `"$f`" /qn" -Wait
+        $app = Get-ChildItem $env:LOCALAPPDATA, $env:ProgramFiles -Recurse -Filter aictionary*.exe -ErrorAction Ignore
+        if (-not $app) { throw 'The x64 version was not installed' }
+        $app | ForEach-Object { "$($_.FullName) $($_.VersionInfo.ProductVersion) $($_.Length)" }
+    - uses: ./pw/start-test
+      with:
+        path: build/${{ matrix.file }}
+        expect: ${{ matrix.arch }}
+        seconds: '20'
+        script: |-
+          node "$env:GITHUB_WORKSPACE\pw\scripts\b6-aictionary.mjs"
+          if ($LASTEXITCODE) { throw 'The dictionary test failed' }
+        artifact: aictionary-start-${{ matrix.name }}
