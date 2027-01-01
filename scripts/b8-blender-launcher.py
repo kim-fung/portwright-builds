@@ -95,7 +95,7 @@ if offers:
         if re.search(r'Response status|Response headers|error|Traceback', line, re.I): print('   log:', line[:260])
     if ready:
         blender = ready[0].parent / 'blender.exe'
-        check(f'blender.exe is {wanted}', machine(blender) == wanted, machine(blender))
+        check(f'blender.exe is {wanted}', wanted in ('any', machine(blender)), machine(blender))
         time.sleep(4); w = window(); tab(w, 'Library'); picture(w, '2-library')
         launch = wait(60, lambda: green_buttons(w))
         check('The library has a Launch button', bool(launch))

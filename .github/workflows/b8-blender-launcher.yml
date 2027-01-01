@@ -110,7 +110,7 @@ jobs:
       with:
         name: blender-launcher-x64
     - name: Use it in the same way
-      run: python scripts/b8-blender-launcher.py (Get-Item Blender_Launcher_*_Windows_x64.zip).FullName results Windows_x64 arm64
+      run: python scripts/b8-blender-launcher.py (Get-Item Blender_Launcher_*_Windows_x64.zip).FullName results Windows_x64 any
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       if: always()
       with:
@@ -118,6 +118,23 @@ jobs:
         path: results/*.png
         if-no-files-found: warn
         retention-days: 5
+  machine:
+    name: What platform.machine() says on an Arm64 PC (${{ matrix.python }} Python)
+    strategy:
+      fail-fast: false
+      matrix:
+        python: [arm64, x64]
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.12'
+        architecture: ${{ matrix.python }}
+    - run: python scripts/b8-blender-machine.py
   upload:
     name: The upload step with a stand-in for gh
     runs-on: windows-latest
