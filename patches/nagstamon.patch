@@ -1,8 +1,8 @@
 diff --git a/.github/workflows/build-release-latest.yml b/.github/workflows/build-release-latest.yml
-index cd0a0d2..5969ef6 100644
+index cd0a0d2..3632193 100644
 --- a/.github/workflows/build-release-latest.yml
 +++ b/.github/workflows/build-release-latest.yml
-@@ -289,6 +289,32 @@ jobs:
+@@ -289,6 +289,33 @@ jobs:
            if-no-files-found: error
            name: ${{ github.job }}
  
@@ -11,6 +11,7 @@ index cd0a0d2..5969ef6 100644
 +    needs: test
 +    # the release goes on without the Arm64 files if this job fails
 +    continue-on-error: true
++    timeout-minutes: 60
 +    steps:
 +      - uses: actions/checkout@v7
 +      - uses: actions/setup-python@v7
@@ -35,7 +36,7 @@ index cd0a0d2..5969ef6 100644
    # borrowed from dhcpy6d
    repo-debian:
      runs-on: ubuntu-latest
-@@ -435,7 +461,18 @@ jobs:
+@@ -435,7 +462,18 @@ jobs:
  
    github-release:
      runs-on: ubuntu-latest
@@ -55,7 +56,7 @@ index cd0a0d2..5969ef6 100644
      outputs:
        md5sums: ${{ steps.md5sums-step.outputs.MD5SUMS }}
        sha256sums: ${{ steps.sha256sums-step.outputs.SHA256SUMS }}
-@@ -508,6 +545,7 @@ jobs:
+@@ -508,6 +546,7 @@ jobs:
    github-release-codesigning:
      runs-on: ubuntu-latest
      needs: [github-release, windows-64-codesigning]
@@ -64,10 +65,10 @@ index cd0a0d2..5969ef6 100644
        - uses: actions/download-artifact@v8
          with:
 diff --git a/.github/workflows/build-release-stable.yml b/.github/workflows/build-release-stable.yml
-index c3a49ce..58c63c5 100644
+index c3a49ce..fb236fa 100644
 --- a/.github/workflows/build-release-stable.yml
 +++ b/.github/workflows/build-release-stable.yml
-@@ -288,6 +288,33 @@ jobs:
+@@ -288,6 +288,34 @@ jobs:
            if-no-files-found: error
            name: ${{ github.job }}
  
@@ -76,6 +77,7 @@ index c3a49ce..58c63c5 100644
 +    needs: test
 +    # the release goes on without the Arm64 files if this job fails
 +    continue-on-error: true
++    timeout-minutes: 60
 +    steps:
 +      - uses: actions/checkout@v6
 +      - uses: actions/setup-python@v6
@@ -101,7 +103,7 @@ index c3a49ce..58c63c5 100644
    # borrowed from dhcpy6d
    repo-debian:
      runs-on: ubuntu-latest
-@@ -439,7 +466,9 @@ jobs:
+@@ -439,7 +467,9 @@ jobs:
  
    github-release:
      runs-on: ubuntu-latest
