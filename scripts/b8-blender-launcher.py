@@ -21,7 +21,7 @@ def machine(file):
     data = open(file, 'rb').read(4096); pe = struct.unpack_from('<I', data, 60)[0]
     return {0x8664: 'x64', 0xAA64: 'arm64'}[struct.unpack_from('<H', data, pe + 4)[0]]
 
-def clear(): subprocess.run(['powershell', '-Command', 'Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost*, wsl, WindowsTerminal -ErrorAction Ignore | Stop-Process -Force'], capture_output=True)  # windows of a new machine that cover the screen
+def clear(): subprocess.run(['powershell', '-Command', 'Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost*, wsl -ErrorAction Ignore | Stop-Process -Force'], capture_output=True)  # windows of a new machine that cover the screen
 def log(): return log_file.read_text('utf-8', 'replace') if log_file.exists() else ''
 def stop(): subprocess.run('taskkill /f /im "Blender Launcher.exe" & taskkill /f /im "Blender Launcher Updater.exe" & taskkill /f /im blender.exe', shell=True, capture_output=True)
 def wait(seconds, test):
