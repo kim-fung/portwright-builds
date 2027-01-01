@@ -32,11 +32,30 @@ jobs:
     - uses: taiki-e/install-action@27118d232013f3d985a08697bca275c0b1447a4e
     - name: Prepare
       run: python tools/scripts/b6-steps.py .github/workflows/release.yml build-app platform windows "Install dependencies (Windows)" "Install Rust toolchain" "Install cargo-packager"
+    # The build of rnnoise2-sys downloads a file from media.xiph.org, which times out now and then. Then the same step runs again.
     - name: Build and package x64 and x86
-      run: python tools/scripts/b6-steps.py .github/workflows/release.yml build-app platform windows "Package (Windows)"
+      shell: pwsh
+      run: |-
+        foreach ($try in 1..5) {
+          python tools/scripts/b6-steps.py .github/workflows/release.yml build-app platform windows "Package (Windows)"
+          $missing = @('x86_64', 'i686' | Where-Object { -not (Test-Path "RustApp/target/$_-pc-windows-msvc/release/*setup.exe") })
+          if (-not $missing) { exit 0 }
+          Write-Host "Try ${try}: no installer for $($missing -join ', ')"
+          Start-Sleep 60
+        }
+        exit 1
     - name: Build and package Arm64
       timeout-minutes: 60
-      run: python tools/scripts/b6-steps.py .github/workflows/release.yml build-app platform windows "Package (Windows ARM64)"
+      shell: pwsh
+      run: |-
+        foreach ($try in 1..5) {
+          python tools/scripts/b6-steps.py .github/workflows/release.yml build-app platform windows "Package (Windows ARM64)"
+          $missing = @('aarch64' | Where-Object { -not (Test-Path "RustApp/target/$_-pc-windows-msvc/release/*setup.exe") })
+          if (-not $missing) { exit 0 }
+          Write-Host "Try ${try}: no installer for $($missing -join ', ')"
+          Start-Sleep 60
+        }
+        exit 1
     - name: Look at the files
       shell: pwsh
       run: |-
