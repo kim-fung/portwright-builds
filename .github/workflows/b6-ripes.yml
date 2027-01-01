@@ -130,7 +130,7 @@ jobs:
           foreach ($model in 'ISS', 'SS', '5MC_1M', '5S', '6S_DUAL') {
             $name = "$(Split-Path $p[0] -Leaf)-$model"
             $arguments = '--mode', 'cli', '--src', $p[0], '-t', $p[1], '--proc', "RV$($p[2])_$model", '--isaexts', 'M', '--timeout', '60000',
-              '--cycles', '--iret', '--cpi', '--regs', '--cache-preset', '32-entry 4-word 2-way set associative', '--cache', '--json', '--output', "reports/$name.json"
+              '--cycles', '--iret', '--cpi', '--regs', '--cache-preset', '32-entry 4-word 2-way set associative', '--json', '--output', "reports/$name.json"
             $quoted = $arguments | ForEach-Object { if ($_ -match ' ') { "`"$_`"" } else { $_ } }
             $run = Start-Process unpacked/Ripes.exe -ArgumentList $quoted -PassThru -RedirectStandardOutput "reports/$name.txt" -RedirectStandardError "reports/$name.err"
             if (!$run.WaitForExit(120000)) { $run.Kill(); "$name hangs"; continue }
@@ -156,9 +156,10 @@ jobs:
       shell: bash
       working-directory: build-tests
       run: |
-        set -o pipefail
-        bash ../.github/workflows/scripts/run_tests.sh 2>&1 | tee tests.log | grep -E "Running|tst_|^Totals|^FAIL|Config"
-        test "$(grep -c '^Totals' tests.log)" -ge 6
+        # The script of the project, with the results in files: the programs show nothing in a pipe
+        bash ../.github/workflows/scripts/run_tests.sh
+        for t in test/tst_*.exe; do $t -o "$t.txt,txt"; grep -hE "^(FAIL|Totals)" "$t.txt" | sed "s|^|$(basename $t): |"; done
+        test "$(cat test/*.txt | grep -c '^Totals.* 0 failed')" -eq 6
   compare:
     name: Compare Arm64 with x64
     needs: build
