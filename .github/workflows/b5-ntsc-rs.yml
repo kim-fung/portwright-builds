@@ -215,27 +215,79 @@ jobs:
     env:
       ARCH: x64
     steps: *use
-  compare:
+  # Both machines read the same H.264 file, the one made on x64. This shows if reading it or the effect makes a difference.
+  same-video-arm64:
     needs: [use-arm64, use-x64]
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      ARCH: arm64
+    steps: &same
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: ntsc-rs-windows-standalone-${{ env.ARCH }}
+        path: app
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: ntsc-rs-output-x64
+        path: x64
+    - name: Read the same video
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        New-Item -ItemType Directory same | Out-Null
+        & app/bin/ntsc-rs-cli.exe -i x64/h264.mp4 -o same/same-video.png -c png --single-frame-time 00:01.00
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ntsc-rs-same-${{ env.ARCH }}
+        path: same
+        retention-days: 5
+        if-no-files-found: error
+  same-video-x64:
+    needs: [use-arm64, use-x64]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      ARCH: x64
+    steps: *same
+  compare:
+    needs: [same-video-arm64, same-video-x64]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         pattern: ntsc-rs-output-*
-    - name: Compare the pictures of both builds
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        pattern: ntsc-rs-same-*
+    - name: Compare the results of both builds
       run: |-
+        sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
         python3 -m pip install -q pillow
         python3 - <<'EOF'
+        import subprocess
         from PIL import Image, ImageChops, ImageStat
-        for name in 'picture', 'from-video':
-            a, b = (Image.open(f'ntsc-rs-output-{x}/{name}.png').convert('RGB') for x in ('arm64', 'x64'))
+        for file, folder in ('picture.png', 'output'), ('from-video.png', 'output'), ('same-video.png', 'same'):
+            a, b = (Image.open(f'ntsc-rs-{folder}-{x}/{file}').convert('RGB') for x in ('arm64', 'x64'))
             d = ImageChops.difference(a, b)
             mean = sum(ImageStat.Stat(d).mean) / 3
-            print(name, 'mean difference', round(mean, 4), 'largest', max(e[1] for e in d.getextrema()))
+            print(file, 'mean difference', round(mean, 4), 'largest', max(e[1] for e in d.getextrema()))
             assert mean < 1
+        # The same decoder reads the videos of both builds here, so only what was written can differ.
+        for file in 'ffv1.mkv', 'h264.mp4':
+            frames = []
+            for x in 'arm64', 'x64':
+                out = subprocess.run(['ffmpeg', '-v', 'error', '-i', f'ntsc-rs-output-{x}/{file}', '-map', '0:v', '-f', 'framemd5', '-'], capture_output=True, text=True, check=True).stdout
+                frames.append([l.split(',')[-1].strip() for l in out.splitlines() if not l.startswith('#')])
+            same = sum(p == q for p, q in zip(*frames))
+            print(file, 'frames', len(frames[0]), len(frames[1]), 'identical', same)
         EOF
   actionlint:
     runs-on: ubuntu-latest
