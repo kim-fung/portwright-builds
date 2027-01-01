@@ -1,121 +1,484 @@
-# Checks with cheap jobs what Prowl's changed release workflow does when one of its builds fails or is cancelled. Jobs fail on purpose; only the Check jobs must pass. Publishes nothing.
+# Checks the release conditions in the change for Prowl, with its real lines, smaller limits and cheap jobs. Jobs fail or are cancelled on purpose; only the Check jobs must pass. Publishes nothing.
 name: Prowl release job, stand-in
 'on':
   workflow_dispatch: null
-  push:
-    paths:
-    - .github/workflows/b7-prowl-timeout.yml
 permissions:
   contents: read
 jobs:
-  fine-build:
-    name: fine, ${{ matrix.runtime }}
+  all-fine-build:
+    name: all-fine, ${{ matrix.runtime }}
     runs-on: ubuntu-latest
     continue-on-error: ${{ matrix.runtime == 'win-arm64' }}
+    timeout-minutes: ${{ matrix.runtime == 'win-arm64' && 2 || 10 }}
     strategy:
       fail-fast: false
       matrix:
-        runtime: [win-x64, win-arm64, linux-x64]
-        include:
-        - { runtime: win-x64, run: exit 0 }
-        - { runtime: win-arm64, run: exit 0 }
-        - { runtime: linux-x64, run: exit 0 }
+        runtime:
+        - win-x64
+        - win-arm64
+        - linux-x64
+        - linux-arm64
+        - osx-x64
+        - osx-arm64
     steps:
-    - run: ${{ matrix.run }}
-    - run: echo ${{ matrix.runtime }} > Prowl-${{ matrix.runtime }}.zip
+    - name: Publish
+      timeout-minutes: ${{ matrix.runtime == 'win-arm64' && 1 || 9 }}
+      run: echo ok
+    - run: echo file > Prowl-${{ github.ref_name }}-${{ matrix.runtime }}.zip
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
-        name: fine-${{ matrix.runtime }}
-        path: Prowl-${{ matrix.runtime }}.zip
+        name: all-fine-${{ matrix.runtime }}
+        path: Prowl-${{ github.ref_name }}-${{ matrix.runtime }}.zip
         retention-days: 1
-  fine-release:
-    needs: fine-build
+  all-fine-release:
+    needs: all-fine-build
+    if: ${{ !cancelled() && contains(fromJSON('["success", "cancelled"]'), needs.all-fine-build.result) }}
     runs-on: ubuntu-latest
+    outputs:
+      files: ${{ steps.publish.outputs.files }}
     steps:
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
-        pattern: fine-*
+        pattern: all-fine-*
         path: ./artifacts
         merge-multiple: true
-    - run: ls artifacts
-  fine-check:
-    name: Check fine
-    needs: fine-release
+    - name: Check that no other platform is missing
+      run: |
+        for runtime in win-x64 linux-x64 linux-arm64 osx-x64 osx-arm64; do
+          test -f "./artifacts/Prowl-${{ github.ref_name }}-$runtime.zip"
+        done
+    - name: Create Release (only prints the files)
+      id: publish
+      run: ls artifacts; echo "files=$(ls artifacts | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+  all-fine-check:
+    name: Check all-fine
+    needs:
+    - all-fine-build
+    - all-fine-release
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
-    - run: test '${{ needs.fine-release.result }}' = 'success'
+    - run: |
+        echo 'build: ${{ needs.all-fine-build.result }}, release: ${{ needs.all-fine-release.result }}'
+        echo '${{ needs.all-fine-release.outputs.files }}'
+        test '${{ needs.all-fine-release.result }}' = success
+        test "$(echo '${{ needs.all-fine-release.outputs.files }}' | wc -w)" = 6
+        test "$(echo '${{ needs.all-fine-release.outputs.files }}' | grep -c win-arm64 || true)" = 1
+  arm64-step-limit-build:
+    name: arm64-step-limit, ${{ matrix.runtime }}
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.runtime == 'win-arm64' }}
+    timeout-minutes: ${{ matrix.runtime == 'win-arm64' && 2 || 10 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime:
+        - win-x64
+        - win-arm64
+        - linux-x64
+        - linux-arm64
+        - osx-x64
+        - osx-arm64
+    steps:
+    - name: Publish
+      timeout-minutes: ${{ matrix.runtime == 'win-arm64' && 1 || 9 }}
+      run: if [ '${{ matrix.runtime }}' = 'win-arm64' ]; then sleep 300; fi
+    - run: echo file > Prowl-${{ github.ref_name }}-${{ matrix.runtime }}.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm64-step-limit-${{ matrix.runtime }}
+        path: Prowl-${{ github.ref_name }}-${{ matrix.runtime }}.zip
+        retention-days: 1
+  arm64-step-limit-release:
+    needs: arm64-step-limit-build
+    if: ${{ !cancelled() && contains(fromJSON('["success", "cancelled"]'), needs.arm64-step-limit-build.result) }}
+    runs-on: ubuntu-latest
+    outputs:
+      files: ${{ steps.publish.outputs.files }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: arm64-step-limit-*
+        path: ./artifacts
+        merge-multiple: true
+    - name: Check that no other platform is missing
+      run: |
+        for runtime in win-x64 linux-x64 linux-arm64 osx-x64 osx-arm64; do
+          test -f "./artifacts/Prowl-${{ github.ref_name }}-$runtime.zip"
+        done
+    - name: Create Release (only prints the files)
+      id: publish
+      run: ls artifacts; echo "files=$(ls artifacts | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+  arm64-step-limit-check:
+    name: Check arm64-step-limit
+    needs:
+    - arm64-step-limit-build
+    - arm64-step-limit-release
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+    - run: |
+        echo 'build: ${{ needs.arm64-step-limit-build.result }}, release: ${{ needs.arm64-step-limit-release.result }}'
+        echo '${{ needs.arm64-step-limit-release.outputs.files }}'
+        test '${{ needs.arm64-step-limit-release.result }}' = success
+        test "$(echo '${{ needs.arm64-step-limit-release.outputs.files }}' | wc -w)" = 5
+        test "$(echo '${{ needs.arm64-step-limit-release.outputs.files }}' | grep -c win-arm64 || true)" = 0
+  arm64-cancelled-build:
+    name: arm64-cancelled, ${{ matrix.runtime }}
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.runtime == 'win-arm64' }}
+    timeout-minutes: ${{ matrix.runtime == 'win-arm64' && 2 || 10 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime:
+        - win-x64
+        - win-arm64
+        - linux-x64
+        - linux-arm64
+        - osx-x64
+        - osx-arm64
+    steps:
+    - name: Publish
+      timeout-minutes: ${{ matrix.runtime == 'win-arm64' && 1 || 9 }}
+      run: if [ '${{ matrix.runtime }}' = 'win-arm64' ]; then echo ok; fi
+    - name: Hang until the job limit
+      if: ${{ matrix.runtime == 'win-arm64' }}
+      run: sleep 600
+    - run: echo file > Prowl-${{ github.ref_name }}-${{ matrix.runtime }}.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: arm64-cancelled-${{ matrix.runtime }}
+        path: Prowl-${{ github.ref_name }}-${{ matrix.runtime }}.zip
+        retention-days: 1
+  arm64-cancelled-release:
+    needs: arm64-cancelled-build
+    if: ${{ !cancelled() && contains(fromJSON('["success", "cancelled"]'), needs.arm64-cancelled-build.result) }}
+    runs-on: ubuntu-latest
+    outputs:
+      files: ${{ steps.publish.outputs.files }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: arm64-cancelled-*
+        path: ./artifacts
+        merge-multiple: true
+    - name: Check that no other platform is missing
+      run: |
+        for runtime in win-x64 linux-x64 linux-arm64 osx-x64 osx-arm64; do
+          test -f "./artifacts/Prowl-${{ github.ref_name }}-$runtime.zip"
+        done
+    - name: Create Release (only prints the files)
+      id: publish
+      run: ls artifacts; echo "files=$(ls artifacts | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+  arm64-cancelled-check:
+    name: Check arm64-cancelled
+    needs:
+    - arm64-cancelled-build
+    - arm64-cancelled-release
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+    - run: |
+        echo 'build: ${{ needs.arm64-cancelled-build.result }}, release: ${{ needs.arm64-cancelled-release.result }}'
+        echo '${{ needs.arm64-cancelled-release.outputs.files }}'
+        test '${{ needs.arm64-cancelled-release.result }}' = success
+        test "$(echo '${{ needs.arm64-cancelled-release.outputs.files }}' | wc -w)" = 5
+        test "$(echo '${{ needs.arm64-cancelled-release.outputs.files }}' | grep -c win-arm64 || true)" = 0
   arm64-fails-build:
     name: arm64-fails, ${{ matrix.runtime }}
     runs-on: ubuntu-latest
     continue-on-error: ${{ matrix.runtime == 'win-arm64' }}
+    timeout-minutes: ${{ matrix.runtime == 'win-arm64' && 2 || 10 }}
     strategy:
       fail-fast: false
       matrix:
-        runtime: [win-x64, win-arm64, linux-x64]
-        include:
-        - { runtime: win-x64, run: exit 0 }
-        - { runtime: win-arm64, run: exit 1 }
-        - { runtime: linux-x64, run: exit 0 }
+        runtime:
+        - win-x64
+        - win-arm64
+        - linux-x64
+        - linux-arm64
+        - osx-x64
+        - osx-arm64
     steps:
-    - run: ${{ matrix.run }}
-    - run: echo ${{ matrix.runtime }} > Prowl-${{ matrix.runtime }}.zip
+    - name: Publish
+      timeout-minutes: ${{ matrix.runtime == 'win-arm64' && 1 || 9 }}
+      run: if [ '${{ matrix.runtime }}' = 'win-arm64' ]; then exit 1; fi
+    - run: echo file > Prowl-${{ github.ref_name }}-${{ matrix.runtime }}.zip
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: arm64-fails-${{ matrix.runtime }}
-        path: Prowl-${{ matrix.runtime }}.zip
+        path: Prowl-${{ github.ref_name }}-${{ matrix.runtime }}.zip
         retention-days: 1
   arm64-fails-release:
     needs: arm64-fails-build
+    if: ${{ !cancelled() && contains(fromJSON('["success", "cancelled"]'), needs.arm64-fails-build.result) }}
     runs-on: ubuntu-latest
+    outputs:
+      files: ${{ steps.publish.outputs.files }}
     steps:
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
         pattern: arm64-fails-*
         path: ./artifacts
         merge-multiple: true
-    - run: ls artifacts
+    - name: Check that no other platform is missing
+      run: |
+        for runtime in win-x64 linux-x64 linux-arm64 osx-x64 osx-arm64; do
+          test -f "./artifacts/Prowl-${{ github.ref_name }}-$runtime.zip"
+        done
+    - name: Create Release (only prints the files)
+      id: publish
+      run: ls artifacts; echo "files=$(ls artifacts | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
   arm64-fails-check:
     name: Check arm64-fails
-    needs: arm64-fails-release
+    needs:
+    - arm64-fails-build
+    - arm64-fails-release
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
-    - run: test '${{ needs.arm64-fails-release.result }}' = 'success'
+    - run: |
+        echo 'build: ${{ needs.arm64-fails-build.result }}, release: ${{ needs.arm64-fails-release.result }}'
+        echo '${{ needs.arm64-fails-release.outputs.files }}'
+        test '${{ needs.arm64-fails-release.result }}' = success
+        test "$(echo '${{ needs.arm64-fails-release.outputs.files }}' | wc -w)" = 5
+        test "$(echo '${{ needs.arm64-fails-release.outputs.files }}' | grep -c win-arm64 || true)" = 0
   x64-fails-build:
     name: x64-fails, ${{ matrix.runtime }}
     runs-on: ubuntu-latest
     continue-on-error: ${{ matrix.runtime == 'win-arm64' }}
+    timeout-minutes: ${{ matrix.runtime == 'win-arm64' && 2 || 10 }}
     strategy:
       fail-fast: false
       matrix:
-        runtime: [win-x64, win-arm64, linux-x64]
-        include:
-        - { runtime: win-x64, run: exit 1 }
-        - { runtime: win-arm64, run: exit 0 }
-        - { runtime: linux-x64, run: exit 0 }
+        runtime:
+        - win-x64
+        - win-arm64
+        - linux-x64
+        - linux-arm64
+        - osx-x64
+        - osx-arm64
     steps:
-    - run: ${{ matrix.run }}
-    - run: echo ${{ matrix.runtime }} > Prowl-${{ matrix.runtime }}.zip
+    - name: Publish
+      timeout-minutes: ${{ matrix.runtime == 'win-arm64' && 1 || 9 }}
+      run: if [ '${{ matrix.runtime }}' = 'win-x64' ]; then exit 1; fi
+    - run: echo file > Prowl-${{ github.ref_name }}-${{ matrix.runtime }}.zip
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: x64-fails-${{ matrix.runtime }}
-        path: Prowl-${{ matrix.runtime }}.zip
+        path: Prowl-${{ github.ref_name }}-${{ matrix.runtime }}.zip
         retention-days: 1
   x64-fails-release:
     needs: x64-fails-build
+    if: ${{ !cancelled() && contains(fromJSON('["success", "cancelled"]'), needs.x64-fails-build.result) }}
     runs-on: ubuntu-latest
+    outputs:
+      files: ${{ steps.publish.outputs.files }}
     steps:
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
         pattern: x64-fails-*
         path: ./artifacts
         merge-multiple: true
-    - run: ls artifacts
+    - name: Check that no other platform is missing
+      run: |
+        for runtime in win-x64 linux-x64 linux-arm64 osx-x64 osx-arm64; do
+          test -f "./artifacts/Prowl-${{ github.ref_name }}-$runtime.zip"
+        done
+    - name: Create Release (only prints the files)
+      id: publish
+      run: ls artifacts; echo "files=$(ls artifacts | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
   x64-fails-check:
     name: Check x64-fails
-    needs: x64-fails-release
+    needs:
+    - x64-fails-build
+    - x64-fails-release
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
-    - run: test '${{ needs.x64-fails-release.result }}' = 'skipped'
+    - run: |
+        echo 'build: ${{ needs.x64-fails-build.result }}, release: ${{ needs.x64-fails-release.result }}'
+        echo '${{ needs.x64-fails-release.outputs.files }}'
+        test '${{ needs.x64-fails-release.result }}' != success
+        test -z '${{ needs.x64-fails-release.outputs.files }}'
+  x64-cancelled-build:
+    name: x64-cancelled, ${{ matrix.runtime }}
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.runtime == 'win-arm64' }}
+    timeout-minutes: ${{ matrix.runtime == 'win-arm64' && 2 || 2 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime:
+        - win-x64
+        - win-arm64
+        - linux-x64
+        - linux-arm64
+        - osx-x64
+        - osx-arm64
+    steps:
+    - name: Publish
+      timeout-minutes: ${{ matrix.runtime == 'win-arm64' && 1 || 9 }}
+      run: if [ '${{ matrix.runtime }}' = 'win-x64' ]; then echo ok; fi
+    - name: Hang until the job limit
+      if: ${{ matrix.runtime == 'win-x64' }}
+      run: sleep 600
+    - run: echo file > Prowl-${{ github.ref_name }}-${{ matrix.runtime }}.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: x64-cancelled-${{ matrix.runtime }}
+        path: Prowl-${{ github.ref_name }}-${{ matrix.runtime }}.zip
+        retention-days: 1
+  x64-cancelled-release:
+    needs: x64-cancelled-build
+    if: ${{ !cancelled() && contains(fromJSON('["success", "cancelled"]'), needs.x64-cancelled-build.result) }}
+    runs-on: ubuntu-latest
+    outputs:
+      files: ${{ steps.publish.outputs.files }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: x64-cancelled-*
+        path: ./artifacts
+        merge-multiple: true
+    - name: Check that no other platform is missing
+      run: |
+        for runtime in win-x64 linux-x64 linux-arm64 osx-x64 osx-arm64; do
+          test -f "./artifacts/Prowl-${{ github.ref_name }}-$runtime.zip"
+        done
+    - name: Create Release (only prints the files)
+      id: publish
+      run: ls artifacts; echo "files=$(ls artifacts | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+  x64-cancelled-check:
+    name: Check x64-cancelled
+    needs:
+    - x64-cancelled-build
+    - x64-cancelled-release
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+    - run: |
+        echo 'build: ${{ needs.x64-cancelled-build.result }}, release: ${{ needs.x64-cancelled-release.result }}'
+        echo '${{ needs.x64-cancelled-release.outputs.files }}'
+        test '${{ needs.x64-cancelled-release.result }}' != success
+        test -z '${{ needs.x64-cancelled-release.outputs.files }}'
+  linux-cancelled-build:
+    name: linux-cancelled, ${{ matrix.runtime }}
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.runtime == 'win-arm64' }}
+    timeout-minutes: ${{ matrix.runtime == 'win-arm64' && 2 || 2 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime:
+        - win-x64
+        - win-arm64
+        - linux-x64
+        - linux-arm64
+        - osx-x64
+        - osx-arm64
+    steps:
+    - name: Publish
+      timeout-minutes: ${{ matrix.runtime == 'win-arm64' && 1 || 9 }}
+      run: if [ '${{ matrix.runtime }}' = 'linux-arm64' ]; then echo ok; fi
+    - name: Hang until the job limit
+      if: ${{ matrix.runtime == 'linux-arm64' }}
+      run: sleep 600
+    - run: echo file > Prowl-${{ github.ref_name }}-${{ matrix.runtime }}.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: linux-cancelled-${{ matrix.runtime }}
+        path: Prowl-${{ github.ref_name }}-${{ matrix.runtime }}.zip
+        retention-days: 1
+  linux-cancelled-release:
+    needs: linux-cancelled-build
+    if: ${{ !cancelled() && contains(fromJSON('["success", "cancelled"]'), needs.linux-cancelled-build.result) }}
+    runs-on: ubuntu-latest
+    outputs:
+      files: ${{ steps.publish.outputs.files }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: linux-cancelled-*
+        path: ./artifacts
+        merge-multiple: true
+    - name: Check that no other platform is missing
+      run: |
+        for runtime in win-x64 linux-x64 linux-arm64 osx-x64 osx-arm64; do
+          test -f "./artifacts/Prowl-${{ github.ref_name }}-$runtime.zip"
+        done
+    - name: Create Release (only prints the files)
+      id: publish
+      run: ls artifacts; echo "files=$(ls artifacts | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+  linux-cancelled-check:
+    name: Check linux-cancelled
+    needs:
+    - linux-cancelled-build
+    - linux-cancelled-release
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+    - run: |
+        echo 'build: ${{ needs.linux-cancelled-build.result }}, release: ${{ needs.linux-cancelled-release.result }}'
+        echo '${{ needs.linux-cancelled-release.outputs.files }}'
+        test '${{ needs.linux-cancelled-release.result }}' != success
+        test -z '${{ needs.linux-cancelled-release.outputs.files }}'
+  macos-fails-build:
+    name: macos-fails, ${{ matrix.runtime }}
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.runtime == 'win-arm64' }}
+    timeout-minutes: ${{ matrix.runtime == 'win-arm64' && 2 || 10 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime:
+        - win-x64
+        - win-arm64
+        - linux-x64
+        - linux-arm64
+        - osx-x64
+        - osx-arm64
+    steps:
+    - name: Publish
+      timeout-minutes: ${{ matrix.runtime == 'win-arm64' && 1 || 9 }}
+      run: if [ '${{ matrix.runtime }}' = 'osx-arm64' ]; then exit 1; fi
+    - run: echo file > Prowl-${{ github.ref_name }}-${{ matrix.runtime }}.zip
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: macos-fails-${{ matrix.runtime }}
+        path: Prowl-${{ github.ref_name }}-${{ matrix.runtime }}.zip
+        retention-days: 1
+  macos-fails-release:
+    needs: macos-fails-build
+    if: ${{ !cancelled() && contains(fromJSON('["success", "cancelled"]'), needs.macos-fails-build.result) }}
+    runs-on: ubuntu-latest
+    outputs:
+      files: ${{ steps.publish.outputs.files }}
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        pattern: macos-fails-*
+        path: ./artifacts
+        merge-multiple: true
+    - name: Check that no other platform is missing
+      run: |
+        for runtime in win-x64 linux-x64 linux-arm64 osx-x64 osx-arm64; do
+          test -f "./artifacts/Prowl-${{ github.ref_name }}-$runtime.zip"
+        done
+    - name: Create Release (only prints the files)
+      id: publish
+      run: ls artifacts; echo "files=$(ls artifacts | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+  macos-fails-check:
+    name: Check macos-fails
+    needs:
+    - macos-fails-build
+    - macos-fails-release
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+    - run: |
+        echo 'build: ${{ needs.macos-fails-build.result }}, release: ${{ needs.macos-fails-release.result }}'
+        echo '${{ needs.macos-fails-release.outputs.files }}'
+        test '${{ needs.macos-fails-release.result }}' != success
+        test -z '${{ needs.macos-fails-release.outputs.files }}'
