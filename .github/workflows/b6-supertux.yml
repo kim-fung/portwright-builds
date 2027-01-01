@@ -193,7 +193,7 @@ jobs:
           Get-ChildItem $root, $root\bin | Format-Table Name, Length
           (New-Object -ComObject Shell.Application).MinimizeAll()
           Add-Type -AssemblyName System.Drawing
-          Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra); [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);'
+          Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra); [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint id); [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);'
           function Save-Picture($name) {
             $b = [Drawing.Bitmap]::new(1024, 768); $g = [Drawing.Graphics]::FromImage($b)
             $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\pictures\$name.png"); $g.Dispose(); $b.Dispose()
@@ -211,10 +211,16 @@ jobs:
             $null = [W.K]::SetWindowPos($window, [IntPtr]-1, 0, 0, 0, 0, 3)
             $null = (New-Object -ComObject WScript.Shell).AppActivate($game.Id)
             Start-Sleep 3
-            if ([W.K]::GetForegroundWindow() -eq $window) { $inFront++ } else { $inFront = 0 }
+            $front = [W.K]::GetForegroundWindow()
+            if ($front -eq $window) { $inFront++ } else {
+              $inFront = 0; $id = 0; $null = [W.K]::GetWindowThreadProcessId($front, [ref]$id); $other = Get-Process -Id $id
+              "In front: $($other.Name) '$($other.MainWindowTitle)'"
+              Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue | Stop-Process -Force
+            }
             if ($inFront -ge 5) { break }
           }
           "Window in front for 15 seconds: $($inFront -ge 5), after $i tries"
+          if ($inFront -lt 5) { $failed = $true }
           Save-Picture '1-title'
           Key 0x20 $false; Start-Sleep -Milliseconds 200; Key 0x20 $true
           Start-Sleep 4
