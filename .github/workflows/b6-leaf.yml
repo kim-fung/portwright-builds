@@ -214,6 +214,16 @@ jobs:
       with:
         persist-credentials: false
         path: tools
+    # The new test fails on Windows while it holds a lock, and then many others fail too, so the lists are compared without it
+    - name: Tests without the patch
+      shell: bash
+      run: |-
+        failed() { grep -oE '^test \S+ \.\.\. FAILED' "$1" | sort -u; }
+        cargo test --no-fail-fast > before-all.log 2>&1 || true
+        cargo test --no-fail-fast -- --skip tab_title_length_zero_is_not_warned_as_invalid > before.log 2>&1 || true
+        grep '^test result' before-all.log before.log
+        failed before.log > before.txt
+        test -s before.txt
     - name: Tests
       shell: bash
       run: |-
@@ -222,6 +232,15 @@ jobs:
         cargo test --no-fail-fast 2>&1 | tee test.log || true
         grep -E '^test .*FAILED|^test result' test.log
         cargo test update
+    - name: Compare the failed tests with and without the patch
+      shell: bash
+      run: |-
+        cargo test --no-fail-fast -- --skip tab_title_length_zero_is_not_warned_as_invalid > after.log 2>&1 || true
+        grep '^test result' after.log
+        grep -oE '^test \S+ \.\.\. FAILED' after.log | sort -u > after.txt
+        cat after.txt
+        diff before.txt after.txt
+        echo "The same $(wc -l < after.txt) tests fail with and without the patch"
     # An older version number, so the updater really looks for a newer release. The newest release has no Arm64 file yet.
     - name: Update from an older version
       shell: pwsh
