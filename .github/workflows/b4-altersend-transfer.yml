@@ -1,0 +1,148 @@
+# Sends a generated file between two copies of AlterSend on one Windows Arm64 machine, through the app's own windows. Uses the Arm64 zip that run 53060603545 built with the change in patches/altersend.patch. Publishes nothing.
+name: b4-altersend-transfer
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b4-altersend-transfer.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  transfer:
+    name: arm64
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+    - name: Get the Arm64 build
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+        gh run download 53060603545 -R kim-fung/portwright-builds -n altersend-arm64 -D build
+        $zip = Get-ChildItem build -Recurse -Filter '*win32-arm64*.zip'
+        "$($zip.Name) $((Get-FileHash $zip.FullName).Hash)"
+        Expand-Archive $zip.FullName C:\t\app
+    - name: Send a file from one copy to the other
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference = 'Stop'
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+        Add-Type -Namespace W -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w); [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint f); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e); [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
+        $null = [W.M]::SetProcessDPIAware()
+        $all = [Windows.Automation.Condition]::TrueCondition
+        $exe = (Get-ChildItem C:\t\app -Recurse -Filter AlterSend.exe)[0].FullName
+        New-Item -ItemType Directory pictures, C:\t\from, C:\t\to, C:\t\sender-data, C:\t\receiver-data | Out-Null
+
+        function Machine($file) { $b = [IO.File]::ReadAllBytes($file); '0x{0:x}' -f [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4) }
+        function Start-Copy($name, $file) {
+          $arguments = "--multi --storage=C:\t\$name --user-data-dir=C:\t\$name-data --force-renderer-accessibility --lang=en-US"
+          if ($file) { $arguments += " $file" }
+          $p = Start-Process $exe $arguments -PassThru -RedirectStandardOutput "pictures\$name-out.txt" -RedirectStandardError "pictures\$name-err.txt"
+          Write-Host "$name`: process $($p.Id), $arguments"
+          [pscustomobject]@{ Name = $name; Process = $p }
+        }
+        function Get-Window($copy) {
+          $by = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $copy.Process.Id)
+          [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $by) | Where-Object { $_.Current.Name -eq 'AlterSend' } | Select-Object -First 1
+        }
+        function Get-Parts($copy) {
+          $w = Get-Window $copy
+          if ($w) { foreach ($e in $w.FindAll('Descendants', $all)) { try { [pscustomobject]@{ Type = $e.Current.ControlType.ProgrammaticName -replace 'ControlType\.'; Name = $e.Current.Name; Element = $e } } catch { } } }
+        }
+        function Wait-Part($copy, $type, $pattern, $seconds = 60) {
+          $until = (Get-Date).AddSeconds($seconds)
+          do {
+            if ($copy.Process.HasExited) { throw "$($copy.Name) closed with exit code $($copy.Process.ExitCode)" }
+            $found = @(Get-Parts $copy | Where-Object { $_.Type -match $type -and $_.Name -match $pattern })
+            if ($found) { return $found[-1] }
+            Start-Sleep 1
+          } while ((Get-Date) -lt $until)
+          throw "$($copy.Name): no $type '$pattern' after $seconds seconds"
+        }
+        function Press($copy, $pattern, $seconds = 60) {
+          $part = Wait-Part $copy 'Button' $pattern $seconds
+          $part.Element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+          Write-Host "$($copy.Name): pressed '$($part.Name)'"; Start-Sleep 2
+        }
+        function Show($copy) {
+          # A Windows setup page covers the screen of a new machine.
+          Get-Process WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost* -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore
+          $w = [IntPtr](Get-Window $copy).Current.NativeWindowHandle
+          foreach ($after in -1, -2, 0) { $null = [W.M]::SetWindowPos($w, [IntPtr]::new($after), 0, 0, 0, 0, 0x43) }
+          $null = [W.M]::SetForegroundWindow($w); Start-Sleep 1
+        }
+        function Shot($copy, $name) {
+          Show $copy
+          $r = (Get-Window $copy).Current.BoundingRectangle
+          $b = [Drawing.Bitmap]::new([int]$r.Width, [int]$r.Height); $g = [Drawing.Graphics]::FromImage($b)
+          $g.CopyFromScreen([int]$r.X, [int]$r.Y, 0, 0, $b.Size); $b.Save("$PWD\pictures\$name.png"); $g.Dispose(); $b.Dispose()
+        }
+        function Words($copy) { Write-Host "--- $($copy.Name)"; Get-Parts $copy | Where-Object { $_.Name } | Select-Object -First 90 | ForEach-Object { Write-Host "  $($_.Type) | $($_.Name -replace '[0-9a-f]{64}', '<code>')" } }
+
+        # Random data, so that the same file can't come from anywhere else.
+        $name = "portwright-test-$env:GITHUB_RUN_ID.bin"
+        $bytes = [byte[]]::new(8MB); [Security.Cryptography.RandomNumberGenerator]::Fill($bytes); [IO.File]::WriteAllBytes("C:\t\from\$name", $bytes)
+        '{"folder":"C:\\t\\to"}' | Set-Content C:\t\receiver-data\download-location.json
+        $sender = $receiver = $null
+        try {
+          $sender = Start-Copy sender "C:\t\from\$name"
+          Press $sender '^Close$' 120
+          $null = Wait-Part $sender '.' ([regex]::Escape($name))
+          $null = Wait-Part $sender 'Button' '^Clear$'
+          Press $sender '^Send$'
+          $null = Wait-Part $sender 'Button' '^Copy code$' 120
+          Set-Clipboard 'empty'; Show $sender
+          Press $sender '^Copy code$'
+          if ((Get-Clipboard -Raw) -notmatch '[0-9a-f]{64}') {
+            $c = (Wait-Part $sender 'Button' '^(Copy code|Copied)$').Element.Current.BoundingRectangle
+            $null = [W.M]::SetCursorPos([int]($c.X + $c.Width / 2), [int]($c.Y + $c.Height / 2)); [W.M]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [W.M]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 2
+            'Clicked Copy code with the mouse.'
+          }
+          $code = [regex]::Match((Get-Clipboard -Raw), '[0-9a-f]{64}').Value
+          if (!$code) { throw 'The sender copied no code.' }
+          "The sender copied a code of $($code.Length) characters."
+          Shot $sender '1-sender-code'
+
+          $receiver = Start-Copy receiver
+          Press $receiver '^Close$' 120
+          Press $receiver '^Receive$'
+          Press $receiver '^Paste$'
+          Shot $receiver '2-receiver-code'
+          $start = Get-Date
+          Press $receiver '^Connect$'
+          $null = Wait-Part $receiver 'Button' '^Download all' 240
+          "Connected after about $([int]((Get-Date) - $start).TotalSeconds) seconds."
+          Words $sender; Words $receiver
+          Shot $sender '3-sender-connected'; Shot $receiver '4-receiver-connected'
+          if (Get-ChildItem C:\t\to) { throw 'The download folder is not empty before the download.' }
+
+          Get-CimInstance Win32_Process -Filter "Name='AlterSend.exe' or Name='bare.exe'" | Where-Object { $_.Name -eq 'bare.exe' -or $_.ProcessId -in $sender.Process.Id, $receiver.Process.Id } | ForEach-Object { "$($_.Name) $($_.ProcessId), parent $($_.ParentProcessId), machine $(Machine $_.ExecutablePath) (Arm64 is 0xaa64)" }
+          Get-Process bare | ForEach-Object { $id = $_.Id; $_.Modules | Where-Object FileName -Match '(sodium|udx)-native.*\.bare$' | ForEach-Object { "bare $id loaded $($_.FileName -replace '^.*node_modules.'), machine $(Machine $_.FileName)" } }
+
+          Press $receiver '^Download all'
+          $null = Wait-Part $receiver 'Text' '^File received$' 240
+          Shot $receiver '5-receiver-done'; Shot $sender '6-sender-done'
+          Words $sender; Words $receiver
+          $a = Get-FileHash "C:\t\from\$name"; $b = Get-FileHash "C:\t\to\$name"
+          "Sent:     $($a.Hash) $((Get-Item $a.Path).Length) bytes, $($a.Path)"
+          "Received: $($b.Hash) $((Get-Item $b.Path).Length) bytes, $($b.Path)"
+          if ($a.Hash -ne $b.Hash) { throw 'The files are different.' }
+          'The files are the same.'
+        } catch {
+          "Failed: $_"; "$($_.ScriptStackTrace)"
+          foreach ($copy in $sender, $receiver) { if ($copy -and !$copy.Process.HasExited) { Words $copy; try { Shot $copy "failed-$($copy.Name)" } catch { "$_" } } }
+          try { $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $b = [Drawing.Bitmap]::new($s.Width, $s.Height); $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\pictures\failed-screen.png") } catch { "$_" }
+          $failed = $true
+        }
+        Get-Process AlterSend, bare -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore; Start-Sleep 2
+        foreach ($f in Get-ChildItem pictures\*.txt) { "--- $($f.Name)"; (Get-Content $f -Tail 40) -replace '[0-9a-f]{64}', '<code>' | Set-Content $f; Get-Content $f }
+        if ($failed) { exit 1 }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: altersend-transfer-arm64
+        path: pictures
+        retention-days: 14
