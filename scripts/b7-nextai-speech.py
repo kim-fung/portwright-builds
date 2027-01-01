@@ -16,7 +16,7 @@ for path in glob.glob(sys.argv[1] + '/**/speech-*.wav', recursive=True):
     files[name, os.path.basename(path)[7:-4]] = read(path)
 names = sorted({n for n, _ in files})
 print(names)
-assert len(names) == 4 and len(files) == 8, files.keys()
+assert len(names) == 5 and len(files) == 10, files.keys()
 for lang in ('en', 'zh-Hans'):
     rate, want = files['released x64 version on x64', lang]
     for name in names:
