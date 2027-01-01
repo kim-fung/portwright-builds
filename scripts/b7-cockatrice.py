@@ -63,6 +63,7 @@ def ini(name, group, **values):
         k = k.replace('__', '\\')
         s = re.sub(rf'(?m)^{re.escape(k)}=.*\n?', '', s)
         s = s.replace(f'[{group}]\n', f'[{group}]\n{k}={v}\n')
+    if f.exists(): f.chmod(0o666)
     f.write_text(s, 'utf-8')
 
 # The first start, as a new user sees it
@@ -92,8 +93,19 @@ search = [e for e in w.descendants(control_type='Edit') if e.element_info.automa
 print([(e.element_info.automation_id, e.is_visible()) for e in search])
 if search:
     search = [e for e in search if e.is_visible()] or search
-    search[0].set_focus(); search[0].click_input(); keyboard.send_keys('Dragon'); time.sleep(3); keyboard.send_keys('{ENTER}'); time.sleep(3)
-    picture('3-deck-changed'); keyboard.send_keys('^s'); time.sleep(5)
+    search[0].set_focus(); search[0].click_input(); keyboard.send_keys('Dragon'); time.sleep(3)
+    # A window of the machine itself can take the keyboard, so try again when a key didn't arrive
+    changed = lambda: any(t.window_text().startswith('* Deck') for t in w.descendants(control_type='TabItem'))
+    for n in range(4):
+        keyboard.send_keys('{ENTER}'); time.sleep(3)
+        print(f'Enter {n + 1}: deck changed: {changed()}', flush=True)
+        if changed(): break
+        tidy(); w.set_focus(); search[0].click_input(); time.sleep(1)
+    picture('3-deck-changed')
+    for n in range(4):
+        keyboard.send_keys('^s'); time.sleep(5)
+        if not changed(): break
+        tidy(); w.set_focus(); search[0].click_input(); time.sleep(1)
 picture('4-deck-saved')
 saved = deck.read_text('utf-8'); print(saved)
 check('deck: 24, 36 and the new card are in the saved file', all(re.search(rf'<card[^>]*{n}[^>]*{c}|<card[^>]*{c}[^>]*{n}', saved) for n, c in (('"24"', 'Test Forest'), ('"36"', 'Test Bear'), ('"1"', 'Test Dragon'))))
@@ -101,7 +113,7 @@ close(p, 'deck')
 
 # A local game with that deck
 ini('debug.ini', 'localgame', onStartup='true', playerCount='1', **{'deck__Player%201': str(deck).replace('\\', '/')})
-p = start(seconds=30); w = main(p); picture('5-game')
+p = start(seconds=30); w = main(p); dialogs(p); picture('5-game')
 check('local game', any('game' in (t.window_text() or '').lower() for t in w.descendants(control_type='TabItem')), [t.window_text() for t in w.descendants(control_type='TabItem')])
 keyboard.send_keys('^d'); time.sleep(2); keyboard.send_keys('^d'); time.sleep(3); picture('6-game-two-cards')
 close(p, 'game')
