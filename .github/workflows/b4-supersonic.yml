@@ -239,7 +239,6 @@ jobs:
         expect: arm64
         script: |
           Set-Location $env:GITHUB_WORKSPACE
-          Get-Process wsl, WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force
           Get-ChildItem $env:LOCALAPPDATA, $env:APPDATA -Recurse -Filter supersonic.log -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName; Get-Content $_ }
           function Send($a) {
             $p = Start-Process $env:APP_PATH $a -PassThru -RedirectStandardInput song.txt -RedirectStandardOutput out.txt -RedirectStandardError err.txt
