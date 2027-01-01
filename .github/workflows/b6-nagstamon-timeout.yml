@@ -44,7 +44,7 @@ jobs:
     - latest-arm-step-limit-windows-64
     - latest-arm-step-limit-windows-64-debug
     - latest-arm-step-limit-windows-arm64
-    if: '!cancelled() &&  needs.latest-arm-step-limit-macos-arm.result == ''success'' &&   needs.latest-arm-step-limit-windows-64.result == ''success'' && needs.latest-arm-step-limit-windows-64-debug.result == ''success'''
+    if: '!cancelled() &&   needs.latest-arm-step-limit-macos-arm.result == ''success'' &&   needs.latest-arm-step-limit-windows-64.result == ''success'' && needs.latest-arm-step-limit-windows-64-debug.result == ''success'''
     runs-on: ubuntu-24.04
     steps:
     - run: echo ok
@@ -120,7 +120,7 @@ jobs:
     - latest-arm-cancelled-windows-64
     - latest-arm-cancelled-windows-64-debug
     - latest-arm-cancelled-windows-arm64
-    if: '!cancelled() &&  needs.latest-arm-cancelled-macos-arm.result == ''success'' &&   needs.latest-arm-cancelled-windows-64.result == ''success'' && needs.latest-arm-cancelled-windows-64-debug.result == ''success'''
+    if: '!cancelled() &&   needs.latest-arm-cancelled-macos-arm.result == ''success'' &&   needs.latest-arm-cancelled-windows-64.result == ''success'' && needs.latest-arm-cancelled-windows-64-debug.result == ''success'''
     runs-on: ubuntu-24.04
     steps:
     - run: echo ok
@@ -195,7 +195,7 @@ jobs:
     - latest-x64-failed-windows-64
     - latest-x64-failed-windows-64-debug
     - latest-x64-failed-windows-arm64
-    if: '!cancelled() &&  needs.latest-x64-failed-macos-arm.result == ''success'' &&   needs.latest-x64-failed-windows-64.result == ''success'' && needs.latest-x64-failed-windows-64-debug.result == ''success'''
+    if: '!cancelled() &&   needs.latest-x64-failed-macos-arm.result == ''success'' &&   needs.latest-x64-failed-windows-64.result == ''success'' && needs.latest-x64-failed-windows-64-debug.result == ''success'''
     runs-on: ubuntu-24.04
     steps:
     - run: echo ok
@@ -271,7 +271,7 @@ jobs:
     - latest-x64-cancelled-windows-64
     - latest-x64-cancelled-windows-64-debug
     - latest-x64-cancelled-windows-arm64
-    if: '!cancelled() &&  needs.latest-x64-cancelled-macos-arm.result == ''success'' &&   needs.latest-x64-cancelled-windows-64.result == ''success'' && needs.latest-x64-cancelled-windows-64-debug.result == ''success'''
+    if: '!cancelled() &&   needs.latest-x64-cancelled-macos-arm.result == ''success'' &&   needs.latest-x64-cancelled-windows-64.result == ''success'' && needs.latest-x64-cancelled-windows-64-debug.result == ''success'''
     runs-on: ubuntu-24.04
     steps:
     - run: echo ok
