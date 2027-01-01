@@ -1,5 +1,5 @@
-# Checks what happens to the files of Finamp when the released x64 MSIX is uninstalled on Windows Arm64. Publishes nothing.
-name: Finamp on Windows Arm64, uninstall
+# Checks where the released MSIX of Finamp keeps its files, with and without files of the ZIP version. Publishes nothing.
+name: Finamp on Windows Arm64, settings folder
 'on':
   workflow_dispatch: null
   push:
@@ -8,26 +8,25 @@ name: Finamp on Windows Arm64, uninstall
 permissions:
   contents: read
 jobs:
-  uninstall:
+  folder:
     runs-on: windows-11-arm
     timeout-minutes: 15
     steps:
-    - name: Install, start, uninstall
+    - name: Start the MSIX after the ZIP version, then without its files
       shell: powershell
       env:
         GH_TOKEN: ${{ github.token }}
       run: |-
         gh release download 1.1.0 -R finamp-app/finamp -p '*.msix' -O x64.msix
+        gh release download 1.1.0 -R finamp-app/finamp -p '*Windows*.zip' -O x64.zip
+        Expand-Archive x64.zip zip
         $c = (Get-AuthenticodeSignature .\x64.msix).SignerCertificate
         $s = New-Object Security.Cryptography.X509Certificates.X509Store 'Root', 'LocalMachine'; $s.Open('ReadWrite'); $s.Add($c); $s.Close()
-        $start = Get-Date
-        Add-AppxPackage -Path .\x64.msix
-        $p = Get-AppxPackage com.unicornsonlsd.finamp; $id = ($p | Get-AppxPackageManifest).Package.Applications.Application.Id
-        Start-Process explorer.exe "shell:AppsFolder\$($p.PackageFamilyName)!$id"; Start-Sleep 60
-        Get-Process finamp | Format-Table Id, Path
-        function Show-Files { Get-ChildItem $env:USERPROFILE -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'finamp|unicornsonlsd' -or ($_.LastWriteTime -gt $start -and $_.Name -match '\.(hive|isar|lock|json|db)$') } | ForEach-Object { "  $($_.FullName) $($_.Length)" } }
-        '## Files while it is installed'; Show-Files
-        Get-Process finamp | Stop-Process -Force; Start-Sleep 5
-        $p | Remove-AppxPackage; Start-Sleep 5
-        '## Files after uninstalling'; Show-Files
+        function Show-Files { foreach ($d in "$env:LOCALAPPDATA\Packages\com.unicornsonlsd.finamp_*", "$env:APPDATA\com.unicornsonlsd*", "$env:LOCALAPPDATA\com.unicornsonlsd*") { Get-ChildItem $d -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.(hive|isar)$' } | ForEach-Object { "  $($_.FullName.Replace($env:USERPROFILE, '~')) $($_.Length) $($_.LastWriteTime.ToString('HH:mm:ss'))" } } }
+        function Start-Msix { Add-AppxPackage -Path .\x64.msix; $i = Get-AppxPackage com.unicornsonlsd.finamp; Start-Process explorer.exe "shell:AppsFolder\$($i.PackageFamilyName)!$(($i | Get-AppxPackageManifest).Package.Applications.Application.Id)"; Start-Sleep 30; "  Running: $((Get-Process finamp).Path)"; Get-Process finamp | Stop-Process -Force; Start-Sleep 3 }
+        '## After the ZIP version'; Start-Process (Get-ChildItem zip -Recurse -Filter finamp.exe).FullName; Start-Sleep 30; Get-Process finamp | Stop-Process -Force; Start-Sleep 3; Show-Files
+        "## After the MSIX, $(Get-Date -Format HH:mm:ss)"; Start-Msix; Show-Files
+        Get-AppxPackage com.unicornsonlsd.finamp | Remove-AppxPackage
+        Remove-Item "$env:APPDATA\com.unicornsonlsd*", "$env:LOCALAPPDATA\com.unicornsonlsd*" -Recurse -Force -ErrorAction SilentlyContinue
+        '## After the MSIX, without the files of the ZIP version'; Start-Msix; Show-Files
         '## End'
