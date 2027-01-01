@@ -1,0 +1,18 @@
+package sandbox
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// W: is a mapped network drive and C:\b8tools the folder behind it.
+func TestB8MappedDrive(t *testing.T) {
+	work := t.TempDir()
+	require.FileExists(t, `W:\tool.exe`)
+	_, err := mxcCommandLine(MXCSpec{Command: `W:\tool.exe`}, work, nil)
+	require.ErrorContains(t, err, "is not on a local drive")
+	t.Log(err)
+	require.Empty(t, findMXCProgram("tool", work, []string{`PATH=W:\`}))
+	require.NotEmpty(t, findMXCProgram("tool", work, []string{`PATH=W:\;C:\b8tools`}))
+}

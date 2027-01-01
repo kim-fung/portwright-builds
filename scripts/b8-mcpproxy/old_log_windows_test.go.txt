@@ -1,0 +1,74 @@
+package core
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/mark3labs/mcp-go/server"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logs"
+)
+
+// The server that runs in MXC: it writes what it can read of the old log.
+func TestB8OldLogHelper(t *testing.T) {
+	path := os.Getenv("B8_OLD_LOG")
+	if path == "" {
+		t.Skip("helper process only")
+	}
+	data, err := os.ReadFile(path)
+	if err := os.WriteFile("result.txt", []byte(fmt.Sprintf("error: %v\ncontent: %s", err, data)), 0o600); err != nil {
+		os.Exit(1)
+	}
+	_ = server.ServeStdio(server.NewMCPServer("b8", "1"))
+	os.Exit(0)
+}
+
+func TestB8OldLog(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	t.Setenv("LOCALAPPDATA", filepath.Join(root, "local"))
+	folder := func(name string) string {
+		dir := filepath.Join(root, name)
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		return dir
+	}
+	before, after, work := folder("before"), folder("after"), folder("work")
+	global := func(logDir string) *config.Config {
+		return &config.Config{DataDir: folder("data"), Logging: &config.LogConfig{LogDir: logDir, Level: "info"}}
+	}
+	oldLog := filepath.Join(before, logs.ServerLogFilename("s"))
+	mode := config.IsolationModeMXC
+	first := global(before)
+	c, err := NewClient("s", &config.ServerConfig{
+		Name: "s", Protocol: "stdio", Enabled: true, WorkingDir: work,
+		Command: os.Args[0], Args: []string{"-test.run=^TestB8OldLogHelper$"},
+		Env:       map[string]string{"B8_OLD_LOG": oldLog},
+		Isolation: &config.IsolationConfig{Mode: &mode},
+	}, zap.NewNop(), first.Logging, first, nil, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Disconnect(); _ = c.upstreamLogCloser.Close() })
+
+	c.SetGlobalConfig(global(after))
+	c.upstreamLogger.Info("dummy-log-line")
+	require.FileExists(t, oldLog)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	require.NoError(t, c.Connect(ctx))
+	require.True(t, c.RunsInMXC())
+	result, err := os.ReadFile(filepath.Join(work, "result.txt"))
+	require.NoError(t, err)
+	t.Logf("the server in MXC got %.200s", result)
+	if os.Getenv("EXPECT") == "hidden" {
+		require.NotContains(t, string(result), "dummy-log-line")
+		require.Contains(t, string(result), "denied")
+	} else {
+		require.Contains(t, string(result), "dummy-log-line")
+	}
+}

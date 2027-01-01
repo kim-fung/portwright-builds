@@ -1,0 +1,374 @@
+# Tests the last fixes for https://github.com/smart-mcp-proxy/mcpproxy-go/pull/2587: commit 79409fb10 of the PR plus patches/mcpproxy-go-2.patch. The steps come from the project's own workflows, without coverage uploads. Publishes nothing.
+name: MCPProxy in MXC on Windows
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-mcpproxy.yml
+permissions:
+  contents: read
+env:
+  TREE: 5eeb74e5587ff4b0722fd1dff8689cc107b46437
+  MAIN: b647ddebb5128684ffe78d5fcacaea30fccc1d4b
+  CHANGED: ./internal/logs ./internal/sandbox ./internal/upstream/... ./internal/security/scanner
+  SKIP: E2E|Binary|MCPProtocol|TestInfoEndpoint|TestGracefulShutdownNoPanic|TestSocketInfoEndpoint
+jobs:
+  frontend:
+    name: Build Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - &checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: kim-fung/mcpproxy-go
+        ref: 79409fb10a83d6f885a6e688479b3f60a06594f6
+        fetch-depth: 0
+        persist-credentials: false
+    - &checkout_pw
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - &apply
+      name: Apply the patch and check that the result is exactly the final version
+      shell: bash
+      run: |-
+        mv pw "$RUNNER_TEMP/pw"
+        git apply --index "$RUNNER_TEMP/pw/patches/mcpproxy-go-2.patch"
+        git diff --cached --stat
+        [ "$(git write-tree)" = "$TREE" ]
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: '22'
+    - run: cd frontend && npm ci && npm run build
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: frontend-dist
+        path: frontend/dist/
+        retention-days: 1
+
+  oas:
+    name: Verify OpenAPI Artifacts
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - *checkout
+    - *checkout_pw
+    - *apply
+    - &go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version: '1.26'
+    - run: go install github.com/swaggo/swag/v2/cmd/swag@v2.0.0-rc4
+    - run: scripts/verify-oas.sh
+
+  changed:
+    name: Changed packages (${{ matrix.os }})
+    needs: frontend
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+    - *checkout
+    - *checkout_pw
+    - *apply
+    - *go
+    - &frontend_get
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: frontend-dist
+        path: frontend/dist
+    - &frontend_copy
+      shell: bash
+      run: |-
+        rm -rf web/frontend
+        mkdir -p web/frontend
+        cp -r frontend/dist web/frontend/
+    - name: Tests of the changed packages
+      shell: bash
+      run: |-
+        go test -v -count=1 -timeout 40m $CHANGED 2>&1 | tee tests.txt | grep -E '^(ok|FAIL|panic|--- FAIL)|^ +--- FAIL|(PASS|SKIP): (TestMXC|TestScan.*(Differ|AnotherCopy))'
+    - &summary
+      name: Summary
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |-
+        echo "passed $(grep -c '^--- PASS' tests.txt), skipped $(grep -c '^--- SKIP' tests.txt), failed $(grep -c '^--- FAIL' tests.txt)"
+        grep -A15 -E '^ *--- FAIL' tests.txt || true
+
+  without:
+    name: The new tests fail without the fixes (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+    - *checkout
+    - *checkout_pw
+    - *apply
+    - *go
+    - name: Take out one fix at a time
+      shell: bash
+      run: |-
+        check() { # file, sed script, package, test
+          sed -i "$2" "$1"
+          git diff --unified=0 -- "$1"
+          if git diff --quiet -- "$1"; then echo "Nothing was taken out"; exit 1; fi
+          if go test -count=1 -run "^$4\$" "$3" > out.txt 2>&1; then cat out.txt; echo "$4 passes without the fix"; exit 1; fi
+          cat out.txt
+          grep -q -- "--- FAIL: $4" out.txt
+          git checkout -- "$1"
+          go test -count=1 -v -run "^$4\$" "$3" | tee out.txt
+          grep -q -- "--- PASS: $4" out.txt
+        }
+        check internal/upstream/core/mxc.go '/logs.UsedDirs()/d' ./internal/upstream/core TestMXCHidesTheOldLogFolderAfterAReload
+        check internal/security/scanner/service.go 's/return isPackageRunnerCommand(info.Command, info.Args)/return false/' ./internal/security/scanner TestScanOfTheWorkingDirSaysThatThePackageMayDiffer
+        if [ "$RUNNER_OS" = Windows ]; then
+          check internal/sandbox/mxc_windows.go 's/^func onLocalDrive(path string) bool {/&\n\tif path != "\\x00" { return true }/' ./internal/sandbox TestMXCLooksUpProgramsOnLocalDrivesOnly
+          check internal/sandbox/mxc_windows.go 's/if onLocalDrive(folder) {/if folder != "\\x00" {/' ./internal/sandbox TestMXCLooksUpProgramsOnLocalDrivesOnly
+        fi
+
+  mxc:
+    name: Real MXC tests (windows-11-arm)
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    steps:
+    - *checkout
+    - *checkout_pw
+    - *apply
+    - *go
+    - name: Get MXC
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference = 'Stop'
+        $zip = "$env:RUNNER_TEMP\mxc.zip"
+        Invoke-WebRequest https://github.com/microsoft/mxc/releases/download/v1.3.0/mxc-release-binaries.zip -OutFile $zip
+        if ((Get-FileHash $zip).Hash -ne '229db137ec54987938974f287680d406e8e0e76633141b220847ee4e1961c596') { throw 'Wrong checksum' }
+        Expand-Archive $zip "$env:RUNNER_TEMP\mxc"
+        $exe = (Get-ChildItem "$env:RUNNER_TEMP\mxc" -Recurse -Filter wxc-exec.exe | Where-Object { $_.Directory.Name -eq 'arm64' })[0]
+        "MXC_BIN_DIR=$($exe.Directory.Parent.FullName)" | Tee-Object -FilePath $env:GITHUB_ENV -Append
+        cmd /c ver
+        (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').UBR
+        & $exe.FullName --probe
+    - name: The MXC tests of the project
+      shell: bash
+      run: |-
+        go env GOARCH
+        go test -v -count=1 -timeout 40m ./internal/sandbox ./internal/upstream/core ./internal/upstream/managed > tests.txt 2>&1 || code=$?
+        grep -E '^(ok|FAIL|panic|--- FAIL)|^ +--- |(PASS|SKIP|FAIL): TestMXC' tests.txt
+        echo "Skipped MXC tests (the two Helper ones are not tests):"
+        grep -A3 -- '--- SKIP: TestMXC' tests.txt || true
+        if grep -- '--- SKIP: TestMXC' tests.txt | grep -v Helper; then echo 'An MXC test was skipped'; exit 1; fi
+        exit ${code:-0}
+    - *summary
+    # Extra tests that are not part of the change
+    - name: A real server in MXC cannot read the old log after a reload
+      shell: bash
+      run: |-
+        cp "$RUNNER_TEMP/pw/scripts/b8-mcpproxy/old_log_windows_test.go.txt" internal/upstream/core/b8_old_log_windows_test.go
+        EXPECT=hidden go test -v -count=1 -run '^TestB8OldLog$' ./internal/upstream/core
+        echo 'Without the fix the same server reads it:'
+        sed -i '/logs.UsedDirs()/d' internal/upstream/core/mxc.go
+        EXPECT=readable go test -v -count=1 -run '^TestB8OldLog$' ./internal/upstream/core
+        git checkout -- internal/upstream/core/mxc.go
+    - name: Mapped network drive
+      shell: pwsh
+      run: |-
+        New-Item -ItemType Directory C:\b8tools | Out-Null
+        Copy-Item C:\Windows\System32\whoami.exe C:\b8tools\tool.exe
+        net use W: \\localhost\C$\b8tools
+        if ($LASTEXITCODE) { throw 'net use failed' }
+        Copy-Item "$env:RUNNER_TEMP\pw\scripts\b8-mcpproxy\mapped_windows_test.go.txt" internal\sandbox\b8_mapped_windows_test.go
+        go test -v -count=1 -run '^TestB8MappedDrive$' ./internal/sandbox
+        exit $LASTEXITCODE
+
+  lint:
+    name: Lint
+    needs: frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+    - *checkout
+    - *checkout_pw
+    - *apply
+    - *go
+    - *frontend_get
+    - *frontend_copy
+    - name: golangci-lint
+      uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a
+      with:
+        version: v2.9.0
+        args: --config .github/.golangci.yml --timeout=10m
+        skip-cache: true
+    - name: golangci-lint (server edition)
+      uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a
+      with:
+        version: v2.9.0
+        args: --config .github/.golangci.yml --build-tags server --timeout=10m
+        skip-cache: true
+    - name: golangci-lint (Windows files, not part of the project's workflow)
+      env:
+        GOOS: windows
+      run: golangci-lint run --config .github/.golangci.yml --timeout=10m ./internal/logs/... ./internal/sandbox/... ./internal/upstream/... ./internal/security/scanner/...
+    - name: gofmt
+      run: test -z "$(git diff --cached --name-only -- '*.go' | xargs gofmt -l | tee /dev/stderr)"
+
+  unit-linux:
+    name: Unit Tests and build (ubuntu-latest)
+    needs: [frontend, oas]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env: &race
+      GOFLAGS: -gcflags=regexp/...=-race=false
+    steps:
+    - *checkout
+    - *checkout_pw
+    - *apply
+    - *go
+    - &node
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: '22'
+    - &tscg
+      shell: bash
+      run: npm ci --prefix bench/tscg
+    - *frontend_get
+    - *frontend_copy
+    - &tiktoken
+      shell: bash
+      run: |-
+        echo "TIKTOKEN_CACHE_DIR=$RUNNER_TEMP/tiktoken" >> "$GITHUB_ENV"
+        TIKTOKEN_CACHE_DIR="$RUNNER_TEMP/tiktoken" go run ./bench/cmd/warmtiktoken
+    - name: Run unit tests (Unix)
+      shell: bash
+      run: go test -v -race -timeout 60m -shuffle=on -skip "$SKIP" ./... 2>&1 | tee tests.txt | grep -E '^(ok|FAIL|panic|--- FAIL)|^ +--- FAIL|test.shuffle'
+    - *summary
+    - name: Build for different systems
+      run: |-
+        for t in linux/amd64 linux/arm64 darwin/arm64 windows/amd64 windows/arm64; do CGO_ENABLED=0 GOOS=${t%/*} GOARCH=${t#*/} go build -o /dev/null ./cmd/mcpproxy && echo "$t ok"; done
+
+  unit-windows:
+    name: Unit Tests and build (windows-latest)
+    needs: [frontend, oas]
+    runs-on: windows-latest
+    timeout-minutes: 150
+    env: *race
+    steps:
+    - *checkout
+    - *checkout_pw
+    - *apply
+    - *go
+    - *node
+    - *tscg
+    - *frontend_get
+    - *frontend_copy
+    - *tiktoken
+    - run: go build -o "$env:RUNNER_TEMP\mcpproxy.exe" ./cmd/mcpproxy
+    - name: Run unit tests (Windows)
+      shell: bash
+      run: bash scripts/go-test-retry-runtime-fault.sh -v -race -timeout 60m -skip "$SKIP" -- ./... 2>&1 | tee tests.txt | grep -E '^(ok|FAIL|panic|--- FAIL)|^ +--- FAIL|::warning'
+    - *summary
+
+  server-edition:
+    name: Server Edition
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    env: *race
+    steps:
+    - *checkout
+    - *checkout_pw
+    - *apply
+    - *go
+    - *tiktoken
+    - run: go build -tags server -o "$RUNNER_TEMP/server" ./cmd/mcpproxy
+    - shell: bash
+      run: go test -v -race -tags server -timeout 40m -skip "$SKIP" ./internal/serveredition/... ./internal/config/... ./internal/oauth/... ./internal/server/... ./internal/httpapi/... ./internal/storage/... 2>&1 | tee tests.txt | grep -E '^(ok|FAIL|panic|--- FAIL)|^ +--- FAIL'
+    - *summary
+
+  sandbox-linux:
+    name: Sandbox Integration (Linux / Landlock)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+    - *checkout
+    - *checkout_pw
+    - *apply
+    - *go
+    - shell: bash
+      run: |-
+        go test -v -race -timeout 40m ./internal/sandbox/... ./internal/upstream/core/... ./internal/security/scanner/... 2>&1 | tee tests.txt | grep -E '^(ok|FAIL|panic|--- FAIL)|^ +--- FAIL|PASS: Test(Landlock|Sandbox)'
+    - *summary
+
+  e2e:
+    name: End-to-End Tests (ubuntu-latest)
+    needs: frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+    - *checkout
+    - *checkout_pw
+    - *apply
+    - *go
+    - *frontend_get
+    - *frontend_copy
+    - run: CGO_ENABLED=0 go build -tags nogui -o mcpproxy ./cmd/mcpproxy
+    - run: go test -race -timeout 5m ./internal/server -run TestMCP -skip 'TestMCPProtocolWithBinary|TestMCPProtocolComplexWorkflows|TestMCPProtocolToolCalling|TestMCPProtocolEdgeCases'
+    - run: go test -race -timeout 10m ./internal/server -run TestE2E
+    - run: go test -race -timeout 10m ./internal/logs -run TestE2E
+
+  merged:
+    name: Changed packages after a merge with main
+    needs: frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+    - *checkout
+    - *checkout_pw
+    - *apply
+    - *go
+    - *frontend_get
+    - name: Merge
+      run: |-
+        git -c user.name=test -c user.email=test@example.com commit -qm patch
+        git fetch -q https://github.com/smart-mcp-proxy/mcpproxy-go.git "$MAIN"
+        git -c user.name=test -c user.email=test@example.com merge --no-edit "$MAIN"
+    - *frontend_copy
+    - run: go build ./internal/... ./cmd/mcpproxy && GOOS=windows go vet $CHANGED
+    - shell: bash
+      run: go test -v -count=1 -timeout 40m $CHANGED ./cmd/generate-config-schema 2>&1 | tee tests.txt | grep -E '^(ok|FAIL|panic|--- FAIL)|^ +--- FAIL'
+    - *summary
+
+  latency:
+    name: FR-011 merge-base regression, six times
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+    - *checkout
+    - *checkout_pw
+    - *apply
+    - *go
+    - name: Compare the PR with main as scope-latency.yml does, six times in turn
+      shell: bash
+      run: |-
+        base=$(git merge-base HEAD "$MAIN" 2>/dev/null || echo ee2e53e9eab674f8d9dffc12b4e9625df48fc2a1)
+        echo "base $base"
+        git worktree add -q "$RUNNER_TEMP/base" "$base"
+        cp internal/server/scope_latency_test.go "$RUNNER_TEMP/base/internal/server/"
+        rm -rf "$RUNNER_TEMP/base/internal/server/testdata/scope_latency"
+        cp -R internal/server/testdata/scope_latency "$RUNNER_TEMP/base/internal/server/testdata/"
+        go test -c -o head.test ./internal/server
+        (cd "$RUNNER_TEMP/base" && go test -c -o base.test ./internal/server)
+        for i in 1 2 3 4 5 6; do
+          for side in base head; do
+            dir=$PWD; [ $side = base ] && dir=$RUNNER_TEMP/base
+            (cd "$dir/internal/server" && SCOPE_LATENCY_RESULTS_FILE="$RUNNER_TEMP/$side-$i.txt" "$dir/$side.test" -test.run 'TestRetrieveTools_ScopeLatency_ScopedVsAdmin|TestScopeLatency_' -test.v -test.timeout 10m 2>&1 | grep -E 'read_cache p95|^--- FAIL' | sed "s/^/$side $i: /")
+          done
+          echo "== round $i"
+          go run ./cmd/scope-latency-compare "$RUNNER_TEMP/base-$i.txt" "$RUNNER_TEMP/head-$i.txt" || true
+        done

@@ -1,0 +1,317 @@
+diff --git a/docs/features/sandbox-isolation.md b/docs/features/sandbox-isolation.md
+index 2bccc31bb..404efb3b8 100644
+--- a/docs/features/sandbox-isolation.md
++++ b/docs/features/sandbox-isolation.md
+@@ -216,13 +216,17 @@ never falls back to running it unconfined.
+   and `extra_args`, have no effect.
+ - **HTTP and SSE servers with a `command`** need `network_mode: host`, because
+   MCPProxy connects to them over a local port. They can then reach other programs
+-  on this PC too.
++  on this PC too. If the global mode changes to or from `mxc` while you sign in to such
++  a server, MCPProxy starts it again after the sign-in. If the server itself handles the
++  sign-in, you may have to sign in once more.
+ 
+ ### What stays hidden
+ 
+ - The data directory, and the default one (`~/.mcpproxy`) if you use another.
+ - The folder of the config file. If that file is a link, also the folder it leads to.
+-- The logs, the folder of `audit_log.path`, and `tls.certs_dir`.
++- The logs, the folder of `audit_log.path`, and `tls.certs_dir`. After a change of
++  `logging.log_dir`, the old folder stays hidden until MCPProxy restarts, because
++  running loggers still write to it.
+ - The files for the API key, the OAuth token key, `tls.key_file`, `policy_file` and
+   `security.tpa_bundle_path`.
+ - The file behind each link that lies directly in one of these folders, such as a
+@@ -251,9 +255,15 @@ folders and cannot hide them.
+ - **A `working_dir`** is refused if it holds your home folder, `wxc-exec.exe` or
+   `mcpproxy.exe`, if it overlaps the hidden files above, if its path goes through a
+   link, or if it is on a network share.
+-- **Security scans** of an `npx` or `uvx` server read your shared cache or the
+-  published package, not the copy in the server's own folder. The report says that the
+-  copy may differ.
++- **Programs on a network share** or a mapped network drive are refused as `command`,
++  and the search for the program skips such folders in `PATH`. MCPProxy searches outside
++  the sandbox, so it would contact the other machine even with `network_mode: none`.
++  Two cases remain: a link on a local drive that leads to a share, and network folders
++  in the `PATH` of Windows itself. MCPProxy checks that those exist when it sets up a
++  server, in every isolation mode.
++- **Security scans** of an `npx` or `uvx` server read your shared cache, its
++  `working_dir` or the published package, not the copy in the server's own folder. The
++  report says that the copy may differ.
+ - **uv can fail the first time it has to download Python** itself. Install Python
+   first.
+ - **The command and `env` together** are limited to about 24,000 characters.
+diff --git a/internal/logs/logger.go b/internal/logs/logger.go
+index 6c5946c6e..2189f361b 100644
+--- a/internal/logs/logger.go
++++ b/internal/logs/logger.go
+@@ -6,7 +6,10 @@ import (
+ 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+ 	"io"
+ 	"os"
++	"path/filepath"
++	"slices"
+ 	"strings"
++	"sync"
+ 	"time"
+ 
+ 	"go.uber.org/zap"
+@@ -180,12 +183,35 @@ type rotatingSink struct {
+ // file on every Write, so there is nothing buffered to flush.
+ func (s *rotatingSink) Sync() error { return nil }
+ 
++// usedDirs holds the folders of all log files of this process.
++var usedDirs struct {
++	sync.Mutex
++	paths []string
++}
++
++func rememberDir(dir string) {
++	usedDirs.Lock()
++	defer usedDirs.Unlock()
++	if !slices.Contains(usedDirs.paths, dir) {
++		usedDirs.paths = append(usedDirs.paths, dir)
++	}
++}
++
++// UsedDirs returns every folder that this process has opened a log file in. A
++// logger keeps its folder when log_dir changes without a restart.
++func UsedDirs() []string {
++	usedDirs.Lock()
++	defer usedDirs.Unlock()
++	return slices.Clone(usedDirs.paths)
++}
++
+ func newRotatingSink(config *config.LogConfig) (*rotatingSink, error) {
+ 	// Get log file path with custom directory support
+ 	logFilePath, err := GetLogFilePathWithDir(config.LogDir, config.Filename)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("failed to get log file path: %w", err)
+ 	}
++	rememberDir(filepath.Dir(logFilePath))
+ 
+ 	// Create lumberjack logger for log rotation
+ 	return &rotatingSink{Logger: &lumberjack.Logger{
+diff --git a/internal/sandbox/mxc_windows.go b/internal/sandbox/mxc_windows.go
+index 3e2524fae..c34c6d43a 100644
+--- a/internal/sandbox/mxc_windows.go
++++ b/internal/sandbox/mxc_windows.go
+@@ -126,6 +126,9 @@ func WrapMXC(ctx context.Context, spec MXCSpec) (*MXCCommand, error) {
+ // cmd.exe expands %NAME%, splits at & and allows only 8191 characters, so it
+ // starts only what Windows cannot: .cmd and .bat files and its own commands.
+ func mxcCommandLine(spec MXCSpec, cwd string, env []string) (string, error) {
++	if !onLocalDrive(spec.Command) {
++		return "", fmt.Errorf("the command %s is not on a local drive; copy the program to this PC", spec.Command)
++	}
+ 	if program := findMXCProgram(spec.Command, cwd, env); program != "" {
+ 		return windows.ComposeCommandLine(append([]string{program}, spec.Args...)), nil
+ 	}
+@@ -139,6 +142,7 @@ func mxcCommandLine(spec MXCSpec, cwd string, env []string) (string, error) {
+ // findMXCProgram finds command as cmd.exe does: in the current folder and then
+ // in the server's PATH. It returns "" when that is not an .exe or .com file.
+ // The result runs in the sandbox, so a server gains nothing by replacing it.
++// The search itself runs outside it, so it leaves out network folders.
+ func findMXCProgram(command, cwd string, env []string) string {
+ 	lookup := func(name string) string {
+ 		for _, entry := range env {
+@@ -154,7 +158,11 @@ func findMXCProgram(command, cwd string, env []string) string {
+ 			folders = []string{""}
+ 		}
+ 	} else {
+-		folders = append(folders, filepath.SplitList(lookup("PATH"))...)
++		for _, folder := range filepath.SplitList(lookup("PATH")) {
++			if onLocalDrive(folder) {
++				folders = append(folders, folder)
++			}
++		}
+ 	}
+ 	extensions := lookup("PATHEXT")
+ 	if extensions == "" {
+@@ -180,6 +188,17 @@ func findMXCProgram(command, cwd string, env []string) string {
+ 	return ""
+ }
+ 
++// onLocalDrive is false for a network share, a mapped network drive and a
++// device path. It looks only at the name, so it never contacts another machine.
++func onLocalDrive(path string) bool {
++	volume := strings.TrimPrefix(filepath.VolumeName(filepath.FromSlash(path)), `\\?\`)
++	if len(volume) != 2 || volume[1] != ':' {
++		return volume == ""
++	}
++	root, err := windows.UTF16PtrFromString(volume + `\`)
++	return err == nil && windows.GetDriveType(root) != windows.DRIVE_REMOTE
++}
++
+ // mxcLauncherEnv is the environment of wxc-exec.exe itself.
+ func mxcLauncherEnv() []string {
+ 	var env []string
+diff --git a/internal/sandbox/mxc_windows_test.go b/internal/sandbox/mxc_windows_test.go
+index 271f809b1..46aafa43c 100644
+--- a/internal/sandbox/mxc_windows_test.go
++++ b/internal/sandbox/mxc_windows_test.go
+@@ -287,6 +287,33 @@ func TestMXCCommandLine(t *testing.T) {
+ 	}
+ }
+ 
++// mcpproxy looks the program up outside the sandbox, so network_mode does not
++// hold there. It must not contact a server that a path names.
++func TestMXCLooksUpProgramsOnLocalDrivesOnly(t *testing.T) {
++	root, work, _ := mxcTestFolders(t)
++	require.NoError(t, os.WriteFile(filepath.Join(root, "tool.exe"), nil, 0o600))
++	share := `\\localhost\` + root[:1] + `$` + root[2:]
++
++	for _, command := range []string{
++		filepath.Join(share, "tool.exe"),
++		filepath.ToSlash(filepath.Join(share, "tool.exe")),
++		`\\?\UNC` + share[1:] + `\tool.exe`,
++		`\\.\UNC` + share[1:] + `\tool.exe`,
++	} {
++		_, err := mxcCommandLine(MXCSpec{Command: command}, work, nil)
++		require.ErrorContains(t, err, "is not on a local drive", command)
++	}
++	local, err := mxcCommandLine(MXCSpec{Command: `\\?\` + filepath.Join(root, "tool.exe")}, work, nil)
++	require.NoError(t, err)
++	assert.Contains(t, local, "tool.exe")
++
++	if _, err := os.Stat(filepath.Join(share, "tool.exe")); err != nil {
++		t.Skip("this user cannot open the administrative share, which PATH needs here: ", err)
++	}
++	assert.Empty(t, findMXCProgram("tool", work, []string{"PATH=" + share}))
++	assert.True(t, strings.EqualFold(filepath.Join(root, "tool.exe"), findMXCProgram("tool", work, []string{"PATH=" + share + ";" + root})))
++}
++
+ // A process that the probe leaves behind must not hold up the server's start.
+ func TestMXCProbeDoesNotWaitForLeftoverProcesses(t *testing.T) {
+ 	system, err := windows.GetSystemDirectory()
+diff --git a/internal/security/scanner/service.go b/internal/security/scanner/service.go
+index a0da690e8..ea201246d 100644
+--- a/internal/security/scanner/service.go
++++ b/internal/security/scanner/service.go
+@@ -892,14 +892,17 @@ func (s *Service) resolveIsolationMode(serverName string) string {
+ // scannedPackageMayDiffer reports whether the server runs another copy of the
+ // package than the scanned one. In MXC a server downloads packages to its own
+ // folder. The scanner does not read that folder, because the server can write
+-// to it: it reads the user's cache or the published package.
+-func scannedPackageMayDiffer(isolationMode, method string) bool {
++// to it: it reads the user's cache, the published package or, when the cache
++// has no copy, the working_dir.
++func scannedPackageMayDiffer(isolationMode, method string, info *ServerInfo) bool {
+ 	if isolationMode != string(config.IsolationModeMXC) {
+ 		return false
+ 	}
+ 	switch method {
+ 	case "npx_cache", "uvx_cache", "npm_pack", "pip_download":
+ 		return true
++	case "working_dir":
++		return isPackageRunnerCommand(info.Command, info.Args)
+ 	}
+ 	return false
+ }
+@@ -1617,7 +1620,7 @@ func (s *Service) StartScan(ctx context.Context, serverName string, dryRun bool,
+ 			req.SourceDir = resolved.SourceDir
+ 			resolvedCleanup = resolved.Cleanup
+ 			scanCtx.SourceMethod = resolved.Method
+-			scanCtx.SourceMayDiffer = scannedPackageMayDiffer(req.IsolationMode, resolved.Method)
++			scanCtx.SourceMayDiffer = scannedPackageMayDiffer(req.IsolationMode, resolved.Method, serverInfo)
+ 			scanCtx.SourcePath = resolved.SourceDir
+ 			if resolved.ServerURL != "" {
+ 				scanCtx.SourcePath = resolved.ServerURL
+@@ -1896,7 +1899,7 @@ func (s *Service) startPass2(serverName string, serverInfo *ServerInfo, inc int6
+ 		req.SourceDir = resolved.SourceDir
+ 		resolvedCleanup = resolved.Cleanup
+ 		scanCtx.SourceMethod = resolved.Method + "_full"
+-		scanCtx.SourceMayDiffer = scannedPackageMayDiffer(req.IsolationMode, resolved.Method)
++		scanCtx.SourceMayDiffer = scannedPackageMayDiffer(req.IsolationMode, resolved.Method, serverInfo)
+ 		scanCtx.SourcePath = resolved.SourceDir
+ 		if resolved.ServerURL != "" {
+ 			scanCtx.SourcePath = resolved.ServerURL
+diff --git a/internal/security/scanner/source_may_differ_test.go b/internal/security/scanner/source_may_differ_test.go
+index 68ef3c321..172202c1f 100644
+--- a/internal/security/scanner/source_may_differ_test.go
++++ b/internal/security/scanner/source_may_differ_test.go
+@@ -39,10 +39,31 @@ func TestScanSaysThatTheServerRunsAnotherCopy(t *testing.T) {
+ 	}
+ }
+ 
++// Without a cached copy the scanner reads the working_dir, which does not hold
++// the package either.
++func TestScanOfTheWorkingDirSaysThatThePackageMayDiffer(t *testing.T) {
++	home, dir := t.TempDir(), t.TempDir()
++	t.Setenv("HOME", home)
++	t.Setenv("USERPROFILE", home)
++	svc := NewService(newMockStorage(), NewRegistry(dir, zap.NewNop()), NewDockerRunner(zap.NewNop()), dir, zap.NewNop())
++	svc.SetServerInfoProvider(&scanSpyProvider{info: &ServerInfo{
++		Name: "srv", Protocol: "stdio", Command: "npx", Args: []string{"-y", "pkg"}, WorkingDir: t.TempDir(),
++	}})
++	svc.SetIsolationModeResolver(func(string) string { return "mxc" })
++	svc.SetDeepScan(true, nil)
++	job, err := svc.StartScan(context.Background(), "srv", true, nil, "")
++	require.NoError(t, err)
++	waitForScanIdle(t, svc, "srv")
++	require.Equal(t, "working_dir", job.ScanContext.SourceMethod)
++	require.True(t, job.ScanContext.SourceMayDiffer)
++}
++
+ func TestScannedPackageMayDiffer(t *testing.T) {
+-	for _, method := range []string{"npx_cache", "uvx_cache", "npm_pack", "pip_download"} {
+-		require.True(t, scannedPackageMayDiffer("mxc", method), method)
+-		require.False(t, scannedPackageMayDiffer("sandbox", method), method)
++	npx := &ServerInfo{Command: "npx", Args: []string{"-y", "pkg"}}
++	for _, method := range []string{"npx_cache", "uvx_cache", "npm_pack", "pip_download", "working_dir"} {
++		require.True(t, scannedPackageMayDiffer("mxc", method, npx), method)
++		require.False(t, scannedPackageMayDiffer("sandbox", method, npx), method)
+ 	}
+-	require.False(t, scannedPackageMayDiffer("mxc", "working_dir"), "the server runs these files")
++	node := &ServerInfo{Command: "node", Args: []string{"server.js"}}
++	require.False(t, scannedPackageMayDiffer("mxc", "working_dir", node), "the server runs these files")
+ }
+diff --git a/internal/upstream/core/mxc.go b/internal/upstream/core/mxc.go
+index 95554adfb..3f6ac9e7e 100644
+--- a/internal/upstream/core/mxc.go
++++ b/internal/upstream/core/mxc.go
+@@ -92,6 +92,9 @@ func mxcHidden(cfg *config.Config) ([]string, error) {
+ 	}
+ 	// The default data directory can belong to another mcpproxy.
+ 	hidden := []string{cfg.DataDir, filepath.Join(home, config.DefaultDataDir), logDir}
++	// After a change of log_dir, loggers that already run still write to the
++	// old folder. This server's own log is only one of them.
++	hidden = append(hidden, logs.UsedDirs()...)
+ 	if cfg.Logging != nil && cfg.Logging.LogDir != "" {
+ 		if logDir, err = logs.ExpandLogDir(cfg.Logging.LogDir); err != nil {
+ 			return nil, err
+diff --git a/internal/upstream/core/mxc_test.go b/internal/upstream/core/mxc_test.go
+index 0cdc17ada..cd81de4e1 100644
+--- a/internal/upstream/core/mxc_test.go
++++ b/internal/upstream/core/mxc_test.go
+@@ -143,6 +143,31 @@ func TestMXCHidesLogsInTheHomeFolder(t *testing.T) {
+ 	assert.Contains(t, hidden, filepath.Join(home, "proxy-logs"))
+ }
+ 
++// A client that is kept after a hot reload still writes to the old log folder.
++// No server may read it, also one that was added after the change.
++func TestMXCHidesTheOldLogFolderAfterAReload(t *testing.T) {
++	before, after := t.TempDir(), t.TempDir()
++	newClient := func(name, logDir string) *Client {
++		global := &config.Config{DataDir: t.TempDir(), Logging: &config.LogConfig{LogDir: logDir, Level: "info"}}
++		c, err := NewClient(name, &config.ServerConfig{Name: name, Protocol: "stdio", Command: "unused"},
++			zap.NewNop(), global.Logging, global, nil, nil)
++		require.NoError(t, err)
++		t.Cleanup(func() { _ = c.upstreamLogCloser.Close() })
++		return c
++	}
++	kept, added := newClient("kept", before), newClient("added", after)
++	kept.SetGlobalConfig(added.globalConfig)
++	kept.adoptLiveConfig()
++	kept.upstreamLogger.Info("after the reload")
++	require.FileExists(t, filepath.Join(before, logs.ServerLogFilename("kept")))
++
++	for _, c := range []*Client{kept, added} {
++		hidden, err := mxcHidden(c.launchConfig)
++		require.NoError(t, err)
++		assert.Subset(t, hidden, []string{before, after}, c.config.Name)
++	}
++}
++
+ // A dotfiles setup links the config file to a file in another folder.
+ func TestMXCHidesTheTargetOfALinkedConfig(t *testing.T) {
+ 	data, dotfiles := t.TempDir(), t.TempDir()
