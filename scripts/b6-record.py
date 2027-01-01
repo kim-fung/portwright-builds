@@ -5,18 +5,32 @@ AndroidMic adjusts the playback speed by up to 2% (MAX_RATIO_OFFSET in playout.r
 machine stands still for a moment, it takes that for a slow sound card and plays faster for a while, on every kind of PC. So the whole stream is recorded,
 every standstill is listed, and the tone must be exact without one and within the 2% of the app after one. The last seconds are checked.
 The virtual sound card has its own clock. Its real speed is measured with the clock that also paces the phone, and tones are given in real Hz.
-phone <seconds> <file.wav> tone|voice [<expected tone> <allowed difference>]"""
-import faulthandler, socket, struct, sys, threading, time, wave
+phone <seconds> <file.wav> tone|voice [<expected tone> <allowed difference>]
+control <seconds> <file.wav> tone 1000 3: the same recording, but a small Python program plays the tone. Shows what the machine does without the app."""
+import faulthandler, os, socket, struct, subprocess, sys, threading, time, wave
 import numpy as np
 import sounddevice as sd
 
 faulthandler.enable()
 args = sys.argv[1:]
+if args[0] == 'play':
+    hosts = sd.query_hostapis()
+    out = next(i for i, d in enumerate(sd.query_devices()) if d['max_output_channels'] and d['name'].startswith('Speakers') and 'VB-Audio' in d['name'] and hosts[d['hostapi']]['name'] == 'Windows WASAPI')
+    at = 0
+    def tone(data, frames, when, status):
+        global at
+        data[:] = 0.5 * np.sin(2 * np.pi * 1000 * (at + np.arange(frames)) / 48000)[:, None]
+        at += frames
+    player = sd.OutputStream(48000, device=out, channels=2, dtype='float32', latency='low', callback=tone)
+    player.start()
+    time.sleep(float(args[1]))
+    os._exit(0)
+control = args[0] == 'control'
 phone = args[0] == 'phone'
-if phone:
+if phone or control:
     args.pop(0)
 seconds, file = float(args.pop(0)), args.pop(0)
-kind = args.pop(0) if phone else ''
+kind = args.pop(0) if phone or control else ''
 RATE = 44100
 WARM_UP = 70 if kind == 'tone' else 2
 
@@ -60,6 +74,8 @@ def send(stop, problem):
         problem.append(e)
 
 stop, problem = threading.Event(), []
+if control:
+    subprocess.Popen([sys.executable, __file__, 'play', str(WARM_UP + seconds + 5)])
 if phone:
     threading.Thread(target=send, args=(stop, problem), daemon=True).start()
     time.sleep(0 if kind == 'tone' else WARM_UP)

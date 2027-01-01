@@ -32,7 +32,7 @@ jobs:
       with:
         name: androidmic-windows
         path: build
-        run-id: 53116167388
+        run-id: 53131822601
         github-token: ${{ github.token }}
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
       with:
@@ -58,6 +58,28 @@ jobs:
         New-Item -ItemType Directory -Force $folder | Out-Null
         Set-Content "$folder\AndroidMic.toml" "connection_mode = `"Tcp`"`nip = `"127.0.0.1`"`nport = 54345`nauto_connect = true`ntarget_latency_ms = 100"
         'Start-Sleep 5; Get-NetTCPConnection -LocalPort 54345 -State Listen | Format-Table LocalAddress, LocalPort, OwningProcess' | Set-Content "$env:RUNNER_TEMP\wait.ps1"
+    - name: Control without the app
+      shell: pwsh
+      run: |-
+        python tools/scripts/b6-record.py control 6 control.wav tone 1000 3
+        'Started during the control:'; Get-Process | Where-Object { $_.StartTime -gt (Get-Date).AddSeconds(-80) } | Sort-Object StartTime | Format-Table StartTime, ProcessName, CPU
+        exit 0
+    # GitHub's Arm64 machine has a desktop Windows, which sets up OneDrive and more some minutes after the first login. The sound stands still meanwhile.
+    - name: Wait until Windows is quiet
+      shell: pwsh
+      run: |-
+        $login = (Get-Process explorer -ErrorAction Ignore | Sort-Object StartTime | Select-Object -First 1).StartTime
+        if (-not $login) { $login = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime }
+        $quiet = 0
+        foreach ($i in 1..60) {
+          Get-Process OneDrive* -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore
+          $load = (Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average
+          $quiet = if ($load -lt 15) { $quiet + 1 } else { 0 }
+          $minutes = ((Get-Date) - $login).TotalMinutes
+          if ($quiet -ge 6 -and $minutes -gt 8) { break }
+          Start-Sleep 10
+        }
+        '{0:N1} minutes after the login, load {1}%, quiet checks in a row: {2}' -f $minutes, $load, $quiet
     - uses: ./tools/start-test
       with:
         path: build/${{ matrix.target }}-pc-windows-msvc/release/*setup.exe
@@ -137,12 +159,13 @@ jobs:
         $more = @'
             #[test]
             fn playback_standstill() {
-                for standstill in [0.0, 0.3] {
+                for standstill in [0.0, 0.3, 0.5] {
                     let (mut writer, reader) = channel(SR as usize * 2);
                     let clock = writer.clock.clone();
                     let mut playout = Playout::new(reader, 1, SR, Duration::from_millis(100));
                     let (mut t, mut n, mut waiting) = (0.0f64, 0usize, standstill);
                     let mut buf = [0.0f32; 480];
+                    let mut silent = 0;
                     while t < 102.5 {
                         if t >= 57.5 {
                             t += waiting;
@@ -158,9 +181,12 @@ jobs:
                         }
                         clock.fake_now.store((t * 1e9) as u64, Ordering::Relaxed);
                         playout.fill(&mut buf);
+                        if t > 58.5 {
+                            silent += buf.iter().filter(|s| s.abs() < 0.001).count();
+                        }
                         t += 0.01;
                     }
-                    println!("RESULT {}: {:.0} ms standstill, a 1000 Hz tone is played at {:.3} Hz", std::env::consts::ARCH, standstill * 1000.0, playout.ratio * 1000.0);
+                    println!("RESULT {}: {:.0} ms standstill, a 1000 Hz tone is played at {:.3} Hz, {:.0} ms of silence in the 44 s after it", std::env::consts::ARCH, standstill * 1000.0, playout.ratio * 1000.0, silent as f64 / 48.0);
                 }
             }
 
