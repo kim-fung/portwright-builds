@@ -1,4 +1,4 @@
-# Why did the tone come out 0.45% too high on Arm64 in run 53116167388? Three sound tests for each machine with the installers of that run, and the app's own code with a standstill of the sound output built in. Publishes nothing.
+# Why does the tone of AndroidMic break up on GitHub's Arm64 machine? The app and a small Python program play at the same time, for the Arm64 and the x64 app on the same machine, without load, with load, and with load and a high priority for the app. Publishes nothing.
 name: AndroidMic sound test
 'on':
   workflow_dispatch: null
@@ -10,15 +10,15 @@ permissions:
   actions: read
 jobs:
   start:
-    name: Install, start and send sound (${{ matrix.arch }}, ${{ matrix.try }})
+    name: ${{ matrix.arch }} app on ${{ matrix.os }} (${{ matrix.try }})
     strategy:
       fail-fast: false
       matrix:
+        os: [windows-11-arm, windows-latest]
         arch: [arm64, x64]
         try: [1, 2, 3]
-        include:
-        - { os: windows-11-arm, arch: arm64, target: aarch64 }
-        - { os: windows-latest, arch: x64, target: x86_64 }
+        exclude:
+        - { os: windows-latest, arch: arm64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     env:
@@ -40,14 +40,6 @@ jobs:
     - name: Add a virtual sound device
       shell: pwsh
       run: ./tools/scripts/b6-cable.ps1
-    - name: Install the released x64 version first
-      if: matrix.arch == 'arm64'
-      shell: pwsh
-      run: |-
-        $ErrorActionPreference='Stop'
-        Invoke-WebRequest https://github.com/teamclouday/AndroidMic/releases/download/2.2.12/android-mic_2.2.12_x64-setup.exe -OutFile old-setup.exe
-        Start-Process ./old-setup.exe /S -Wait
-        Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction Ignore | Where-Object DisplayName -Match 'AndroidMic|android-mic' | Format-List DisplayName, DisplayVersion, InstallLocation
     - name: Settings for the test
       shell: pwsh
       run: |-
@@ -58,13 +50,16 @@ jobs:
         New-Item -ItemType Directory -Force $folder | Out-Null
         Set-Content "$folder\AndroidMic.toml" "connection_mode = `"Tcp`"`nip = `"127.0.0.1`"`nport = 54345`nauto_connect = true`ntarget_latency_ms = 100"
         'Start-Sleep 5; Get-NetTCPConnection -LocalPort 54345 -State Listen | Format-Table LocalAddress, LocalPort, OwningProcess' | Set-Content "$env:RUNNER_TEMP\wait.ps1"
-    - name: Control without the app
+    # GitHub's Arm64 machine has a desktop Windows, which sets up OneDrive for its new user in the middle of the test
+    - name: Remove OneDrive
       shell: pwsh
       run: |-
-        python tools/scripts/b6-record.py control 6 control.wav tone 1000 3
-        'Started during the control:'; Get-Process | Where-Object { $_.StartTime -gt (Get-Date).AddSeconds(-80) } | Sort-Object StartTime | Format-Table StartTime, ProcessName, CPU
-        exit 0
-    # GitHub's Arm64 machine has a desktop Windows, which sets up OneDrive and more some minutes after the first login. The sound stands still meanwhile.
+        New-Item HKLM:\SOFTWARE\Policies\Microsoft\Windows\OneDrive -Force | Set-ItemProperty -Name DisableFileSyncNGSC -Value 1 -Type DWord
+        Get-Process OneDrive* -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore
+        Get-ScheduledTask OneDrive* -ErrorAction Ignore | Unregister-ScheduledTask -Confirm:$false
+        foreach ($file in "$env:SystemRoot\System32\OneDriveSetup.exe", "$env:SystemRoot\SysWOW64\OneDriveSetup.exe") { if (Test-Path $file) { $file; Start-Process $file /uninstall -Wait } }
+        Remove-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run OneDrive* -ErrorAction Ignore
+        "OneDrive processes left: $(@(Get-Process OneDrive* -ErrorAction Ignore).Count)"
     - name: Wait until Windows is quiet
       shell: pwsh
       run: |-
@@ -72,7 +67,6 @@ jobs:
         if (-not $login) { $login = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime }
         $quiet = 0
         foreach ($i in 1..60) {
-          Get-Process OneDrive* -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore
           $load = (Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average
           $quiet = if ($load -lt 15) { $quiet + 1 } else { 0 }
           $minutes = ((Get-Date) - $login).TotalMinutes
@@ -82,7 +76,7 @@ jobs:
         '{0:N1} minutes after the login, load {1}%, quiet checks in a row: {2}' -f $minutes, $load, $quiet
     - uses: ./tools/start-test
       with:
-        path: build/${{ matrix.target }}-pc-windows-msvc/release/*setup.exe
+        path: build/${{ matrix.arch == 'arm64' && 'aarch64' || 'x86_64' }}-pc-windows-msvc/release/*setup.exe
         main: android-mic.exe
         window: 'true'
         expect: ${{ matrix.arch }}
@@ -92,104 +86,19 @@ jobs:
           . ./tools/scripts/b6-window.ps1
           Hide-Window $env:APP_PROCESS_ID
           . "$env:RUNNER_TEMP\wait.ps1"
-          python tools/scripts/b6-record.py phone 6 "$env:RESULTS/tone.wav" tone 1000 3
-          $tone = $LASTEXITCODE
-          'Started during the stream:'; Get-Process | Where-Object { $_.StartTime -gt (Get-Date).AddSeconds(-80) } | Sort-Object StartTime | Format-Table StartTime, ProcessName, CPU
-          if ($tone) { throw 'The tone did not arrive as expected' }
-          Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction Ignore | Where-Object DisplayName -Match 'AndroidMic|android-mic' | Format-List DisplayName, DisplayVersion, InstallLocation
-          Get-Process android-mic | Format-List Path
-          "APP=$env:APP_PATH" >> $env:GITHUB_ENV
-        artifact: androidmic-start-${{ matrix.arch }}-${{ matrix.try }}
-    - name: Noise reduction with both libraries
-      shell: pwsh
-      run: |-
-        $ErrorActionPreference='Stop'
-        . ./tools/scripts/b6-window.ps1
-        Get-Process android-mic -ErrorAction Ignore | Stop-Process -Force
-        $config = "$env:APPDATA\teamclouday\AndroidMic\config\AndroidMic.toml"
-        foreach ($kind in 'none', 'Rnnoise', 'Speexdsp') {
-          Start-Sleep 3
-          $more = if ($kind -eq 'none') { 'denoise = false' } else { "denoise = true`ndenoise_kind = `"$kind`"" }
-          Set-Content $config "connection_mode = `"Tcp`"`nip = `"127.0.0.1`"`nport = 54345`nauto_connect = true`ntarget_latency_ms = 100`n$more"
-          $app = Start-Process $env:APP -PassThru
-          Start-Sleep 12; Hide-Window $app.Id; Start-Sleep 3
-          Write-Host "Noise reduction: $kind"
-          python tools/scripts/b6-record.py phone 6 "$kind.wav" voice
-          if ($LASTEXITCODE) { throw "${kind}: the recording failed with exit code $LASTEXITCODE" }
-          if ($app.HasExited) { throw "${kind}: the app ended with exit code $($app.ExitCode)" }
-          Stop-Process -Id $app.Id -Force
-        }
+          $env:SECOND_TONE = '1'
+          foreach ($test in 'quiet 1', 'quiet 2', 'load', 'load, high priority', 'load again') {
+            $env:LABEL = $test
+            $env:LOAD_AT = if ($test -match 'load') { '30' } else { '' }
+            (Get-Process -Id $env:APP_PROCESS_ID).PriorityClass = if ($test -match 'high') { 'High' } else { 'Normal' }
+            "== $test"; $from = Get-Date
+            python tools/scripts/b6-record.py phone 6 "$env:RESULTS/$($test -replace '\W+', '-').wav" tone
+            if ($LASTEXITCODE) { throw 'The recording failed' }
+            Get-Process | Where-Object { $_.StartTime -gt $from -and $_.ProcessName -ne 'python' } | Sort-Object StartTime | ForEach-Object { '  started at {0:N0} s: {1}' -f ($_.StartTime - $from).TotalSeconds, $_.ProcessName }
+            Start-Sleep 4
+          }
+        artifact: androidmic-two-tones-${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.try }}
     - name: Show the log of the app
       if: ${{ !cancelled() }}
       shell: pwsh
       run: Get-ChildItem "$env:LOCALAPPDATA\teamclouday\AndroidMic" -Recurse -Filter *.log | ForEach-Object { $_.FullName; Get-Content $_ -Tail 60 }
-  code:
-    name: Real code with a standstill (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-11-arm, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        repository: teamclouday/AndroidMic
-        ref: e2171b11580a5f7f131faa78e7d6c6ae6a8456a2
-        persist-credentials: false
-    # The build of rnnoise2-sys downloads this file for every target and gives up after 30 seconds, but the server is slow at times
-    - name: Get the noise reduction model
-      shell: pwsh
-      run: |-
-        $file = "$env:RUNNER_TEMP\rnnoise_data-0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37.tar.gz"
-        curl.exe -fsSL --retry 8 --retry-all-errors --max-time 900 -o $file https://media.xiph.org/rnnoise/models/rnnoise_data-0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37.tar.gz
-        if ($LASTEXITCODE -or (Get-FileHash $file).Hash -ne '0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37') { throw 'The download failed' }
-        "RNNOISE_MODEL_PATH=$file" >> $env:GITHUB_ENV
-    - name: Tests
-      shell: pwsh
-      working-directory: RustApp
-      run: |-
-        $PSNativeCommandUseErrorActionPreference=$true; $ErrorActionPreference='Stop'
-        choco install protoc -y --no-progress
-        rustup toolchain install stable --profile minimal
-        $file = "$PWD\src\audio\playout.rs"
-        $mark = "    #[test]`n    fn trend_finds_the_rate()"
-        $text = [IO.File]::ReadAllText($file).Replace("`r`n", "`n")
-        if (-not $text.Contains($mark)) { throw 'The place for the test is missing' }
-        $more = @'
-            #[test]
-            fn playback_standstill() {
-                for standstill in [0.0, 0.3, 0.5] {
-                    let (mut writer, reader) = channel(SR as usize * 2);
-                    let clock = writer.clock.clone();
-                    let mut playout = Playout::new(reader, 1, SR, Duration::from_millis(100));
-                    let (mut t, mut n, mut waiting) = (0.0f64, 0usize, standstill);
-                    let mut buf = [0.0f32; 480];
-                    let mut silent = 0;
-                    while t < 102.5 {
-                        if t >= 57.5 {
-                            t += waiting;
-                            waiting = 0.0;
-                        }
-                        while 26.5 + (n + 1) as f64 * 0.01 <= t {
-                            n += 1;
-                            for _ in 0..480 {
-                                let _ = writer.producer.push(0.1);
-                            }
-                            clock.fake_now.store(((26.5 + n as f64 * 0.01) * 1e9) as u64, Ordering::Relaxed);
-                            writer.commit(480);
-                        }
-                        clock.fake_now.store((t * 1e9) as u64, Ordering::Relaxed);
-                        playout.fill(&mut buf);
-                        if t > 58.5 {
-                            silent += buf.iter().filter(|s| s.abs() < 0.001).count();
-                        }
-                        t += 0.01;
-                    }
-                    println!("RESULT {}: {:.0} ms standstill, a 1000 Hz tone is played at {:.3} Hz, {:.0} ms of silence in the 44 s after it", std::env::consts::ARCH, standstill * 1000.0, playout.ratio * 1000.0, silent as f64 / 48.0);
-                }
-            }
-
-        '@
-        [IO.File]::WriteAllText($file, $text.Replace($mark, $more.Replace("`r`n", "`n") + "`n" + $mark))
-        cargo test --locked playout -- --nocapture --test-threads=1

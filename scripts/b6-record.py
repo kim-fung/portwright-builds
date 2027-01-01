@@ -6,20 +6,28 @@ machine stands still for a moment, it takes that for a slow sound card and plays
 every standstill is listed, and the tone must be exact without one and within the 2% of the app after one. The last seconds are checked.
 The virtual sound card has its own clock. Its real speed is measured with the clock that also paces the phone, and tones are given in real Hz.
 phone <seconds> <file.wav> tone|voice [<expected tone> <allowed difference>]
-control <seconds> <file.wav> tone 1000 3: the same recording, but a small Python program plays the tone. Shows what the machine does without the app."""
+control <seconds> <file.wav> tone 1000 3: the same recording, but a small Python program plays the tone. Shows what the machine does without the app.
+With SECOND_TONE=1 a small Python program plays 3000 Hz at the same time as the app plays 1000 Hz. A gap in both tones comes from the machine, a gap in one from that program.
+LOAD_AT=<second> keeps all processor cores busy for 6 seconds from then on."""
 import faulthandler, os, socket, struct, subprocess, sys, threading, time, wave
 import numpy as np
 import sounddevice as sd
 
 faulthandler.enable()
 args = sys.argv[1:]
+if args[0] == 'busy':
+    end = time.perf_counter() + 6
+    while time.perf_counter() < end:
+        pass
+    os._exit(0)
 if args[0] == 'play':
+    pitch, level = (float(args[2]), 0.2) if len(args) > 2 else (1000, 0.5)
     hosts = sd.query_hostapis()
     out = next(i for i, d in enumerate(sd.query_devices()) if d['max_output_channels'] and d['name'].startswith('Speakers') and 'VB-Audio' in d['name'] and hosts[d['hostapi']]['name'] == 'Windows WASAPI')
     at = 0
     def tone(data, frames, when, status):
         global at
-        data[:] = 0.5 * np.sin(2 * np.pi * 1000 * (at + np.arange(frames)) / 48000)[:, None]
+        data[:] = level * np.sin(2 * np.pi * pitch * (at + np.arange(frames)) / 48000)[:, None]
         at += frames
     player = sd.OutputStream(48000, device=out, channels=2, dtype='float32', latency='low', callback=tone)
     player.start()
@@ -74,6 +82,16 @@ def send(stop, problem):
         problem.append(e)
 
 stop, problem = threading.Event(), []
+two = bool(os.environ.get('SECOND_TONE'))
+if two:
+    subprocess.Popen([sys.executable, __file__, 'play', str(WARM_UP + seconds + 5), '3000'])
+    time.sleep(3)
+busy_at = float(os.environ.get('LOAD_AT') or 0)
+if busy_at:
+    def busy():
+        for _ in range(os.cpu_count() * 2):
+            subprocess.Popen([sys.executable, __file__, 'busy'])
+    timer = threading.Timer(busy_at, busy); timer.daemon = True; timer.start()
 if control:
     subprocess.Popen([sys.executable, __file__, 'play', str(WARM_UP + seconds + 5)])
 if phone:
@@ -107,6 +125,27 @@ if problem:
 with wave.open(file, 'wb') as w:
     w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
     w.writeframes((np.clip(x, -1, 1) * 32767).astype('<i2').tobytes())
+if two:
+    n = rate // 200
+    parts = x[:len(x) // n * n].reshape(-1, n)
+    def gaps(f):
+        level = np.abs(parts @ np.exp(-2j * np.pi * f / rate * np.arange(n)))
+        on = np.flatnonzero(level > 0.3 * np.median(level))
+        print(f'  {f} Hz: middle level {np.median(level) * 2 / n:.2f}')
+        return [(a * n / rate, (b - a - 1) * 5) for a, b in zip(on, on[1:]) if b - a > 2 and a * n / rate > 5]
+    app, other = gaps(1000), gaps(3000)
+    shared = [g for g in app if any(abs(g[0] - o[0]) < 0.1 for o in other)]
+    for name, found in ('app', app), ('python', other):
+        print(f'  gaps of {name}:', ' '.join(f'{at:.1f}s/{ms}ms' for at, ms in found[:25]) or 'none')
+    # the recorder itself stood still: sound is missing compared with the clock
+    behind = (np.array(times) - times[0]) * speed - (ends - ends[0])
+    lost = [f'{times[i] - times[0]:.1f}s/{(behind[i:i + 50].min() - behind[i - 50:i].min()) / rate * 1000:.0f}ms' for i in range(50, len(behind) - 50, 50) if (behind[i:i + 50].min() - behind[i - 50:i].min()) / rate > 0.05]
+    print('  sound card itself stood still:', ' '.join(lost) or 'never')
+    tail = x[-int(seconds * rate):]
+    s = np.abs(np.fft.rfft(tail * np.hanning(len(tail)))); f = np.fft.rfftfreq(len(tail), 1 / speed)
+    low = f < 2000
+    print(f"SUMMARY {os.environ.get('LABEL', '')}: app {len(app)} gaps {sum(g[1] for g in app)} ms, of them {len(shared)} also in the other tone; python {len(other)} gaps {sum(g[1] for g in other)} ms; last tone {f[low][s[low].argmax()]:.1f} Hz")
+    os._exit(0)
 stops = []
 if kind == 'tone':
     # the recorder itself stood still: sound is missing compared with the clock
