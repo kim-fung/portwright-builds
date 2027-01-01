@@ -1,0 +1,620 @@
+# Checks the `if:` lines in the change for Nagstamon, taken from both release workflows. Jobs fail or are cancelled on purpose; only the Check jobs must pass. Publishes nothing.
+name: Nagstamon release jobs with a failing Arm64 build
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-nagstamon-timeout.yml
+permissions:
+  contents: read
+jobs:
+  latest-arm-step-limit-test:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-arm-step-limit-macos-arm:
+    needs:
+    - latest-arm-step-limit-test
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-arm-step-limit-windows-64:
+    needs:
+    - latest-arm-step-limit-test
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-arm-step-limit-windows-64-debug:
+    needs:
+    - latest-arm-step-limit-test
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-arm-step-limit-windows-arm64:
+    needs:
+    - latest-arm-step-limit-test
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+    - timeout-minutes: 1
+      run: sleep 600
+  latest-arm-step-limit-github-release:
+    needs:
+    - latest-arm-step-limit-macos-arm
+    - latest-arm-step-limit-windows-64
+    - latest-arm-step-limit-windows-64-debug
+    - latest-arm-step-limit-windows-arm64
+    if: '!cancelled() &&  needs.latest-arm-step-limit-macos-arm.result == ''success'' &&   needs.latest-arm-step-limit-windows-64.result == ''success'' && needs.latest-arm-step-limit-windows-64-debug.result == ''success'''
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-arm-step-limit-windows-64-codesigning:
+    needs:
+    - latest-arm-step-limit-macos-arm
+    - latest-arm-step-limit-windows-64
+    - latest-arm-step-limit-windows-64-debug
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-arm-step-limit-github-release-codesigning:
+    needs:
+    - latest-arm-step-limit-github-release
+    - latest-arm-step-limit-windows-64-codesigning
+    if: ${{ !cancelled() && needs.latest-arm-step-limit-github-release.result == 'success' && needs.latest-arm-step-limit-windows-64-codesigning.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-arm-step-limit-check:
+    name: Check latest-arm-step-limit
+    if: always()
+    needs:
+    - latest-arm-step-limit-windows-arm64
+    - latest-arm-step-limit-windows-64
+    - latest-arm-step-limit-github-release
+    - latest-arm-step-limit-github-release-codesigning
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        WANT: success
+      run: |-
+        echo "$NEEDS"
+        for j in latest-arm-step-limit-github-release latest-arm-step-limit-github-release-codesigning; do
+          got=$(jq -r --arg j "$j" '.[$j].result' <<< "$NEEDS"); echo "$j: $got. Expected: $WANT."
+          if [ "$WANT" = success ]; then [ "$got" = success ]; else [ "$got" != success ]; fi || exit 1
+        done
+  latest-arm-cancelled-test:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-arm-cancelled-macos-arm:
+    needs:
+    - latest-arm-cancelled-test
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-arm-cancelled-windows-64:
+    needs:
+    - latest-arm-cancelled-test
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-arm-cancelled-windows-64-debug:
+    needs:
+    - latest-arm-cancelled-test
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-arm-cancelled-windows-arm64:
+    needs:
+    - latest-arm-cancelled-test
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 1
+    steps:
+    - run: sleep 600
+  latest-arm-cancelled-github-release:
+    needs:
+    - latest-arm-cancelled-macos-arm
+    - latest-arm-cancelled-windows-64
+    - latest-arm-cancelled-windows-64-debug
+    - latest-arm-cancelled-windows-arm64
+    if: '!cancelled() &&  needs.latest-arm-cancelled-macos-arm.result == ''success'' &&   needs.latest-arm-cancelled-windows-64.result == ''success'' && needs.latest-arm-cancelled-windows-64-debug.result == ''success'''
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-arm-cancelled-windows-64-codesigning:
+    needs:
+    - latest-arm-cancelled-macos-arm
+    - latest-arm-cancelled-windows-64
+    - latest-arm-cancelled-windows-64-debug
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-arm-cancelled-github-release-codesigning:
+    needs:
+    - latest-arm-cancelled-github-release
+    - latest-arm-cancelled-windows-64-codesigning
+    if: ${{ !cancelled() && needs.latest-arm-cancelled-github-release.result == 'success' && needs.latest-arm-cancelled-windows-64-codesigning.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-arm-cancelled-check:
+    name: Check latest-arm-cancelled
+    if: always()
+    needs:
+    - latest-arm-cancelled-windows-arm64
+    - latest-arm-cancelled-windows-64
+    - latest-arm-cancelled-github-release
+    - latest-arm-cancelled-github-release-codesigning
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        WANT: success
+      run: |-
+        echo "$NEEDS"
+        for j in latest-arm-cancelled-github-release latest-arm-cancelled-github-release-codesigning; do
+          got=$(jq -r --arg j "$j" '.[$j].result' <<< "$NEEDS"); echo "$j: $got. Expected: $WANT."
+          if [ "$WANT" = success ]; then [ "$got" = success ]; else [ "$got" != success ]; fi || exit 1
+        done
+  latest-x64-failed-test:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-x64-failed-macos-arm:
+    needs:
+    - latest-x64-failed-test
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-x64-failed-windows-64:
+    needs:
+    - latest-x64-failed-test
+    runs-on: ubuntu-24.04
+    steps:
+    - run: exit 1
+  latest-x64-failed-windows-64-debug:
+    needs:
+    - latest-x64-failed-test
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-x64-failed-windows-arm64:
+    needs:
+    - latest-x64-failed-test
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+    - run: echo ok
+  latest-x64-failed-github-release:
+    needs:
+    - latest-x64-failed-macos-arm
+    - latest-x64-failed-windows-64
+    - latest-x64-failed-windows-64-debug
+    - latest-x64-failed-windows-arm64
+    if: '!cancelled() &&  needs.latest-x64-failed-macos-arm.result == ''success'' &&   needs.latest-x64-failed-windows-64.result == ''success'' && needs.latest-x64-failed-windows-64-debug.result == ''success'''
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-x64-failed-windows-64-codesigning:
+    needs:
+    - latest-x64-failed-macos-arm
+    - latest-x64-failed-windows-64
+    - latest-x64-failed-windows-64-debug
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-x64-failed-github-release-codesigning:
+    needs:
+    - latest-x64-failed-github-release
+    - latest-x64-failed-windows-64-codesigning
+    if: ${{ !cancelled() && needs.latest-x64-failed-github-release.result == 'success' && needs.latest-x64-failed-windows-64-codesigning.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-x64-failed-check:
+    name: Check latest-x64-failed
+    if: always()
+    needs:
+    - latest-x64-failed-windows-arm64
+    - latest-x64-failed-windows-64
+    - latest-x64-failed-github-release
+    - latest-x64-failed-github-release-codesigning
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        WANT: not success
+      run: |-
+        echo "$NEEDS"
+        for j in latest-x64-failed-github-release latest-x64-failed-github-release-codesigning; do
+          got=$(jq -r --arg j "$j" '.[$j].result' <<< "$NEEDS"); echo "$j: $got. Expected: $WANT."
+          if [ "$WANT" = success ]; then [ "$got" = success ]; else [ "$got" != success ]; fi || exit 1
+        done
+  latest-x64-cancelled-test:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-x64-cancelled-macos-arm:
+    needs:
+    - latest-x64-cancelled-test
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-x64-cancelled-windows-64:
+    needs:
+    - latest-x64-cancelled-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+    - run: sleep 600
+  latest-x64-cancelled-windows-64-debug:
+    needs:
+    - latest-x64-cancelled-test
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-x64-cancelled-windows-arm64:
+    needs:
+    - latest-x64-cancelled-test
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+    - run: echo ok
+  latest-x64-cancelled-github-release:
+    needs:
+    - latest-x64-cancelled-macos-arm
+    - latest-x64-cancelled-windows-64
+    - latest-x64-cancelled-windows-64-debug
+    - latest-x64-cancelled-windows-arm64
+    if: '!cancelled() &&  needs.latest-x64-cancelled-macos-arm.result == ''success'' &&   needs.latest-x64-cancelled-windows-64.result == ''success'' && needs.latest-x64-cancelled-windows-64-debug.result == ''success'''
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-x64-cancelled-windows-64-codesigning:
+    needs:
+    - latest-x64-cancelled-macos-arm
+    - latest-x64-cancelled-windows-64
+    - latest-x64-cancelled-windows-64-debug
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-x64-cancelled-github-release-codesigning:
+    needs:
+    - latest-x64-cancelled-github-release
+    - latest-x64-cancelled-windows-64-codesigning
+    if: ${{ !cancelled() && needs.latest-x64-cancelled-github-release.result == 'success' && needs.latest-x64-cancelled-windows-64-codesigning.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  latest-x64-cancelled-check:
+    name: Check latest-x64-cancelled
+    if: always()
+    needs:
+    - latest-x64-cancelled-windows-arm64
+    - latest-x64-cancelled-windows-64
+    - latest-x64-cancelled-github-release
+    - latest-x64-cancelled-github-release-codesigning
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        WANT: not success
+      run: |-
+        echo "$NEEDS"
+        for j in latest-x64-cancelled-github-release latest-x64-cancelled-github-release-codesigning; do
+          got=$(jq -r --arg j "$j" '.[$j].result' <<< "$NEEDS"); echo "$j: $got. Expected: $WANT."
+          if [ "$WANT" = success ]; then [ "$got" = success ]; else [ "$got" != success ]; fi || exit 1
+        done
+  stable-arm-step-limit-test:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-arm-step-limit-macos-arm:
+    needs:
+    - stable-arm-step-limit-test
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-arm-step-limit-windows-64:
+    needs:
+    - stable-arm-step-limit-test
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-arm-step-limit-windows-64-debug:
+    needs:
+    - stable-arm-step-limit-test
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-arm-step-limit-windows-arm64:
+    needs:
+    - stable-arm-step-limit-test
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+    - timeout-minutes: 1
+      run: sleep 600
+  stable-arm-step-limit-repo-debian:
+    needs:
+    - stable-arm-step-limit-macos-arm
+    - stable-arm-step-limit-windows-64
+    - stable-arm-step-limit-windows-64-debug
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-arm-step-limit-repo-rpm-fedora:
+    needs:
+    - stable-arm-step-limit-repo-debian
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-arm-step-limit-repo-rpm-rhel:
+    needs:
+    - stable-arm-step-limit-repo-rpm-fedora
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-arm-step-limit-github-release:
+    needs:
+    - stable-arm-step-limit-repo-rpm-rhel
+    - stable-arm-step-limit-windows-arm64
+    if: ${{ !cancelled() && needs.stable-arm-step-limit-repo-rpm-rhel.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-arm-step-limit-check:
+    name: Check stable-arm-step-limit
+    if: always()
+    needs:
+    - stable-arm-step-limit-windows-arm64
+    - stable-arm-step-limit-windows-64
+    - stable-arm-step-limit-github-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        WANT: success
+      run: |-
+        echo "$NEEDS"
+        for j in stable-arm-step-limit-github-release; do
+          got=$(jq -r --arg j "$j" '.[$j].result' <<< "$NEEDS"); echo "$j: $got. Expected: $WANT."
+          if [ "$WANT" = success ]; then [ "$got" = success ]; else [ "$got" != success ]; fi || exit 1
+        done
+  stable-arm-cancelled-test:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-arm-cancelled-macos-arm:
+    needs:
+    - stable-arm-cancelled-test
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-arm-cancelled-windows-64:
+    needs:
+    - stable-arm-cancelled-test
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-arm-cancelled-windows-64-debug:
+    needs:
+    - stable-arm-cancelled-test
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-arm-cancelled-windows-arm64:
+    needs:
+    - stable-arm-cancelled-test
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 1
+    steps:
+    - run: sleep 600
+  stable-arm-cancelled-repo-debian:
+    needs:
+    - stable-arm-cancelled-macos-arm
+    - stable-arm-cancelled-windows-64
+    - stable-arm-cancelled-windows-64-debug
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-arm-cancelled-repo-rpm-fedora:
+    needs:
+    - stable-arm-cancelled-repo-debian
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-arm-cancelled-repo-rpm-rhel:
+    needs:
+    - stable-arm-cancelled-repo-rpm-fedora
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-arm-cancelled-github-release:
+    needs:
+    - stable-arm-cancelled-repo-rpm-rhel
+    - stable-arm-cancelled-windows-arm64
+    if: ${{ !cancelled() && needs.stable-arm-cancelled-repo-rpm-rhel.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-arm-cancelled-check:
+    name: Check stable-arm-cancelled
+    if: always()
+    needs:
+    - stable-arm-cancelled-windows-arm64
+    - stable-arm-cancelled-windows-64
+    - stable-arm-cancelled-github-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        WANT: success
+      run: |-
+        echo "$NEEDS"
+        for j in stable-arm-cancelled-github-release; do
+          got=$(jq -r --arg j "$j" '.[$j].result' <<< "$NEEDS"); echo "$j: $got. Expected: $WANT."
+          if [ "$WANT" = success ]; then [ "$got" = success ]; else [ "$got" != success ]; fi || exit 1
+        done
+  stable-x64-failed-test:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-x64-failed-macos-arm:
+    needs:
+    - stable-x64-failed-test
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-x64-failed-windows-64:
+    needs:
+    - stable-x64-failed-test
+    runs-on: ubuntu-24.04
+    steps:
+    - run: exit 1
+  stable-x64-failed-windows-64-debug:
+    needs:
+    - stable-x64-failed-test
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-x64-failed-windows-arm64:
+    needs:
+    - stable-x64-failed-test
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+    - run: echo ok
+  stable-x64-failed-repo-debian:
+    needs:
+    - stable-x64-failed-macos-arm
+    - stable-x64-failed-windows-64
+    - stable-x64-failed-windows-64-debug
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-x64-failed-repo-rpm-fedora:
+    needs:
+    - stable-x64-failed-repo-debian
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-x64-failed-repo-rpm-rhel:
+    needs:
+    - stable-x64-failed-repo-rpm-fedora
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-x64-failed-github-release:
+    needs:
+    - stable-x64-failed-repo-rpm-rhel
+    - stable-x64-failed-windows-arm64
+    if: ${{ !cancelled() && needs.stable-x64-failed-repo-rpm-rhel.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-x64-failed-check:
+    name: Check stable-x64-failed
+    if: always()
+    needs:
+    - stable-x64-failed-windows-arm64
+    - stable-x64-failed-windows-64
+    - stable-x64-failed-github-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        WANT: not success
+      run: |-
+        echo "$NEEDS"
+        for j in stable-x64-failed-github-release; do
+          got=$(jq -r --arg j "$j" '.[$j].result' <<< "$NEEDS"); echo "$j: $got. Expected: $WANT."
+          if [ "$WANT" = success ]; then [ "$got" = success ]; else [ "$got" != success ]; fi || exit 1
+        done
+  stable-x64-cancelled-test:
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-x64-cancelled-macos-arm:
+    needs:
+    - stable-x64-cancelled-test
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-x64-cancelled-windows-64:
+    needs:
+    - stable-x64-cancelled-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+    - run: sleep 600
+  stable-x64-cancelled-windows-64-debug:
+    needs:
+    - stable-x64-cancelled-test
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-x64-cancelled-windows-arm64:
+    needs:
+    - stable-x64-cancelled-test
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+    - run: echo ok
+  stable-x64-cancelled-repo-debian:
+    needs:
+    - stable-x64-cancelled-macos-arm
+    - stable-x64-cancelled-windows-64
+    - stable-x64-cancelled-windows-64-debug
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-x64-cancelled-repo-rpm-fedora:
+    needs:
+    - stable-x64-cancelled-repo-debian
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-x64-cancelled-repo-rpm-rhel:
+    needs:
+    - stable-x64-cancelled-repo-rpm-fedora
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-x64-cancelled-github-release:
+    needs:
+    - stable-x64-cancelled-repo-rpm-rhel
+    - stable-x64-cancelled-windows-arm64
+    if: ${{ !cancelled() && needs.stable-x64-cancelled-repo-rpm-rhel.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+    - run: echo ok
+  stable-x64-cancelled-check:
+    name: Check stable-x64-cancelled
+    if: always()
+    needs:
+    - stable-x64-cancelled-windows-arm64
+    - stable-x64-cancelled-windows-64
+    - stable-x64-cancelled-github-release
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Compare
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        WANT: not success
+      run: |-
+        echo "$NEEDS"
+        for j in stable-x64-cancelled-github-release; do
+          got=$(jq -r --arg j "$j" '.[$j].result' <<< "$NEEDS"); echo "$j: $got. Expected: $WANT."
+          if [ "$WANT" = success ]; then [ "$got" = success ]; else [ "$got" != success ]; fi || exit 1
+        done

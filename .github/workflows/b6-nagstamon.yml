@@ -1,0 +1,132 @@
+# Builds Nagstamon from a pinned commit with the change in patches/, with the steps of its release workflow. Installs the released x64 version, then the new installer over it, and shows the alerts of a small Alertmanager stand-in. Publishes nothing.
+name: Nagstamon on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-nagstamon.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    name: build (${{ matrix.arch }}, Python ${{ matrix.python }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - {arch: arm64, runner: windows-11-arm, python: 3.14.10, file: winarm64}
+        - {arch: arm64, runner: windows-11-arm, python: 3.14.3, file: winarm64}
+        - {arch: x64, runner: windows-2022, python: 3.14.10, file: win64}
+    defaults:
+      run:
+        shell: pwsh
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: HenriWahl/Nagstamon
+        ref: c4580e929b6328dbedc947091cd1bad623396930
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/nagstamon.patch
+        git diff --stat
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: ${{ matrix.python }}
+        architecture: ${{ matrix.arch }}
+    - name: Install the requirements
+      run: python -m pip install --no-warn-script-location -r build/requirements/windows.txt
+      timeout-minutes: 20
+    - name: Uninstall gssapi, as the x64 job does
+      if: matrix.arch == 'x64'
+      run: python -m pip uninstall -y gssapi requests-gssapi
+    - name: Build
+      run: cd ${{ github.workspace }}/build; python build.py
+      timeout-minutes: 20
+      env:
+        PYTHONPATH: ${{ github.workspace }}
+    - name: File names, sign-in methods and the project's tests
+      run: |-
+        $names = (Get-ChildItem build/dist/* -Include *.zip, *.exe).Name; $names
+        if ($names.Count -ne 2 -or @($names -match '-${{ matrix.file }}(_setup\.exe|\.zip)$').Count -ne 2) { throw 'Wrong file names' }
+        python -c "import platform, Nagstamon.servers.Generic as g; print(platform.machine(), 'ECP', g.ECP_AVAILABLE, 'Kerberos', g.KERBEROS_AVAILABLE); assert g.ECP_AVAILABLE and g.KERBEROS_AVAILABLE"
+        if ($LASTEXITCODE) { exit 1 }
+        python -m unittest (Get-ChildItem tests/test_*.py | ForEach-Object { "tests/$($_.Name)" })
+        if ($LASTEXITCODE) { exit 1 }
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      run: |-
+        python -m venv $env:RUNNER_TEMP\pwt
+        & $env:RUNNER_TEMP\pwt\Scripts\python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        & $env:RUNNER_TEMP\pwt\Scripts\python -m portwright inspect (Get-Item build/dist/*.zip).FullName
+        & $env:RUNNER_TEMP\pwt\Scripts\python -m portwright inspect (Get-Item build/dist/*_setup.exe).FullName
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: nagstamon-${{ matrix.arch }}-${{ matrix.python }}
+        path: |
+          build/dist/*.zip
+          build/dist/*.exe
+        retention-days: 3
+    - name: Install the released x64 version first
+      run: |-
+        $setup = "$env:RUNNER_TEMP\released_setup.exe"
+        Invoke-WebRequest https://github.com/HenriWahl/Nagstamon/releases/download/v3.18.2/Nagstamon-3.18.2-win64_setup.exe -OutFile $setup
+        if ((Get-FileHash $setup).Hash -ne 'a37a5b9a7b0844b378f91eafe30bdf4a856edb845dfb77e789ef11faf6d4ef86') { throw 'Wrong file' }
+        Start-Process $setup -ArgumentList /VERYSILENT, /SUPPRESSMSGBOXES, /NORESTART -Wait
+        Get-Item "$env:ProgramFiles\Nagstamon\Nagstamon.exe" | Format-List FullName, Length
+    - name: Alertmanager stand-in and settings
+      run: |-
+        @'
+        """Two alerts, in the format of Alertmanager's API. Writes each request to a log."""
+        import json, sys, datetime
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        log = open(sys.argv[1], 'a', buffering=1)
+        start = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=42)).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+        def alert(n, host, name, sev, text):
+            return {'fingerprint': str(n) * 16, 'startsAt': start, 'updatedAt': start, 'endsAt': start, 'generatorURL': 'http://127.0.0.1:9093/', 'receivers': [{'name': 'all'}],
+                    'status': {'state': 'active', 'silencedBy': [], 'inhibitedBy': []}, 'labels': {'alertname': name, 'instance': host, 'severity': sev}, 'annotations': {'summary': text}}
+        alerts = [alert(1, 'web01', 'DiskFull', 'critical', 'Disk is 97 percent full'), alert(2, 'db02', 'HighLoad', 'warning', 'Load is 12.5')]
+        class H(BaseHTTPRequestHandler):
+            def do_GET(self):
+                print('GET', self.path, self.headers.get('User-Agent'), file=log)
+                body = json.dumps(alerts if '/alerts' in self.path else []).encode()
+                self.send_response(200); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+            def log_message(self, *a): pass
+        ThreadingHTTPServer(('127.0.0.1', 9093), H).serve_forever()
+        '@ | Set-Content am.py
+        Start-Process python -ArgumentList am.py, "$env:RUNNER_TEMP\am.log" -WindowStyle Hidden
+        @'
+        from Nagstamon.config import conf, Server
+        s = Server(); s.name = 'Test'; s.type = 'Alertmanager'; s.monitor_url = s.monitor_cgi_url = 'http://127.0.0.1:9093'; s.save_password = True
+        conf.servers = {'Test': s}; conf.fullscreen = True; conf.statusbar_floating = False; conf.check_for_new_version = False; conf.unconfigured = False
+        conf.debug_mode = conf.debug_to_file = True
+        conf.save_config(); print(conf.configdir)
+        '@ | Set-Content settings.py
+        python settings.py
+        Get-ChildItem $HOME\.nagstamon -Recurse -File | Select-Object FullName
+    - uses: ./pw/start-test
+      with:
+        path: build/dist/*_setup.exe
+        main: nagstamon.exe
+        window: 'true'
+        seconds: '45'
+        expect: ${{ matrix.arch }}
+        script: |-
+          Start-Sleep 5
+          Get-Content $env:RUNNER_TEMP\am.log
+          if (-not (Select-String -Path $env:RUNNER_TEMP\am.log -Pattern 'GET /api/v2/alerts')) { throw 'Nagstamon did not ask for alerts' }
+          Copy-Item $env:RUNNER_TEMP\am.log, $HOME\nagstamon.log $env:RESULTS -ErrorAction Ignore
+          Get-Content $HOME\nagstamon.log -ErrorAction Ignore | Select-Object -Last 40
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $pic = [Drawing.Bitmap]::new($b.Width, $b.Height); $g = [Drawing.Graphics]::FromImage($pic)
+          $g.CopyFromScreen(0, 0, 0, 0, $pic.Size); $pic.Save("$env:RESULTS\alerts.png")
+          (Get-ChildItem "$env:ProgramFiles\Nagstamon\unins*.exe").Name
+        artifact: nagstamon-start-${{ matrix.arch }}-${{ matrix.python }}
