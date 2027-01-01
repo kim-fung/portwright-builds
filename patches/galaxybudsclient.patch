@@ -1,14 +1,15 @@
 diff --git a/.github/workflows/compile-windows.yml b/.github/workflows/compile-windows.yml
-index 3d208ef..8eb081a 100644
+index 3d208ef9..36003839 100644
 --- a/.github/workflows/compile-windows.yml
 +++ b/.github/workflows/compile-windows.yml
-@@ -63,6 +63,67 @@ jobs:
+@@ -63,6 +63,68 @@ jobs:
          name: GalaxyBudsClient_win32_portable
          path: bin_win32/
          
 +  # Makes its own installer, so that a failure here doesn't hold back the x64 release
 +  build-arm64:
 +    runs-on: windows-latest
++    timeout-minutes: 60
 +    continue-on-error: true
 +
 +    steps:
@@ -17,7 +18,7 @@ index 3d208ef..8eb081a 100644
 +      uses: actions/setup-dotnet@v6
 +      with:
 +        global-json-file: global.json
-+       
++
 +    - name: Restore dependencies
 +      timeout-minutes: 10
 +      run: dotnet restore -r win-arm64 --configfile GalaxyBudsClient/nuget.config GalaxyBudsClient/GalaxyBudsClient.csproj
@@ -70,7 +71,7 @@ index 3d208ef..8eb081a 100644
  
    make-nsis-installer:
      runs-on: windows-latest
-@@ -155,8 +216,8 @@ jobs:
+@@ -155,8 +217,8 @@ jobs:
  
    attach-to-release:
      runs-on: windows-latest
@@ -81,7 +82,7 @@ index 3d208ef..8eb081a 100644
      
      steps:
      - name: Prepare version information (1/3)
-@@ -191,6 +252,12 @@ jobs:
+@@ -191,6 +253,12 @@ jobs:
          ren GalaxyBudsClient_Setup_64bit_${{steps.version.outputs.version}}.exe GalaxyBudsClient_Windows_64bit_Setup.exe
          ren GalaxyBudsClient.exe GalaxyBudsClient_Windows_64bit_Portable.exe
  
@@ -94,7 +95,7 @@ index 3d208ef..8eb081a 100644
      - uses: AButler/upload-release-assets@v4.0.0
        with:
          files: '*.exe'
-@@ -199,7 +266,7 @@ jobs:
+@@ -199,7 +267,7 @@ jobs:
    release-on-winget:
      runs-on: windows-latest
      needs: [attach-to-release]
@@ -103,7 +104,7 @@ index 3d208ef..8eb081a 100644
  
      steps:
      - name: Prepare version information (1/2)
-@@ -220,5 +287,6 @@ jobs:
+@@ -220,5 +288,6 @@ jobs:
        with:
          identifier: timschneeb.GalaxyBudsClient
          version: '${{steps.last_release.outputs.tag}}-${{steps.short-sha.outputs.sha}}'
@@ -111,7 +112,7 @@ index 3d208ef..8eb081a 100644
          token: ${{ secrets.WINGET_TOKEN }}
  
 diff --git a/README.md b/README.md
-index 2c322b1..27b5098 100644
+index 2c322b1d..27b50989 100644
 --- a/README.md
 +++ b/README.md
 @@ -57,7 +57,7 @@ There are several Linux packages available:

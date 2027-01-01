@@ -134,11 +134,11 @@ jobs:
         path: build/GalaxyBudsClient*_${{ matrix.file }}.exe
         main: ${{ matrix.file == 'Portable' && 'GalaxyBudsClient_Windows_arm64_Portable.exe' || 'Galaxy Buds Client.exe' }}
         window: 'true'
-        seconds: '90'
+        seconds: '150'
         expect: ${{ matrix.arch }}
         script: |-
-          Start-Sleep 60
-          $p = Get-Process -Id $env:APP_PROCESS_ID; "After a minute: window '$($p.MainWindowTitle)', handle $($p.MainWindowHandle), $($p.Threads.Count) threads"
+          Start-Sleep 125
+          $p = Get-Process -Id $env:APP_PROCESS_ID; "After more than two minutes: window '$($p.MainWindowTitle)', handle $($p.MainWindowHandle), $($p.Threads.Count) threads"
           if ($p.MainWindowHandle -eq 0) { throw 'The window is gone' }
           Get-ChildItem "$env:LOCALAPPDATA\GalaxyBudsClient" -Recurse -File | ForEach-Object { $_.FullName; if ($_.Extension -in '.log', '.json', '.txt') { Get-Content $_ -Tail 60 } }
           function Machine($file) { $b = [IO.File]::ReadAllBytes($file); '{0:X4}' -f [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4) }
