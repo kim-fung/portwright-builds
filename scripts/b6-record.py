@@ -4,10 +4,11 @@ With `phone` as the first word it also acts as the AndroidMic phone app: it conn
 AndroidMic changes the playback speed by up to 2% until it knows the clock of the phone (about 60 s), so the tone is recorded after that.
 The virtual sound card has its own clock. Its real speed is measured with the clock that also paces the phone, and tones are given in real Hz.
 phone <seconds> <file.wav> tone|voice [<expected tone> <allowed difference>]"""
-import socket, struct, sys, threading, time, wave
+import faulthandler, socket, struct, sys, threading, time, wave
 import numpy as np
 import sounddevice as sd
 
+faulthandler.enable()
 args = sys.argv[1:]
 phone = args[0] == 'phone'
 if phone:
@@ -64,11 +65,10 @@ hosts = sd.query_hostapis()
 device = next(i for i, d in enumerate(sd.query_devices()) if d['max_input_channels'] and 'CABLE Output' in d['name'] and hosts[d['hostapi']]['name'] == 'Windows WASAPI')
 rate = int(sd.query_devices(device)['default_samplerate'])
 blocks, times = [], []
-def keep(data, frames, when, status):
-    times.append(time.perf_counter())
-    blocks.append(data[:, 0].copy())
-with sd.InputStream(rate, 480, device, 1, 'float32', callback=keep):
-    time.sleep(seconds)
+with sd.InputStream(rate, 480, device, 1, 'float32') as stream:  # no callback: closing one crashed Python on Arm64
+    for _ in range(int(seconds * rate / 480)):
+        blocks.append(stream.read(480)[0][:, 0].copy())
+        times.append(time.perf_counter())
 x = np.concatenate(blocks)
 ends = np.cumsum([len(b) for b in blocks])
 skip = len(blocks) // 10  # the first blocks can arrive late

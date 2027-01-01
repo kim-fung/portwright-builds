@@ -82,7 +82,8 @@ jobs:
           Start-Sleep 15
           Write-Host "Noise reduction: $kind"
           python tools/scripts/b6-record.py phone 6 "$kind.wav" voice
-          if ($LASTEXITCODE -or $app.HasExited) { throw "$kind failed" }
+          if ($LASTEXITCODE) { throw "${kind}: the recording failed with exit code $LASTEXITCODE" }
+          if ($app.HasExited) { throw "${kind}: the app ended with exit code $($app.ExitCode)" }
           Stop-Process -Id $app.Id -Force
         }
     - name: Show the log of the app
