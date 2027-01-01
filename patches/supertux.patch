@@ -1,0 +1,54 @@
+diff --git a/.github/workflows/windows.yml b/.github/workflows/windows.yml
+index f180ffc..38c8e67 100644
+--- a/.github/workflows/windows.yml
++++ b/.github/workflows/windows.yml
+@@ -40,6 +40,9 @@ jobs:
+           - build_type: RelWithDebInfo
+             arch: x86
+             release: ON
++          - build_type: RelWithDebInfo
++            arch: arm64
++            release: ON
+ 
+     runs-on: windows-latest
+     steps:
+@@ -111,12 +114,12 @@ jobs:
+           mkdir build
+           cd build
+ 
+-          cmake .. -G "Visual Studio 18 2026" -A $Env:ARCH.replace("x86", "Win32") `
++          cmake .. -G "Visual Studio 18 2026" -A $Env:ARCH.replace("x86", "Win32").replace("arm64", "ARM64") `
+                    -DGIT_HASH="$Env:GIT_HASH" `
+                    -DGIT_BRANCH="$Env:GIT_BRANCH" `
+                    -DENABLE_DISCORD=ON -DVCPKG_MANIFEST_MODE=OFF `
+                    -DCMAKE_TOOLCHAIN_FILE="$Env:GITHUB_WORKSPACE/vcpkg/scripts/buildsystems/vcpkg.cmake" `
+-                   -DVCPKG_TARGET_TRIPLET="$(if ($Env:ARCH -eq "x64") {"x64-windows"} else {"x86-windows"})" `
++                   -DVCPKG_TARGET_TRIPLET="$Env:ARCH-windows" `
+                    -DHAVE_SDL=true -DPACKAGE_VCREDIST=true "-DCMAKE_BUILD_TYPE=$Env:BUILD_TYPE" `
+                    -DCMAKE_POLICY_VERSION_MINIMUM="3.5"
+ 
+@@ -190,7 +193,7 @@ jobs:
+         run: |
+           # Manually create zip for GitHub release, when necessary
+           $tag = (& git describe --tags --abbrev=0)
+-          $systemName = "win" + $(if ($Env:ARCH -eq "x64") {"64"} else {"32"})
++          $systemName = @{ x64 = "win64"; x86 = "win32"; arm64 = "winarm64" }[$Env:ARCH]
+           Compress-Archive `
+             -Path ".\SuperTux-portable" `
+             -DestinationPath ".\SuperTux-$tag-$systemName-portable.zip"
+diff --git a/mk/cmake/SuperTux/BuildCPack.cmake b/mk/cmake/SuperTux/BuildCPack.cmake
+index 410429a..329e15b 100644
+--- a/mk/cmake/SuperTux/BuildCPack.cmake
++++ b/mk/cmake/SuperTux/BuildCPack.cmake
+@@ -69,7 +69,10 @@ endif()
+ set(SUPERTUX_SYSTEM_NAME "${CMAKE_SYSTEM_NAME}")
+ 
+ if(WIN32)
+-  if(CMAKE_SIZEOF_VOID_P EQUAL 8)
++  if(MSVC_CXX_ARCHITECTURE_ID STREQUAL "ARM64")
++    set(SUPERTUX_SYSTEM_NAME "winarm64")
++    set(CPACK_WIX_ARCHITECTURE "arm64")
++  elseif(CMAKE_SIZEOF_VOID_P EQUAL 8)
+     set(SUPERTUX_SYSTEM_NAME "win64")
+   else()
+     set(SUPERTUX_SYSTEM_NAME "win32")

@@ -1,0 +1,248 @@
+# Builds SuperTux for Arm64 and x64 from a pinned commit with the change in patches/, with the build steps of its own workflow, installs it and plays a level. Publishes nothing.
+name: SuperTux on Windows Arm64
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b6-supertux.yml
+permissions:
+  contents: read
+jobs:
+  windows:
+    name: windows (${{ matrix.arch }}, RelWithDebInfo)
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+        build_type: [RelWithDebInfo]
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: SuperTux/supertux
+          ref: c22f87dd9fa3f70d8be8ee933a160a9a1acf645c
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: pw-tools
+      - name: Apply the patch
+        shell: bash
+        run: |
+          git apply --verbose pw-tools/patches/supertux.patch
+          git diff --stat
+      - name: Use cached dependencies
+        id: cache-dependencies
+        uses: actions/cache@v4
+        with:
+          path: C:/vcpkg/installed
+          key: supertux-${{ matrix.arch }}-deps-1
+      - name: Install dependencies
+        shell: pwsh
+        env:
+          ARCH: ${{ matrix.arch }}
+          CACHED: ${{ steps.cache-dependencies.outputs.cache-hit }}
+        run: |
+          & git clone https://github.com/microsoft/vcpkg.git vcpkg
+          cd vcpkg
+          & cmd /c bootstrap-vcpkg.bat
+          if ($Env:CACHED -eq 'true') { exit 0 }
+
+          cd C:/
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe integrate install
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install curl:${{ matrix.arch }}-windows
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install glew:${{ matrix.arch }}-windows
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install libogg:${{ matrix.arch }}-windows
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install libvorbis:${{ matrix.arch }}-windows
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install openal-soft:${{ matrix.arch }}-windows
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install sdl3:${{ matrix.arch }}-windows
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install "sdl3-image[jpeg,png]:${{ matrix.arch }}-windows"
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install sdl3-ttf[harfbuzz]:${{ matrix.arch }}-windows
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install glm:${{ matrix.arch }}-windows
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install zlib:${{ matrix.arch }}-windows
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install fmt:${{ matrix.arch }}-windows
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install physfs:${{ matrix.arch }}-windows
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install libraqm:${{ matrix.arch }}-windows
+          & $Env:GITHUB_WORKSPACE/vcpkg/vcpkg.exe install --recurse freetype:${{ matrix.arch }}-windows
+      - name: Configure build
+        shell: pwsh
+        env:
+          GIT_HASH: c22f87d
+          GIT_BRANCH: master
+          ARCH: ${{ matrix.arch }}
+          BUILD_TYPE: ${{ matrix.build_type }}
+        run: |
+          $Env:GIT_TAG = (& git describe --tags --abbrev=0)
+
+          echo "Git information:"
+          echo "- GIT_TAG: $Env:GIT_TAG"
+          echo "- GIT_HASH: $Env:GIT_HASH"
+          echo "- GIT_BRANCH: $Env:GIT_BRANCH"
+
+          cmake --version
+
+          mkdir build
+          cd build
+
+          cmake .. -G "Visual Studio 18 2026" -A $Env:ARCH.replace("x86", "Win32").replace("arm64", "ARM64") `
+                   -DGIT_HASH="$Env:GIT_HASH" `
+                   -DGIT_BRANCH="$Env:GIT_BRANCH" `
+                   -DENABLE_DISCORD=ON -DVCPKG_MANIFEST_MODE=OFF `
+                   -DCMAKE_TOOLCHAIN_FILE="$Env:GITHUB_WORKSPACE/vcpkg/scripts/buildsystems/vcpkg.cmake" `
+                   -DVCPKG_TARGET_TRIPLET="$Env:ARCH-windows" `
+                   -DHAVE_SDL=true -DPACKAGE_VCREDIST=true "-DCMAKE_BUILD_TYPE=$Env:BUILD_TYPE" `
+                   -DCMAKE_POLICY_VERSION_MINIMUM="3.5"
+      - name: Build and install
+        working-directory: build
+        env:
+          BUILD_TYPE: ${{ matrix.build_type }}
+        run: |
+          cmake --build . --config $Env:BUILD_TYPE
+      - name: Package MSI Installer
+        if: matrix.build_type != 'Debug'
+        shell: pwsh
+        working-directory: build
+        env:
+          BUILD_TYPE: ${{ matrix.build_type }}
+        run: |
+          cpack -C $Env:BUILD_TYPE
+          if ($LASTEXITCODE -ne 0)
+          {
+            $code = $LASTEXITCODE
+            type ./_CPack_Packages/win64/WIX/wix.log
+            exit $code
+          }
+          else
+          {
+            mkdir upload
+            mv *.msi upload/
+          }
+      - name: Package Portable Archive (Artifact)
+        if: matrix.build_type != 'Debug'
+        working-directory: build
+        env:
+          BUILD_TYPE: ${{ matrix.build_type }}
+        run: |
+          mkdir -Force "SuperTux-portable"
+          & cmake --install . --config $Env:BUILD_TYPE --prefix ".\SuperTux-portable"
+      - name: Package Portable Archive (GitHub Release)
+        working-directory: build
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          # Manually create zip for GitHub release, when necessary
+          $tag = (& git describe --tags --abbrev=0)
+          $systemName = @{ x64 = "win64"; x86 = "win32"; arm64 = "winarm64" }[$Env:ARCH]
+          Compress-Archive `
+            -Path ".\SuperTux-portable" `
+            -DestinationPath ".\SuperTux-$tag-$systemName-portable.zip"
+          Get-ChildItem upload, *.zip | Format-Table Name, Length
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: supertux-${{ matrix.arch }}
+          path: |
+            build/upload/*.msi
+            build/SuperTux-*-portable.zip
+          retention-days: 5
+          if-no-files-found: error
+  play:
+    name: Install and play (${{ matrix.arch }})
+    needs: windows
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - arch: arm64
+          os: windows-11-arm
+          system: winarm64
+        - arch: x64
+          os: windows-latest
+          system: win64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: pw-tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: supertux-${{ matrix.arch }}
+          path: packages
+      - name: Inspect
+        if: matrix.arch == 'arm64'
+        shell: pwsh
+        run: |
+          python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
+          foreach ($file in Get-ChildItem packages -Recurse -File) {
+            $file.Name
+            python -m portwright inspect $file.FullName
+            if ($LASTEXITCODE) { exit 1 }
+          }
+      - name: Play a level
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory pictures, user | Out-Null
+          Expand-Archive (Get-ChildItem packages -Recurse -Filter *-portable.zip).FullName portable
+          $root = "$PWD\portable\SuperTux-portable"
+          Get-ChildItem $root, $root\bin | Format-Table Name, Length
+          Get-Process WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra); [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type);'
+          function Save-Picture($name) {
+            $b = [Drawing.Bitmap]::new(1024, 768); $g = [Drawing.Graphics]::FromImage($b)
+            $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\pictures\$name.png"); $g.Dispose(); $b.Dispose()
+          }
+          function Key($key, $up) { [W.K]::keybd_event($key, [W.K]::MapVirtualKey($key, 0), ($key -eq 0x27 ? 1 : 0) + ($up ? 2 : 0), [UIntPtr]::Zero) }
+          $level = Get-ChildItem $root -Recurse -Filter welcome_antarctica.stl | Select-Object -First 1
+          "Level: $($level.FullName)"
+          $game = Start-Process $root\bin\supertux2.exe -ArgumentList '--window', '--geometry', '800x600', '--show-fps', '--show-pos', '--userdir', "$PWD\user", "`"$($level.FullName)`"" -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+          Start-Sleep 25
+          "Window in front: $((New-Object -ComObject WScript.Shell).AppActivate($game.Id))"
+          Start-Sleep 2
+          Save-Picture '1-start'
+          Key 0x27 $false
+          foreach ($i in 1..6) { Start-Sleep -Milliseconds 900; Key 0x20 $false; Start-Sleep -Milliseconds 350; Key 0x20 $true }
+          Save-Picture '2-walking'
+          Key 0x27 $true
+          Start-Sleep 2
+          Save-Picture '3-stopped'
+          if ($game.HasExited) { "The game ended with code $($game.ExitCode)"; $failed = $true } else { Stop-Process $game }
+          Get-Content out.txt, err.txt | Select-Object -Last 40
+          if ($failed) { exit 1 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-${{ matrix.arch }}
+          path: pictures
+          retention-days: 5
+      - name: Install the released x64 version first
+        if: ${{ !cancelled() && matrix.arch == 'arm64' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.7.0.1 -R SuperTux/supertux -p '*win64.msi' -D released
+          $run = Start-Process msiexec -ArgumentList '/i', (Get-ChildItem released).FullName, '/qn' -Wait -PassThru
+          "x64 installer: exit code $($run.ExitCode)"
+          Get-ChildItem "$env:ProgramFiles\SuperTux*" | Format-Table FullName
+      - name: Install with the MSI and start
+        if: ${{ !cancelled() }}
+        uses: ./pw-tools/start-test
+        with:
+          path: packages/upload/SuperTux-*-${{ matrix.system }}.msi
+          main: supertux2.exe
+          window: 'true'
+          seconds: '30'
+          expect: ${{ matrix.arch }}
+          artifact: supertux-${{ matrix.arch }}-start
+      - name: What is installed
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue | Where-Object DisplayName -like 'SuperTux*' | Format-Table DisplayName, DisplayVersion, InstallLocation
+          Get-ChildItem "$env:ProgramFiles\SuperTux*", "${env:ProgramFiles(x86)}\SuperTux*" -ErrorAction SilentlyContinue | Format-Table FullName
