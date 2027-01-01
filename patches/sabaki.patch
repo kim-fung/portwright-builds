@@ -1,0 +1,61 @@
+diff --git a/.github/workflows/create-release.yml b/.github/workflows/create-release.yml
+index 6bf28b01..df09cd3a 100644
+--- a/.github/workflows/create-release.yml
++++ b/.github/workflows/create-release.yml
+@@ -23,10 +23,15 @@ jobs:
+             dist: dist:macos
+           - os: windows-latest
+             dist: dist:win
++          # Optional: if this build fails or hangs, the release goes on without it.
++          - os: windows-11-arm
++            dist: dist:win-arm64
++            optional: true
+           - os: ubuntu-latest
+             dist: dist:linux
+ 
+     runs-on: ${{ matrix.os }}
++    continue-on-error: ${{ matrix.optional || false }}
+ 
+     steps:
+       - uses: actions/checkout@v7
+@@ -53,6 +58,7 @@ jobs:
+           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+       - name: Build distributables
+         if: runner.os != 'macOS'
++        timeout-minutes: ${{ matrix.optional && 20 || 360 }}
+         run: npm run ${{ matrix.dist }}
+       # No auto-update client ships yet. --glob: Windows runners use
+       # PowerShell, which does not expand wildcards.
+@@ -60,7 +66,7 @@ jobs:
+         run: npx rimraf --glob "./dist/*.yml" "./dist/*.yaml" "./dist/*.blockmap"
+       - uses: actions/upload-artifact@v7
+         with:
+-          name: dist-${{ runner.os }}
++          name: dist-${{ runner.os }}-${{ runner.arch }}
+           path: dist/sabaki-*
+           if-no-files-found: error
+ 
+diff --git a/docs/guides/building-tests.md b/docs/guides/building-tests.md
+index ad69c237..e68b4021 100644
+--- a/docs/guides/building-tests.md
++++ b/docs/guides/building-tests.md
+@@ -42,6 +42,7 @@ instructions depending on the target OS:
+ 
+ - `$ npm run dist:win64` for Windows 64-bit
+ - `$ npm run dist:win64-portable` for Windows 64-bit portable
++- `$ npm run dist:win-arm64` for Windows arm64, installer and portable
+ - `$ npm run dist:linux` for Linux x64 and arm64
+ - `$ npm run dist:macos` for macOS x64 and arm64
+ 
+diff --git a/package.json b/package.json
+index d77b5fbc..0364797f 100644
+--- a/package.json
++++ b/package.json
+@@ -180,6 +180,7 @@
+     "dist:win64": "npm run bundle && electron-builder -w --x64 --publish never && node ./ci/mv.js ./dist/sabaki-vx.x.x-win.exe ./dist/sabaki-vx.x.x-win-x64-setup.exe",
+     "dist:win64-portable": "npm run bundle && electron-builder -w portable --x64 --publish never && node ./ci/mv.js ./dist/sabaki-vx.x.x-win.exe ./dist/sabaki-vx.x.x-win-x64-portable.exe",
+     "dist:win": "npm run dist:win64 && npm run dist:win64-portable",
++    "dist:win-arm64": "npm run bundle && electron-builder -w --arm64 --publish never && node ./ci/mv.js ./dist/sabaki-vx.x.x-win.exe ./dist/sabaki-vx.x.x-win-arm64-setup.exe && electron-builder -w portable --arm64 --publish never && node ./ci/mv.js ./dist/sabaki-vx.x.x-win.exe ./dist/sabaki-vx.x.x-win-arm64-portable.exe",
+     "i18n": "node ./ci/createI18n.js",
+     "icon:macos": "node ./ci/compileMacIcon.js",
+     "gen:engine-transcripts": "node ./scripts/engine-transcripts/capture.mjs",

@@ -1,0 +1,57 @@
+# Called by b8-sabaki-timeout.yml: the `build` and `publish` jobs of Sabaki's release workflow with the change, with cheap stand-ins for the builds. Publishes nothing.
+name: Sabaki release jobs, stand-ins
+'on':
+  workflow_call:
+    inputs:
+      case: { type: string, required: true }
+      x64: { type: string, required: true }
+      arm64: { type: string, required: true }
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - dist: dist:win
+            arch: X64
+            does: ${{ inputs.x64 }}
+          - dist: dist:win-arm64
+            arch: ARM64
+            does: ${{ inputs.arm64 }}
+            optional: true
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.optional || false }}
+    timeout-minutes: ${{ matrix.does == 'cancelled' && github.run_attempt == '1' && 1 || 360 }}
+    steps:
+      - name: Before the build
+        if: matrix.does == 'cancelled' && github.run_attempt == '1'
+        run: sleep 600
+      - name: Build distributables
+        timeout-minutes: ${{ matrix.optional && 1 || 360 }}
+        run: |-
+          case '${{ matrix.does }}' in failed) exit 1;; limit) sleep 600;; esac
+          mkdir dist; echo built > dist/sabaki-${{ matrix.arch }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ inputs.case }}-${{ matrix.arch }}
+          path: dist/sabaki-*
+          if-no-files-found: error
+          retention-days: 1
+  publish:
+    needs: [build]
+    if: startsWith(github.ref, 'refs/heads/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: dist-${{ inputs.case }}-*
+          merge-multiple: true
+      - run: cd dist && sha256sum sabaki-* > SHA256SUMS && cat SHA256SUMS && ls sabaki-* | sed 's/sabaki-//' | paste -sd+ > ../result
+      - uses: actions/upload-artifact@v7
+        with:
+          name: result-${{ inputs.case }}
+          path: result
+          retention-days: 1

@@ -1,0 +1,48 @@
+# Checks which files Sabaki's release would get when the Arm64 build fails or hangs, and when the x64 build fails. Jobs fail on purpose, so this run is red; only the Check job must pass. Publishes nothing.
+name: Sabaki on Windows Arm64, release conditions
+'on':
+  workflow_dispatch: null
+permissions:
+  contents: read
+jobs:
+  release:
+    name: ${{ matrix.case }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { case: all-good, x64: ok, arm64: ok }
+        - { case: arm-failed, x64: ok, arm64: failed }
+        - { case: arm-step-limit, x64: ok, arm64: limit }
+        - { case: arm-cancelled, x64: ok, arm64: cancelled }
+        - { case: x64-failed, x64: failed, arm64: ok }
+        - { case: x64-cancelled, x64: cancelled, arm64: ok }
+    uses: ./.github/workflows/b8-sabaki-release.yml
+    with:
+      case: ${{ matrix.case }}
+      x64: ${{ matrix.x64 }}
+      arm64: ${{ matrix.arm64 }}
+  check:
+    name: Check
+    needs: release
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@v8
+      with:
+        path: got
+        pattern: result-*
+    - name: The stand-in has the lines of the patch
+      run: |-
+        for line in 'optional: true' 'continue-on-error: ${{ matrix.optional || false }}' 'timeout-minutes: ${{ matrix.optional && '; do
+          grep -F "$line" patches/sabaki.patch && grep -qF "$line" .github/workflows/b8-sabaki-release.yml
+        done
+    - name: Compare
+      run: |-
+        got=$(cd got; for f in *; do echo "${f#result-}:$(cat "$f/result" 2>/dev/null || cat "$f")"; done | sort | tr '\n' ' ')
+        want='all-good:ARM64+X64 arm-failed:X64 arm-step-limit:X64 '
+        if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then want='all-good:ARM64+X64 arm-cancelled:ARM64+X64 arm-failed:X64 arm-step-limit:X64 x64-cancelled:ARM64+X64 '; fi
+        echo "Got:  $got"; echo "Want: $want"; [ "$got" = "$want" ]
