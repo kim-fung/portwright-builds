@@ -40,10 +40,9 @@ jobs:
         Remove-Item "$desktop\10.*", "$env:ProgramFiles\dotnet\shared\Microsoft.NETCore.App\10.*" -Recurse -Force -ErrorAction SilentlyContinue
         Runtimes 'Without .NET 10'
         Packages | Format-Table DisplayName, DisplayVersion, PSChildName -AutoSize | Out-String -Width 200
-        $p = Start-Process new/${{ matrix.setup }} "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=$pwd\setup.log" -Wait -PassThru
+        $p = Start-Process new/${{ matrix.setup }} "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG" -Wait -PassThru
         "exit $($p.ExitCode)"
-        Get-Content setup.log | Select-String 'download|dotnet|depend|exit code|error|prepar' | Select-Object -First 40 | ForEach-Object Line
-        Get-ChildItem $env:TEMP -Filter '*indows_Desktop_Runtime*.log' | Sort-Object LastWriteTime | Select-Object -Last 1 | ForEach-Object { "--- $($_.Name)"; Get-Content $_.FullName | Select-Object -First 15; '...'; Get-Content $_.FullName | Select-Object -Last 30 }
+        Get-Content (Get-ChildItem $env:TEMP -Filter 'Setup Log*.txt').FullName | Select-String 'Downloading|exit code' | ForEach-Object Line
         Runtimes 'After the installer'
         $app = Start-Process "$env:LOCALAPPDATA\HASS.Agent\Client\HASS.Agent.exe" -PassThru
         Start-Sleep 30; $app.Refresh()
