@@ -11,9 +11,18 @@ index 96acd08fe..1e155b58d 100644
    <b>macOS</b>
     • <kbd>macOS 15+</kbd> <sub><i>Sequoia</i></sub>
 diff --git a/.github/workflows/desktop-build.yml b/.github/workflows/desktop-build.yml
-index 0ef58e608..51e72264f 100644
+index 0ef58e608..11544d44b 100644
 --- a/.github/workflows/desktop-build.yml
 +++ b/.github/workflows/desktop-build.yml
+@@ -835,7 +835,7 @@ jobs:
+           # Qt 6.11.0 only works with aqtinstall directly from git until aqtinstall 3.4 is released
+           aqtsource: git+https://github.com/miurahr/aqtinstall.git
+           archives: ${{ env.QT_ARCHIVES }}
+-          cache: ${{ github.ref == 'refs/heads/master' }}
++          cache: ${{ github.ref == 'refs/heads/master' && matrix.soc != 'ARM' }}
+           cache-key-prefix: Qt
+           modules: ${{ matrix.qt_modules }}
+           version: ${{ matrix.qt_version }}
 @@ -850,7 +850,7 @@ jobs:
          if: matrix.os == 'Windows'
          uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8 # v4.1.1
@@ -27,6 +36,7 @@ index 0ef58e608..51e72264f 100644
              vcpkg_scope: 'vcpkg/macos13-x64-xcode26/'
              vcpkg_upload: 1    # only one leg per vcpkg_scope hands its archives over
  
+-    name: ${{ matrix.os }} ${{ matrix.target }}${{ matrix.soc == 'Intel' && ' Intel' || '' }}${{ matrix.type == 'Debug' && ' Debug' || '' }}
 +          - os: Windows
 +            target: 11
 +            runner: windows-11-arm    # https://github.com/actions/partner-runner-images/blob/main/images/arm-windows-11-image.md
@@ -42,7 +52,7 @@ index 0ef58e608..51e72264f 100644
 +            vcpkg_scope: 'vcpkg/windows11-arm64-vs2026/'
 +            vcpkg_upload: 1    # only one leg per vcpkg_scope hands its archives over
 +
-     name: ${{ matrix.os }} ${{ matrix.target }}${{ matrix.soc == 'Intel' && ' Intel' || '' }}${{ matrix.type == 'Debug' && ' Debug' || '' }}
++    name: ${{ matrix.os }} ${{ matrix.target }}${{ matrix.soc == 'Intel' && ' Intel' || '' }}${{ matrix.soc == 'ARM' && ' ARM' || '' }}${{ matrix.type == 'Debug' && ' Debug' || '' }}
      needs: configure
      # The EOL target on the slowest runner is too slow to gate a change, so it runs in the
      # nightly and on tags only, where the vcpkg cache import also has to accept schedule runs.

@@ -10,12 +10,14 @@ function Show($text, $machine, $entries) {
   "== ${text}: machine $m, $($e.Count) in the list of installed apps"; $e | ForEach-Object { "     $($_.DisplayName) $($_.DisplayVersion) $($_.PSParentPath -replace '.*::')" }
   if ($m -ne $machine -or $e.Count -ne $entries) { throw "Expected $machine and $entries" }
 }
+function Left($text) { "Files left ${text}:"; Get-ChildItem "$env:ProgramFiles\AntiMicroX" -Recurse -File -ErrorAction Ignore | ForEach-Object { "     $($_.FullName)" } }
 gh release download 3.6.2 -R AntiMicroX/antimicrox -p '*-Windows-AMD64.exe' -D old
 $old = (Get-Item old/*).FullName; $uninstall = "$env:ProgramFiles\AntiMicroX\Uninstall.exe"
 Run $old; Show 'x64 installed' '8664' 1
-Run $New; Show 'Arm64 installed over it' 'AA64' 2
-Run $uninstall; Show 'Uninstalled' 'not installed' 1
-Entries | ForEach-Object { Remove-Item $_.PSPath }
+Run $New; Show 'Arm64 installed over it' 'AA64' 1
+Run $uninstall; Show 'Uninstalled' 'not installed' 0
+Left 'after x64, Arm64 over it and uninstalling'
 Run $old; Run $uninstall; Show 'x64 installed and uninstalled' 'not installed' 0
+Left 'after x64 and uninstalling'
 Run $New; Show 'Arm64 installed after that' 'AA64' 1
 "path=$env:ProgramFiles\AntiMicroX" >> $env:GITHUB_OUTPUT
