@@ -1,6 +1,6 @@
 // Lets LRCGET scan a folder with generated music and download lyrics from a small local stand-in for LRCLIB.
 import http from 'node:http';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { connect, until, wait } from './b6-p-page.mjs';
 
@@ -35,11 +35,17 @@ try {
   if (tracks.length !== formats.length) throw new Error(`${tracks.length} songs instead of ${formats.length}`);
   for (const t of tracks) {
     const embed = /\.(mp3|flac)$/.test(t.file_path);
-    console.log(t.title, await need('download_lyrics', { trackId: t.id, autoExport: { plainText: true, syncedLrc: true, embedIntoTrack: embed } }));
-    const lrc = readFileSync(t.file_path.replace(/\.\w+$/, '.lrc'), 'utf8');
+    const beside = (ext) => t.file_path.replace(/\.\w+$/, ext);
+    const download = (plainText, syncedLrc, embedIntoTrack) => need('download_lyrics', { trackId: t.id, autoExport: { plainText, syncedLrc, embedIntoTrack } });
+    // LRCGET keeps one of the two files: saving the .lrc file removes the .txt file.
+    console.log(t.title, await download(true, false, false));
+    const txt = readFileSync(beside('.txt'), 'utf8');
+    if (!txt.includes(`First line of ${t.title}`)) throw new Error('Wrong TXT file: ' + txt);
+    console.log(t.title, await download(false, true, embed));
+    const lrc = readFileSync(beside('.lrc'), 'utf8');
     if (!lrc.includes(`First line of ${t.title}`) || !lrc.includes('[00:03.00]')) throw new Error('Wrong LRC file: ' + lrc);
-    if (!existsSync(t.file_path.replace(/\.\w+$/, '.txt'))) throw new Error('No TXT file');
-    if (embed && !readFileSync(t.file_path).includes('Second line')) throw new Error('No lyrics in the song file');
+    const song = readFileSync(t.file_path);
+    if (embed && !song.includes('Second line') && !song.includes(Buffer.from('Second line', 'utf16le'))) throw new Error('No lyrics in the song file');
   }
   console.log('OK: lyrics saved next to all songs, and in the MP3 and FLAC files');
   console.log(readdirSync(music).join(', '));
