@@ -92,13 +92,13 @@ class Server(http.server.BaseHTTPRequestHandler):
             return self.reply({'isLastPage': True, 'values': [{'id': 2, 'slug': 'two', 'name': 'Two, 2'}]})
         if path == '/bbs/rest/api/1.0/projects/EMPTY/repos':
             return self.reply({'isLastPage': True, 'values': []})
-        if re.fullmatch(r'/bbs/rest/api/1.0/projects/GAR/repos/(one|two)/commits', path):
+        if re.fullmatch(r'/bbs/rest/api/1.0/projects/GAR/repos/[^/]+/commits', path):
             return self.reply({'values': [{'authorTimestamp': 1767225600000 + 54321000}]})
-        if re.fullmatch(r'/bbs/rest/api/1.0/projects/GAR/repos/(one|two)/pull-requests', path):
+        if re.fullmatch(r'/bbs/rest/api/1.0/projects/GAR/repos/[^/]+/pull-requests', path):
             return self.reply({'isLastPage': True, 'values': [{'id': 1, 'name': 'a'}, {'id': 2, 'name': 'b'}]})
-        if re.fullmatch(r'/bbs/rest/api/1.0/projects/GAR/repos/(one|two)', path):
-            return self.reply({'archived': path.endswith('two')})
-        if re.fullmatch(r'/bbs/projects/GAR/repos/(one|two)/sizes', path):
+        if re.fullmatch(r'/bbs/rest/api/1.0/projects/GAR/repos/[^/]+', path):
+            return self.reply({'archived': 'two' in path.lower()})
+        if re.fullmatch(r'/bbs/projects/GAR/repos/[^/]+/sizes', path):
             return self.reply({'repository': 18446744073709551615, 'attachments': 12})
         # GitLab
         if path == '/gitlab/api/v4/version':
@@ -153,6 +153,7 @@ for name, (tool, args) in runs.items():
     # what changes from run to run: times, and the check for a newer version
     text = re.sub(r'\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\]', '[time]', p.stdout)
     text = re.sub(r'\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d', 'time', text)
+    text = text.replace(f'windows-{arch}', 'windows')
     text = '\n'.join(l for l in text.splitlines() if 'version of the' not in l and 'Please update' not in l and 'githubstatus' not in l)
     (folder / 'output.txt').write_text(f'exit {p.returncode}\n{text}\n', encoding='utf-8')
     (folder / 'requests.txt').write_text('\n'.join(seen) + '\n', encoding='utf-8')
