@@ -81,6 +81,13 @@ jobs:
         python -m portwright inspect app/build/windows/arm64/runner/Release
         python -m portwright inspect app/build/installer/SimUtil-windows-arm64-setup.exe
         exit 0
+    - name: Uninstall
+      shell: pwsh
+      run: |-
+        $dir = "$env:LOCALAPPDATA\Programs\SimUtil"
+        Start-Process "$dir\unins000.exe" -ArgumentList /VERYSILENT, /SUPPRESSMSGBOXES, /NORESTART -Wait
+        for ($i = 0; $i -lt 30 -and (Test-Path "$dir\simutil_app.exe"); $i++) { Start-Sleep 1 }
+        if (Test-Path "$dir\simutil_app.exe") { exit 1 }
     - name: Android platform-tools
       shell: pwsh
       run: |-
@@ -236,6 +243,13 @@ jobs:
         python -m portwright inspect app/build/windows/x64/runner/Release
         python -m portwright inspect app/build/installer/SimUtil-windows-x64-setup.exe
         exit 0
+    - name: Uninstall
+      shell: pwsh
+      run: |-
+        $dir = "$env:LOCALAPPDATA\Programs\SimUtil"
+        Start-Process "$dir\unins000.exe" -ArgumentList /VERYSILENT, /SUPPRESSMSGBOXES, /NORESTART -Wait
+        for ($i = 0; $i -lt 30 -and (Test-Path "$dir\simutil_app.exe"); $i++) { Start-Sleep 1 }
+        if (Test-Path "$dir\simutil_app.exe") { exit 1 }
     - name: Android platform-tools
       shell: pwsh
       run: |-

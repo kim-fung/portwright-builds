@@ -199,13 +199,17 @@ index f0b66ef..2423245 100644
  SolidCompression=yes
  WizardStyle=modern
 diff --git a/tests/services/test_auto_updater.py b/tests/services/test_auto_updater.py
-index f529783..0f4e424 100644
+index f529783..2cf006c 100644
 --- a/tests/services/test_auto_updater.py
 +++ b/tests/services/test_auto_updater.py
-@@ -78,6 +78,17 @@ def test_platform_asset_name(monkeypatch, platform_name, machine, expected):
-     assert au._platform_asset_name() == expected
- 
- 
+@@ -75,6 +75,18 @@ def release(http_stub, monkeypatch):
+ def test_platform_asset_name(monkeypatch, platform_name, machine, expected):
+     monkeypatch.setattr(au.sys, "platform", platform_name)
+     monkeypatch.setattr(au.platform, "machine", lambda: machine)
++    monkeypatch.setattr(au.sysconfig, "get_platform", lambda: "win-amd64")
++    assert au._platform_asset_name() == expected
++
++
 +@pytest.mark.parametrize(
 +    "build,expected",
 +    [("win-amd64", "PrismDesktopSetup.exe"), ("win-arm64", "PrismDesktopSetup-arm64.exe")],
@@ -214,9 +218,6 @@ index f529783..0f4e424 100644
 +    monkeypatch.setattr(au.sys, "platform", "win32")
 +    monkeypatch.setattr(au.platform, "machine", lambda: "ARM64")
 +    monkeypatch.setattr(au.sysconfig, "get_platform", lambda: build)
-+    assert au._platform_asset_name() == expected
-+
-+
- def test_run_refuses_second_concurrent_update(thread, monkeypatch):
-     monkeypatch.setattr(au, "_update_in_progress", True)
-     thread.run()
+     assert au._platform_asset_name() == expected
+ 
+ 

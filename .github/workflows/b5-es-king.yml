@@ -1,0 +1,170 @@
+# Builds ES-King from a pinned commit with the change in patches/, with the steps of its release workflow, then starts it and searches a local Elasticsearch. Publishes nothing.
+name: b5-es-king
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b5-es-king.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: windows-latest
+          arch: x64
+          platform: windows/amd64
+        - os: windows-latest
+          arch: arm64
+          platform: windows/arm64
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+      APP_NAME: ES-King
+      APP_WORKING_DIRECTORY: app
+      GO_VERSION: '1.24'
+      NODE_VERSION: 22.x
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: Bronya0/ES-King
+        ref: ec048707545a5bee162b968acb9ce77407ad71ca
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose pw/patches/es-king.patch
+        git diff --stat
+    - name: Install 7-Zip
+      run: choco install 7zip
+    - name: GoLang
+      uses: actions/setup-go@v4
+      with:
+        check-latest: true
+        go-version: ${{ env.GO_VERSION }}
+    - name: NodeJS
+      uses: actions/setup-node@v3
+      with:
+        node-version: ${{ env.NODE_VERSION }}
+    - name: Build & Compress
+      run: |
+        go install github.com/wailsapp/wails/v2/cmd/wails@latest
+        cd ${{ env.APP_WORKING_DIRECTORY }}
+        wails build -ldflags="-X 'app/backend/common.Version=v0.36'" -platform ${{ matrix.platform }} -webview2 download -o ${{ env.APP_NAME }}.exe
+        cd ..
+        copy readme.md app\build\bin\
+        copy LICENSE app\build\bin\
+        & "C:\Program Files\7-Zip\7z.exe" a -t7z "${{ env.APP_NAME }}-v0.36-windows-${{ matrix.arch }}.7z" ".\app\build\bin\*" -r
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect app/build/bin/ES-King.exe
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: es-king-${{ matrix.arch }}
+        path: '*.7z'
+        retention-days: 5
+  start:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: windows-11-arm
+          arch: arm64
+        - os: windows-latest
+          arch: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: pw
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: es-king-${{ matrix.arch }}
+        path: build
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - uses: actions/setup-node@v6
+      with:
+        node-version: 24
+    - name: Start Elasticsearch
+      shell: pwsh
+      run: |-
+        $name = 'elasticsearch-8.19.12-windows-x86_64.zip'
+        Invoke-WebRequest "https://artifacts.elastic.co/downloads/elasticsearch/$name" -OutFile $name
+        if ((Get-FileHash $name -Algorithm SHA512).Hash -ne '5ce84e8b32c10414e51ceb6fb1135c52afc2aedcbcba6166a4fc590c16000919769570e6832018cb6fb535455882ead8042d26adb8d3ab97e8b429a6276d0142') { throw 'Wrong checksum' }
+        7z x $name -oelastic | Out-Null
+        $es = (Get-Item elastic/*).FullName
+        "`nxpack.security.enabled: false`nxpack.ml.enabled: false`ndiscovery.type: single-node`ningest.geoip.downloader.enabled: false" | Add-Content "$es\config\elasticsearch.yml"
+        $env:ES_JAVA_OPTS = '-Xms1g -Xmx1g'
+        Start-Process "$es\bin\elasticsearch.bat" -WindowStyle Hidden -RedirectStandardOutput "$env:RUNNER_TEMP\elastic.log" -RedirectStandardError "$env:RUNNER_TEMP\elastic-error.log"
+        for ($i = 0; $i -lt 60; $i++) { try { $info = Invoke-RestMethod http://127.0.0.1:9200; break } catch { Start-Sleep 5 } }
+        if (-not $info) { Get-Content "$env:RUNNER_TEMP\elastic*.log" -Tail 40; exit 1 }
+        "Elasticsearch $($info.version.number)"
+        foreach ($title in 'Alice in Wonderland', 'Moby Dick', 'Dracula') { $null = Invoke-RestMethod 'http://127.0.0.1:9200/books/_doc?refresh=true' -Method Post -ContentType application/json -Body (@{ title = $title } | ConvertTo-Json) }
+        $dir = New-Item -ItemType Directory -Force "$env:USERPROFILE\.es-king"
+        "width: 1100`nheight: 700`nlanguage: en`ntheme: light`nconnects:`n  - id: 1`n    name: Test cluster`n    host: http://127.0.0.1:9200`n    authType: basic" | Set-Content "$dir\config.yaml"
+        'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222' >> $env:GITHUB_ENV
+        7z x (Get-Item build/*-windows-${{ matrix.arch }}.7z).FullName -oapp
+        Get-ChildItem app
+    - name: Write the test
+      shell: pwsh
+      run: |-
+        @'
+        // Opens the saved connection of ES-King, chooses the index "books" on the Docs page and searches it.
+        import fs from 'node:fs'
+        const sleep = ms => new Promise(done => setTimeout(done, ms))
+        let page
+        for (let i = 0; i < 60 && !page; i++) { try { page = (await (await fetch('http://127.0.0.1:9222/json')).json()).find(t => t.type === 'page') } catch {} await sleep(1000) }
+        if (!page) throw new Error('No page of the app was found')
+        const ws = new WebSocket(page.webSocketDebuggerUrl)
+        await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no })
+        let next = 0; const waiting = new Map()
+        ws.onmessage = e => { const m = JSON.parse(e.data); waiting.get(m.id)?.(m); waiting.delete(m.id) }
+        const send = (method, params = {}) => new Promise(ok => { const id = ++next; waiting.set(id, ok); ws.send(JSON.stringify({ id, method, params })) })
+        const run = async code => { const m = await send('Runtime.evaluate', { expression: code, awaitPromise: true, returnByValue: true }); if (m.result?.exceptionDetails) throw new Error(JSON.stringify(m.result.exceptionDetails)); return m.result?.result?.value }
+        const shot = async name => { const m = await send('Page.captureScreenshot', { format: 'png' }); if (m.result) fs.writeFileSync(`${process.env.RESULTS}/${name}.png`, Buffer.from(m.result.data, 'base64')) }
+        const text = async () => (await run('document.body.innerText')).replace(/\s+/g, ' ')
+        const until = async (word, name) => { let t = ''; for (let i = 0; i < 30; i++) { t = await text(); if (t.includes(word)) break; await sleep(1000) } await shot(name); console.log(`${name}:`, t.slice(0, 500)); if (!t.includes(word)) { console.log(`"${word}" is not shown`); process.exit(1) } }
+        console.log('Agent:', await run('navigator.userAgent'))
+        console.log(await run('window.go.system.Update.GetProcessInfo()'))
+        await until('Test cluster', 'clusters')
+        await run(`document.querySelector('.conn_card').click()`)
+        await sleep(4000); await shot('after-connect'); console.log('after-connect:', (await text()).slice(0, 500))
+        const menu = n => run(`document.querySelectorAll('.n-menu-item-content')[${n}].click()`)
+        await menu(3); await sleep(2000)
+        await run(`document.querySelector('.n-tab-pane .n-base-selection').click()`); await sleep(1500)
+        await run(`[...document.querySelectorAll('.n-base-select-option')].find(e => e.innerText.includes('books')).click()`); await sleep(500)
+        await run(`[...document.querySelectorAll('.n-tab-pane button')].find(e => e.innerText.trim() === 'Search').click()`)
+        await until('Alice in Wonderland', 'documents')
+        await menu(2); await until('books', 'indexes')
+        process.exit(0)
+        '@ | Set-Content esking.mjs
+    - uses: ./pw/start-test
+      with:
+        path: app/ES-King.exe
+        main: ES-King.exe
+        window: 'true'
+        seconds: '30'
+        expect: ${{ matrix.arch }}
+        script: |-
+          node "$env:GITHUB_WORKSPACE\esking.mjs"
+          if ($LASTEXITCODE) { throw 'The documents were not shown' }
+        artifact: es-king-start-${{ matrix.arch }}
