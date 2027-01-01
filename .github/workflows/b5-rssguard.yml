@@ -1,10 +1,8 @@
 # Builds RSS Guard for Arm64 and x64 from a pinned commit with the change in patches/, with the project's own scripts, then starts it and reads two feeds. Publishes nothing.
 name: b5-rssguard
+run-name: RSS Guard on Windows Arm64
 'on':
   workflow_dispatch: null
-  push:
-    paths:
-    - .github/workflows/b5-rssguard.yml
 permissions:
   contents: read
 env:
@@ -116,6 +114,9 @@ jobs:
         - name: x64-released
           os: windows-latest
           expect: x64
+        - name: arm64-over-x64
+          os: windows-11-arm
+          expect: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     permissions:
@@ -128,7 +129,7 @@ jobs:
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       if: matrix.name != 'x64-released'
       with:
-        name: rssguard-${{ matrix.name }}
+        name: rssguard-${{ matrix.name == 'arm64-over-x64' && 'arm64-web' || matrix.name }}
         path: pkg
     - name: Download the released x64 version
       if: matrix.name == 'x64-released'
@@ -143,8 +144,54 @@ jobs:
         python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.10.1"
         python -m portwright inspect portable
         exit 0
+    - name: Install the released x64 version, use it, and install the Arm64 version over it
+      if: matrix.name == 'arm64-over-x64'
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |-
+        $dir = 'C:\RSS Guard 5'
+        $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\RSS Guard 5', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RSS Guard 5'
+        function Show-Install($when) {
+          $b = [IO.File]::ReadAllBytes("$dir\rssguard.exe"); $m = [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4)
+          $script:machine = '{0:X4}' -f $m
+          "${when}: rssguard.exe machine $machine, installed version $((Get-ItemProperty $key -ErrorAction SilentlyContinue).DisplayVersion)"
+        }
+        gh release download 5.3.1 -R martinrotter/rssguard -D x64 -p 'rssguard-5.3.1-web-qt6-win10.exe'
+        $p = Start-Process (Get-Item x64/*.exe).FullName -ArgumentList '/S' -Wait -PassThru
+        "x64 installer: exit code $($p.ExitCode)"; Show-Install 'Before'
+        if ($machine -ne '8664') { throw 'The x64 version is not installed.' }
+        Copy-Item "$dir\opengl32sw.dll" "$dir\opengl32.dll"
+        $p = Start-Process "$dir\rssguard.exe" -PassThru
+        if ($p.WaitForExit(40000)) { 'x64 app closed by itself: 0x{0:X8}' -f $p.ExitCode } else { 'x64 app runs'; [void]$p.CloseMainWindow(); Start-Sleep 5; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+        Get-Process rssguard -ErrorAction SilentlyContinue | Stop-Process -Force
+        Remove-Item "$dir\opengl32.dll"
+        Start-Sleep 3
+        $data = Get-ChildItem $dir -Directory -Filter 'data*' | Select-Object -First 1 -Expand FullName
+        if (!$data) { throw 'The x64 app wrote no data.' }
+        Set-Content "$data\pw-marker.txt" kept
+        $before = (Get-ChildItem $data -Recurse -File -Include *.ini, *.db).FullName; $before
+        $p = Start-Process (Get-Item pkg/*.exe).FullName -ArgumentList '/S' -Wait -PassThru
+        "Arm64 installer: exit code $($p.ExitCode)"; Show-Install 'After'
+        if ($p.ExitCode -or $machine -ne 'AA64') { throw 'The Arm64 version is not installed.' }
+        foreach ($f in @("$data\pw-marker.txt") + $before) { if (!(Test-Path $f)) { throw "Lost: $f" } }
+        'The data of the x64 version is still there.'
+        $new = Get-ChildItem portable -Recurse -File | ForEach-Object { $_.FullName.Substring((Get-Item portable).FullName.Length) }
+        $left = Get-ChildItem $dir -Recurse -File | Where-Object { !$_.FullName.StartsWith($data) } | ForEach-Object { $_.FullName.Substring($dir.Length) } | Where-Object { $_ -notin $new }
+        "Files that are not in the Arm64 package: $($left -join ', ')"
+        if ($left | Where-Object { $_ -like '*.dll' }) { throw 'x64 files were left.' }
+    - name: Start the Arm64 version that was installed over x64
+      if: matrix.name == 'arm64-over-x64'
+      uses: ./pw-tools/start-test
+      with:
+        path: C:\RSS Guard 5
+        main: rssguard.exe
+        window: 'true'
+        seconds: '40'
+        expect: arm64
+        artifact: rssguard-${{ matrix.name }}-installer
     - name: Start the installed app
-      if: matrix.expect == 'arm64'
+      if: matrix.expect == 'arm64' && matrix.name != 'arm64-over-x64'
       uses: ./pw-tools/start-test
       with:
         path: pkg/*.exe
@@ -174,8 +221,22 @@ jobs:
         seconds: '40'
         expect: x64
         artifact: rssguard-${{ matrix.name }}-installer
+    - name: Start with existing MariaDB settings
+      if: matrix.name == 'arm64-web' || matrix.name == 'x64-web'
+      shell: pwsh
+      run: |-
+        foreach ($driver in 'QSQLITE', 'QMYSQL') {
+          $d = "C:\rss-$driver"
+          New-Item "$d\config" -ItemType Directory | Out-Null
+          Set-Content "$d\config\config.ini" "[database]`ndatabase_driver=$driver"
+          $p = Start-Process portable/rssguard.exe -ArgumentList '-d', $d, '-g', '-l', "$d\log.txt" -PassThru
+          $closed = $p.WaitForExit(40000)
+          if ($closed) { "${driver}: closed by itself, 0x{0:X8}" -f $p.ExitCode } else { "${driver}: runs"; $p.Kill(); $p.WaitForExit() }
+          Get-Content "$d\log.txt" -ErrorAction SilentlyContinue | Select-String 'DB driver|Failed to reach' | ForEach-Object Line
+          if ($closed -ne ($driver -eq 'QMYSQL' -and '${{ matrix.expect }}' -eq 'arm64')) { throw 'Not the expected result.' }
+        }
     - name: Prepare feeds
-      if: ${{ !cancelled() && matrix.name != 'x64-released' }}
+      if: ${{ !cancelled() && matrix.name != 'x64-released' && matrix.name != 'arm64-over-x64' }}
       shell: pwsh
       env:
         GH_TOKEN: ${{ github.token }}
@@ -192,7 +253,7 @@ jobs:
         Get-Item C:\rssfeed\*
         Start-Process python -ArgumentList 'pw-tools/scripts/rssguard_feeds.py','serve' -WindowStyle Hidden
     - name: Read feeds and play a video with the portable app
-      if: ${{ !cancelled() && matrix.name != 'x64-released' }}
+      if: ${{ !cancelled() && matrix.name != 'x64-released' && matrix.name != 'arm64-over-x64' }}
       uses: ./pw-tools/start-test
       with:
         path: portable
@@ -232,7 +293,7 @@ jobs:
           python "$env:GITHUB_WORKSPACE\pw-tools\scripts\rssguard_feeds.py" check
           if ($LASTEXITCODE) { throw 'The feeds were not read, or the article or the video was not opened.' }
     - name: Log of the app
-      if: ${{ !cancelled() && matrix.name != 'x64-released' }}
+      if: ${{ !cancelled() && matrix.name != 'x64-released' && matrix.name != 'arm64-over-x64' }}
       shell: pwsh
       run: |-
         Get-Content C:\rssdata\log.txt | Select-String -Pattern 'OpenSSL|backend|ICU|error|critical|warning|media|player|sql' | Select-Object -First 100 | ForEach-Object Line
