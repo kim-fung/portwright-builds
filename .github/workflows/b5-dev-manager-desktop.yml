@@ -1,0 +1,97 @@
+# Builds webOS Dev Manager for Arm64, x64 and x86 from a pinned commit with the change in patches/, then installs and starts it. Publishes nothing.
+name: b5-dev-manager-desktop
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b5-dev-manager-desktop.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build and start (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { os: windows-11-arm, arch: arm64, step: Build the app (Windows Arm64) }
+        - { os: windows-latest, arch: x64, step: Build the app (Windows) }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --remote-debugging-port=9222 --remote-allow-origins=*
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: webosbrew/dev-manager-desktop
+        ref: 5dd694882b9540823c47a3d209e88d080306700d
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose tools/patches/dev-manager-desktop.patch
+        git diff --stat
+    - uses: dtolnay/rust-toolchain@stable
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 24.x
+        cache: npm
+    - name: Write Version
+      shell: bash
+      run: echo '{"version":"1.99.22-test"}' > src/release.json
+    - name: Install NPM Dependencies
+      run: npm ci
+    - name: Build with the commands of the release workflow
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        Get-Command perl, nasm, cl, clang-cl -ErrorAction Ignore | ForEach-Object Source
+        python -m pip install -q pyyaml
+        python -c "import re, sys, yaml; s = yaml.safe_load(open('.github/workflows/release.yml', encoding='utf-8'))['jobs']['release']['steps']; open('tools/build.ps1', 'w').write(re.sub(r'\$\{\{.*?\}\}', '', next(x['run'] for x in s if x.get('name') == sys.argv[1])))" '${{ matrix.step }}'
+        Get-Content tools/build.ps1; . ./tools/build.ps1
+    - name: The steps after the build, without the uploads
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        npx --yes @sentry/cli --version
+        $env:GITHUB_OUTPUT = "$PWD/tools/out.txt"
+        node scripts/list-release-artifacts.js
+        Get-Content tools/out.txt
+        $files = (Get-Content tools/out.txt | Select-String '\.msi$' | ForEach-Object { Split-Path $_ -Leaf }) -join ', '
+        $expected = @{ arm64 = 'webOS Dev Manager_1.99.22_arm64_en-US.msi'; x64 = 'webOS Dev Manager_1.99.22_x86_en-US.msi, webOS Dev Manager_1.99.22_x64_en-US.msi' }['${{ matrix.arch }}']
+        if ((($files -split ', ' | Sort-Object) -join ', ') -ne (($expected -split ', ' | Sort-Object) -join ', ')) { throw "Other files than expected: $files" }
+    - name: Inspect
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        Get-ChildItem target/*/release/bundle/msi/*.msi | ForEach-Object { $_.Name; python -m portwright inspect $_.FullName }
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: dev-manager-desktop-${{ matrix.arch }}
+        path: target/*/release/bundle/msi/*.msi
+        retention-days: 5
+        if-no-files-found: error
+    - name: Prepare the SSH server for the test
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        New-Item -ItemType Directory ssh | Out-Null; '{"private":true}' | Set-Content ssh/package.json
+        npm install --prefix ssh --ignore-scripts --no-fund --no-audit ssh2@1.17.0
+        $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+        New-Item $key -Force | Out-Null; Set-ItemProperty $key '*' $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+    - uses: ./tools/start-test
+      with:
+        path: target/*/release/bundle/msi/*_${{ matrix.arch }}_en-US.msi
+        main: webos-dev-manager.exe
+        window: 'true'
+        expect: ${{ matrix.arch }}
+        seconds: '20'
+        script: |
+          node tools/scripts/b5-devman.mjs
+          if ($LASTEXITCODE) { throw 'The SSH test failed' }
+        artifact: dev-manager-desktop-start-${{ matrix.arch }}

@@ -1,0 +1,84 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 901fcd2..fd6e268 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -29,8 +29,13 @@ jobs:
+           - platform: windows-latest
+             args: ""
+             target: x86_64-pc-windows-msvc
++          - platform: windows-11-arm
++            args: ""
++            target: aarch64-pc-windows-msvc
+ 
+     runs-on: ${{ matrix.platform }}
++    # A failed Arm64 build must not hold back the other files
++    continue-on-error: ${{ matrix.platform == 'windows-11-arm' }}
+ 
+     steps:
+       - name: Checkout repository
+@@ -81,6 +86,8 @@ jobs:
+           releaseBody: "See ASSETS to download and install this version."
+           releaseDraft: true
+           prerelease: false
++          # create-updater-json adds the Arm64 entry
++          includeUpdaterJson: ${{ matrix.platform != 'windows-11-arm' }}
+           args: ${{ matrix.args }}
+ 
+   build-android:
+diff --git a/README.md b/README.md
+index 4ae77b3..dda8f62 100644
+--- a/README.md
++++ b/README.md
+@@ -176,6 +176,7 @@ TXT and UMD are imported by converting them to EPUB for reading, notes, search,
+ | macOS (Apple Silicon) | [Download .dmg](https://github.com/codedogQBY/ReadAny/releases/latest) |
+ | macOS (Intel) | [Download .dmg](https://github.com/codedogQBY/ReadAny/releases/latest) |
+ | Windows | [Download .msi](https://github.com/codedogQBY/ReadAny/releases/latest) |
++| Windows (Arm64) | [Download .msi](https://github.com/codedogQBY/ReadAny/releases/latest) |
+ | Linux | [Download .AppImage](https://github.com/codedogQBY/ReadAny/releases/latest) |
+ | iOS | [Join TestFlight](https://testflight.apple.com/join/qNdvNv2p) |
+ | Android | [Download .apk](https://github.com/codedogQBY/ReadAny/releases/latest) |
+diff --git a/README_CN.md b/README_CN.md
+index 425b262..1d2023a 100644
+--- a/README_CN.md
++++ b/README_CN.md
+@@ -176,6 +176,7 @@ TXT 和 UMD 会在导入时转换为 EPUB，以支持阅读、笔记、搜索与
+ | macOS (Apple Silicon) | [下载 .dmg](https://github.com/codedogQBY/ReadAny/releases/latest) |
+ | macOS (Intel) | [下载 .dmg](https://github.com/codedogQBY/ReadAny/releases/latest) |
+ | Windows | [下载 .msi](https://github.com/codedogQBY/ReadAny/releases/latest) |
++| Windows (Arm64) | [下载 .msi](https://github.com/codedogQBY/ReadAny/releases/latest) |
+ | Linux | [下载 .AppImage](https://github.com/codedogQBY/ReadAny/releases/latest) |
+ | iOS | [加入 TestFlight](https://testflight.apple.com/join/qNdvNv2p) |
+ | Android | [下载 .apk](https://github.com/codedogQBY/ReadAny/releases/latest) |
+diff --git a/scripts/generate-latest-json.sh b/scripts/generate-latest-json.sh
+index 7a0c9c9..331251a 100644
+--- a/scripts/generate-latest-json.sh
++++ b/scripts/generate-latest-json.sh
+@@ -22,6 +22,8 @@ SIG_DARWIN_AARCH64="$(read_signature "ReadAny_aarch64.app.tar.gz.sig")"
+ SIG_DARWIN_X64="$(read_signature "ReadAny_x64.app.tar.gz.sig")"
+ SIG_WINDOWS="$(read_signature "ReadAny_${VERSION}_x64-setup.exe.sig")"
+ SIG_LINUX="$(read_signature "ReadAny_${VERSION}_amd64.deb.sig")"
++# Optional: older releases have no Windows Arm64 build
++SIG_WINDOWS_ARM64="$(read_signature "ReadAny_${VERSION}_arm64-setup.exe.sig" || true)"
+ 
+ jq -n \
+   --arg version "$VERSION" \
+@@ -31,6 +33,7 @@ jq -n \
+   --arg sig_darwin_x64 "$SIG_DARWIN_X64" \
+   --arg sig_windows "$SIG_WINDOWS" \
+   --arg sig_linux "$SIG_LINUX" \
++  --arg sig_windows_arm64 "$SIG_WINDOWS_ARM64" \
+   --arg tag "$TAG" \
+   --arg repo "$REPO" \
+   '{
+@@ -55,4 +58,10 @@ jq -n \
+         url: "https://github.com/\($repo)/releases/download/\($tag)/ReadAny_\($version)_amd64.deb"
+       }
+     }
+-  }' > latest.json
++  }
++  | if $sig_windows_arm64 != "" then
++      .platforms["windows-aarch64"] = {
++        signature: $sig_windows_arm64,
++        url: "https://github.com/\($repo)/releases/download/\($tag)/ReadAny_\($version)_arm64-setup.exe"
++      }
++    else . end' > latest.json
