@@ -1,43 +1,56 @@
 diff --git a/ext/libclementine-common/core/workerpool.h b/ext/libclementine-common/core/workerpool.h
-index fef289d3..c9268815 100644
+index fef289d3..74edcf95 100644
 --- a/ext/libclementine-common/core/workerpool.h
 +++ b/ext/libclementine-common/core/workerpool.h
-@@ -88,6 +88,12 @@ class WorkerPool : public _WorkerPoolBase {
+@@ -88,6 +88,13 @@ class WorkerPool : public _WorkerPoolBase {
    // Starts all workers.
    void Start();
  
-+  // Stops all workers, and returns when they're gone.  Call this while the
-+  // WorkerPool's thread is still running if that isn't the thread the
-+  // WorkerPool is deleted on: on Windows, a QProcess or QLocalSocket that's
-+  // deleted on another thread can still be called back after that.
++  // Stops all workers, and returns when they're gone.  Requests that haven't
++  // finished are aborted, and so are any made later.  Call this before the
++  // WorkerPool's thread ends if the WorkerPool is deleted on another one: on
++  // Windows, a QProcess that's used or deleted on another thread can still be
++  // called back after it's gone.
 +  void Stop();
 +
    // Fills in the message's "id" field and creates a reply future.  The message
    // is queued and the WorkerPool's thread will send it to the next available
    // worker.  Can be called from any thread.
-@@ -118,6 +124,8 @@ class WorkerPool : public _WorkerPoolBase {
+@@ -118,6 +125,9 @@ class WorkerPool : public _WorkerPoolBase {
    // Must only ever be called on my thread.
    void StartOneWorker(Worker* worker);
  
++  // Called on my thread, or on another one once mine has ended.
 +  void StopWorkers();
 +
    template <typename T>
    Worker* FindWorker(T Worker::*member, T value) {
      for (typename QList<Worker>::iterator it = workers_.begin();
-@@ -172,11 +180,33 @@ WorkerPool<HandlerType>::WorkerPool(QObject* parent)
+@@ -159,11 +169,13 @@ class WorkerPool : public _WorkerPoolBase {
+ 
+   QMutex message_queue_mutex_;
+   QQueue<ReplyType*> message_queue_;
++  // Guarded by message_queue_mutex_ too.
++  bool stopped_;
+ };
+ 
+ template <typename HandlerType>
+ WorkerPool<HandlerType>::WorkerPool(QObject* parent)
+-    : _WorkerPoolBase(parent), next_worker_(0), next_id_(0) {
++    : _WorkerPoolBase(parent), next_worker_(0), next_id_(0), stopped_(false) {
+   worker_count_ = qBound(1, QThread::idealThreadCount() / 2, 2);
+   local_server_name_ = qApp->applicationName().toLower();
+ 
+@@ -172,11 +184,38 @@ WorkerPool<HandlerType>::WorkerPool(QObject* parent)
  
  template <typename HandlerType>
  WorkerPool<HandlerType>::~WorkerPool() {
 +  StopWorkers();
-+
-+  for (ReplyType* reply : message_queue_) {
-+    reply->Abort();
-+  }
 +}
 +
 +template <typename HandlerType>
 +void WorkerPool<HandlerType>::Stop() {
-+  if (QThread::currentThread() == thread()) {
++  if (QThread::currentThread() == thread() || !thread()->isRunning()) {
 +    StopWorkers();
 +  } else {
 +    QMetaObject::invokeMethod(
@@ -47,6 +60,15 @@ index fef289d3..c9268815 100644
 +
 +template <typename HandlerType>
 +void WorkerPool<HandlerType>::StopWorkers() {
++  {
++    QMutexLocker l(&message_queue_mutex_);
++    stopped_ = true;
++    for (ReplyType* reply : message_queue_) {
++      reply->Abort();
++    }
++    message_queue_.clear();
++  }
++
    for (const Worker& worker : workers_) {
 -    if (worker.local_socket_ && worker.process_) {
 -      disconnect(worker.process_, SIGNAL(errorOccurred(QProcess::ProcessError)), this,
@@ -61,7 +83,7 @@ index fef289d3..c9268815 100644
        // The worker is connected.  Close his socket and wait for him to exit.
        qLog(Debug) << "Closing worker socket";
        worker.local_socket_->close();
-@@ -191,11 +221,13 @@ WorkerPool<HandlerType>::~WorkerPool() {
+@@ -191,11 +230,14 @@ WorkerPool<HandlerType>::~WorkerPool() {
          worker.process_->kill();
        }
      }
@@ -69,6 +91,7 @@ index fef289d3..c9268815 100644
  
 -  for (ReplyType* reply : message_queue_) {
 -    reply->Abort();
++    // Aborts the requests the worker hasn't answered.
 +    delete worker.handler_;
 +    delete worker.local_socket_;
 +    delete worker.local_server_;
@@ -78,15 +101,28 @@ index fef289d3..c9268815 100644
  }
  
  template <typename HandlerType>
+@@ -370,6 +412,10 @@ WorkerPool<HandlerType>::SendMessageWithReply(MessageType* message) {
+   // Add the pending reply to the queue
+   {
+     QMutexLocker l(&message_queue_mutex_);
++    if (stopped_) {
++      reply->Abort();
++      return reply;
++    }
+     message_queue_.enqueue(reply);
+   }
+ 
 diff --git a/src/core/application.cpp b/src/core/application.cpp
-index ce66f5c9..f2786f6b 100644
+index ce66f5c9..c8af3e7e 100644
 --- a/src/core/application.cpp
 +++ b/src/core/application.cpp
-@@ -305,6 +305,9 @@ Application::~Application() {
+@@ -305,6 +305,11 @@ Application::~Application() {
      }
    }
  
-+  // The tag reader's processes and sockets have to be deleted on its thread.
++  // The tag reader's processes have to be deleted on its thread, and threads
++  // that wait for a reply from it, such as the album cover loader's, have to
++  // get one before they can end.
 +  p_->tag_reader_client_->Stop();
 +
    for (QThread* thread : threads_) {
@@ -106,15 +142,129 @@ index 5536f60e..0868c52c 100644
  
  void TagReaderClient::WorkerFailedToStart() {
 diff --git a/src/core/tagreaderclient.h b/src/core/tagreaderclient.h
-index 195af62f..0343a1cb 100644
+index 195af62f..f9177f01 100644
 --- a/src/core/tagreaderclient.h
 +++ b/src/core/tagreaderclient.h
 @@ -51,6 +51,8 @@ class TagReaderClient : public QObject {
    static int DefaultWorkerCount();
  
    void Start();
-+  // Stops the worker processes.  Nothing can be read or saved after this.
++  // Stops the worker processes.  Requests fail straight away after this.
 +  void Stop();
    void ReloadSettings();
  
    ReplyType* ReadFile(const QString& filename);
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index a24eac1b..5d99ca5e 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -127,6 +127,7 @@ add_test_file(lyricsfetcher_test.cpp false)
+ add_test_file(syncedlyricsview_test.cpp true)
+ add_test_file(karaokepainter_test.cpp true)
+ add_test_file(tagcompleter_test.cpp true)
++add_tagreader_test_file(tagreaderclient_test.cpp false)
+ add_test_file(outputbutton_test.cpp true)
+ add_test_file(trackslider_test.cpp true)
+ add_tagreader_test_file(librarywatcher_test.cpp false)
+diff --git a/tests/tagreaderclient_test.cpp b/tests/tagreaderclient_test.cpp
+new file mode 100644
+index 00000000..a017bfad
+--- /dev/null
++++ b/tests/tagreaderclient_test.cpp
+@@ -0,0 +1,96 @@
++/* This file is part of Clementine.
++
++   Clementine is free software: you can redistribute it and/or modify
++   it under the terms of the GNU General Public License as published by
++   the Free Software Foundation, either version 3 of the License, or
++   (at your option) any later version.
++
++   Clementine is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++   GNU General Public License for more details.
++
++   You should have received a copy of the GNU General Public License
++   along with Clementine.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++// Stopping the tag reader, as Clementine does when it quits.
++
++#include "core/tagreaderclient.h"
++
++#include <QThread>
++#include <atomic>
++#include <memory>
++
++#include "gtest/gtest.h"
++#include "tagreader_env.h"
++#include "test_utils.h"
++
++namespace {
++
++std::atomic<int> sThreadWarnings;
++QtMessageHandler sOriginalHandler = nullptr;
++
++// Counts "QWinEventNotifier: Event notifiers cannot be enabled or disabled
++// from another thread", and the same about QSocketNotifier.
++void CountThreadWarnings(QtMsgType type, const QMessageLogContext& context,
++                         const QString& message) {
++  if (message.contains("from another thread")) ++sThreadWarnings;
++  sOriginalHandler(type, context, message);
++}
++
++class TagReaderClientTest : public ::testing::Test {
++ protected:
++  void SetUp() {
++    PutTagReaderOnPath();
++    sThreadWarnings = 0;
++    sOriginalHandler = qInstallMessageHandler(CountThreadWarnings);
++
++    thread_.start();
++    client_.reset(new TagReaderClient);
++    client_->moveToThread(&thread_);
++    client_->Start();
++
++    // So that the workers are running.
++    TemporaryResource temp(":/testdata/beep.mp3");
++    ASSERT_TRUE(client_->IsMediaFileBlocking(temp.fileName()));
++  }
++
++  void TearDown() {
++    EndThread();
++    client_.reset();
++    qInstallMessageHandler(sOriginalHandler);
++  }
++
++  void EndThread() {
++    thread_.quit();
++    thread_.wait();
++  }
++
++  QThread thread_;
++  std::unique_ptr<TagReaderClient> client_;
++};
++
++TEST_F(TagReaderClientTest, CanBeDeletedOnAnotherThreadOnceStopped) {
++  client_->Stop();
++  EndThread();
++  client_.reset();
++
++  EXPECT_EQ(0, sThreadWarnings);
++}
++
++TEST_F(TagReaderClientTest, RequestsFailOnceStopped) {
++  client_->Stop();
++
++  std::unique_ptr<TagReaderReply> reply(client_->IsMediaFile("beep.mp3"));
++  EXPECT_TRUE(reply->is_finished());
++  EXPECT_FALSE(reply->is_successful());
++}
++
++TEST_F(TagReaderClientTest, CanBeStoppedAgainOnceItsThreadHasEnded) {
++  client_->Stop();
++  EndThread();
++  client_->Stop();
++}
++
++}  // namespace

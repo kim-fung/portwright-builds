@@ -53,7 +53,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           repository: clementine-player/Clementine
-          ref: 0d4dbec5b0ed76c9cbf78b599c3f80dc45b6d33e
+          ref: 374dc7652fe7aa1a6bd91327fa578b0337d28cc2
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@v7.0.1
@@ -482,7 +482,7 @@ jobs:
         working-directory: dist/windows
         run: >
           ../smoke-test-https.sh ./clementine.exe
-          https://raw.githubusercontent.com/clementine-player/Clementine/0d4dbec5b0ed76c9cbf78b599c3f80dc45b6d33e/tests/data/beep.mp3
+          https://raw.githubusercontent.com/clementine-player/Clementine/374dc7652fe7aa1a6bd91327fa578b0337d28cc2/tests/data/beep.mp3
 
       # Always, signed or not, so the uninstaller every build ships comes
       # the same way. See the note at OutFile in clementine.nsi.in.

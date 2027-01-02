@@ -7,7 +7,7 @@ exe, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]).resolve()
 app = exe.parent
 (out / 'pcm').mkdir(parents=True, exist_ok=True)
 music = out / 'music'; music.mkdir(exist_ok=True)
-REF = '0d4dbec5b0ed76c9cbf78b599c3f80dc45b6d33e'
+REF = '374dc7652fe7aa1a6bd91327fa578b0337d28cc2'
 bad = []
 
 
