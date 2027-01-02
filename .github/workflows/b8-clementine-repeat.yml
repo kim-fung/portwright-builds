@@ -9,7 +9,7 @@ name: Clementine, play many times
         type: string
       times:
         description: How often each file is played
-        default: '25'
+        default: '40'
         type: string
   push:
     paths:
@@ -31,7 +31,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {what: Arm64, os: windows-11-arm, artifact: release_mingw-arm64, symbols: symbols-windows-arm64}
+          - {what: Arm64 (1), os: windows-11-arm, artifact: release_mingw-arm64, symbols: symbols-windows-arm64}
+          - {what: Arm64 (2), os: windows-11-arm, artifact: release_mingw-arm64, symbols: symbols-windows-arm64}
           - {what: x64, os: windows-latest, artifact: release_mingw, symbols: symbols-windows}
           - {what: x64, os: windows-11-arm, artifact: release_mingw, symbols: symbols-windows}
           - {what: Released x64 1.4.12, os: windows-latest, artifact: '', symbols: ''}
@@ -53,12 +54,24 @@ jobs:
           path: symbols
           run-id: ${{ env.FROM }}
           github-token: ${{ github.token }}
+      # Seven formats of a 12-second chord, which Clementine is still playing when it is told to end
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: results-x64
+          path: tones
+          run-id: '53218349761'
+          github-token: ${{ github.token }}
       - name: Install and play
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if (-not (Test-Path installer)) { gh release download 1.4.12 -R clementine-player/Clementine -p 'ClementineSetup-*.exe' -D installer }
           Start-Process -Wait (Get-Item installer/*.exe).FullName /S
-          mkdir music | Out-Null
-          foreach ($e in 'ogg', 'mp3', 'flac', 'wav') { Invoke-WebRequest "https://raw.githubusercontent.com/clementine-player/Clementine/0d4dbec5b0ed76c9cbf78b599c3f80dc45b6d33e/tests/data/beep.$e" -OutFile "music/beep.$e" }
-          python scripts/clementine/repeat.py "$env:ProgramFiles\Clementine\clementine.exe" music ${{ inputs.times || '25' }} "$PWD\symbols"
+          Remove-Item tones/results/music/beep.*
+          python scripts/clementine/repeat.py "$env:ProgramFiles\Clementine\clementine.exe" (Get-Item tones/results/music).FullName ${{ inputs.times || '40' }} "$PWD\symbols"
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: dumps-${{ strategy.job-index }}
+          path: dumps
+          if-no-files-found: ignore
