@@ -66,9 +66,9 @@ jobs:
       run: |-
         . .\scripts\b8-java-desktop.ps1
         $exe = (Get-Content "$env:RUNNER_TEMP\app.txt").Trim(); $small = 'C:\board\Issue957-smoke-ldo-led.dsn'; $big = 'C:\board\Issue508-DAC2020_bm01.dsn'
-        # Freerouting has a second process with a console, and a second window with settings
+        # Freerouting has a second process with a console, and a second window with settings. conhost: b8-java-desktop.ps1 closes Windows Terminal, and the console with it
         function Start-Board {
-          Start-App $exe -Process freerouting -Arguments "-de $big --feature_flags.offline_mode=true"
+          Start-App conhost.exe -Process freerouting -Arguments "`"$exe`" -de $big --feature_flags.offline_mode=true"
           foreach ($i in 1..60) {
             foreach ($p in Get-Process freerouting) { foreach ($w in [Wins]::Of($p.Id)) { if ([Wins]::Title($w) -match 'DAC2020.* - Freerouting v') { $script:App = $p; $script:Main = $w } } }
             if ([Wins]::Title($Main) -match 'DAC2020.* - Freerouting v') { break }; Start-Sleep 1
