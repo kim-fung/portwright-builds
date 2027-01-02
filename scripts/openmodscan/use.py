@@ -153,13 +153,14 @@ def fill(d, name, text):
     e = [x for x in d.descendants(control_type='Edit') if x.element_info.automation_id.endswith(name)]
     if not e: print('No field', name, [(x.element_info.automation_id, x.window_text()) for x in d.descendants(control_type='Edit')], flush=True); return
     # Key codes with scan codes, because the first keys of pywinauto get lost on the Arm64 machine
-    for _ in range(3):
-        e[0].click_input(); time.sleep(0.5)
+    for n in range(10):
+        # Other windows of the Arm64 machine can take the keyboard
+        tidy(); d.set_focus(); e[0].click_input(); time.sleep(0.5 + n / 2)
         keys(17, 65)
         for c in text: keys(ord(c))
         time.sleep(1)
         if e[0].window_text().lstrip('0') == text: return
-    print('The field has', e[0].window_text(), 'instead of', text, flush=True)
+    picture('no-keyboard'); sys.exit(f'The keys did not reach the field: {e[0].window_text()} instead of {text}')
 
 
 def press(d, name):
