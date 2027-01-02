@@ -1,0 +1,457 @@
+# Quits Clementine while it plays, scans the library, loads covers and writes a tag, on Windows, Linux and macOS, before and with patches/clementine-fix.patch. Also runs the project's unit tests. Publishes nothing.
+name: Clementine, quit while it works
+'on':
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: How many rounds of 3 plays
+        default: '20'
+        type: string
+  push:
+    paths:
+    - .github/workflows/b8-clementine-quit.yml
+permissions:
+  contents: read
+jobs:
+  windows:
+    name: Windows ${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x64, os: windows-latest, system: CLANG64, cpu: x86_64}
+          - {arch: Arm64, os: windows-11-arm, system: CLANGARM64, cpu: aarch64}
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 400M
+      CCACHE_SLOPPINESS: include_file_mtime,include_file_ctime
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CMAKE_OBJC_COMPILER_LAUNCHER: ccache
+      CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
+    steps:
+      - uses: msys2/setup-msys2@v2.35.0
+        with:
+          msystem: ${{ matrix.system }}
+          update: true
+          install: >-
+            base-devel
+            git
+            mingw-w64-clang-${{ matrix.cpu }}-toolchain
+            mingw-w64-clang-${{ matrix.cpu }}-ccache
+            mingw-w64-clang-${{ matrix.cpu }}-cmake
+            mingw-w64-clang-${{ matrix.cpu }}-ninja
+            mingw-w64-clang-${{ matrix.cpu }}-ntldd
+            mingw-w64-clang-${{ matrix.cpu }}-nasm
+            mingw-w64-clang-${{ matrix.cpu }}-python
+            mingw-w64-clang-${{ matrix.cpu }}-pkgconf
+            mingw-w64-clang-${{ matrix.cpu }}-qt6-base
+            mingw-w64-clang-${{ matrix.cpu }}-qt6-5compat
+            mingw-w64-clang-${{ matrix.cpu }}-qt6-tools
+            mingw-w64-clang-${{ matrix.cpu }}-qt6-svg
+            mingw-w64-clang-${{ matrix.cpu }}-taglib
+            mingw-w64-clang-${{ matrix.cpu }}-boost
+            mingw-w64-clang-${{ matrix.cpu }}-protobuf
+            mingw-w64-clang-${{ matrix.cpu }}-sqlite3
+            mingw-w64-clang-${{ matrix.cpu }}-glew
+            mingw-w64-clang-${{ matrix.cpu }}-fftw
+            mingw-w64-clang-${{ matrix.cpu }}-chromaprint
+            mingw-w64-clang-${{ matrix.cpu }}-libcdio
+            mingw-w64-clang-${{ matrix.cpu }}-sparsehash
+            mingw-w64-clang-${{ matrix.cpu }}-gettext
+            mingw-w64-clang-${{ matrix.cpu }}-gstreamer
+            mingw-w64-clang-${{ matrix.cpu }}-gst-plugins-base
+            mingw-w64-clang-${{ matrix.cpu }}-gst-plugins-good
+            mingw-w64-clang-${{ matrix.cpu }}-gst-plugins-bad
+            mingw-w64-clang-${{ matrix.cpu }}-gst-plugins-ugly
+            mingw-w64-clang-${{ matrix.cpu }}-gst-libav
+            mingw-w64-clang-${{ matrix.cpu }}-glib-networking
+            mingw-w64-clang-${{ matrix.cpu }}-openssl
+            mingw-w64-clang-${{ matrix.cpu }}-gtest
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: clementine-player/Clementine
+          ref: 374dc7652fe7aa1a6bd91327fa578b0337d28cc2
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          path: pw-tools
+      - name: Apply the fix, and a hook for the test
+        run: |
+          git config --global --add safe.directory "$(pwd)"
+          git config --global --add safe.directory '*'
+          git apply --verbose pw-tools/patches/clementine-fix.patch
+          git apply --verbose pw-tools/patches/clementine-quit-test.patch
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: b8-clementine-quit-windows-${{ runner.arch }}-${{ github.run_id }}
+          restore-keys: b8-clementine-quit-windows-${{ runner.arch }}-
+      # Otherwise Windows collects data about each crash first, which takes longer
+      - shell: pwsh
+        run: reg add 'HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting' /v Disabled /t REG_DWORD /d 1 /f
+      - name: cmake
+        working-directory: bin
+        run: cmake .. -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build Clementine with the fix
+        working-directory: bin
+        run: |
+          cmake --build .
+      - name: Build the unit tests
+        working-directory: bin
+        run: |
+          grep -q '^GTest_DIR:PATH=.*[a-z]' CMakeCache.txt
+          cmake --build . --target build_tests
+      - uses: actions/cache/save@v6.1.0
+        if: ${{ !cancelled() }}
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: b8-clementine-quit-windows-${{ runner.arch }}-${{ github.run_id }}
+      - name: Run all unit tests
+        working-directory: bin/tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          status=0
+          for test in $(find . -maxdepth 1 -type f -name '*_test.exe' | sort); do
+            echo "::group::${test#./}"
+            python3 ../../pw-tools/scripts/clementine/limit.py 600 ./"$test" || { status=1; echo "FAILED PROGRAM: $test"; }
+            echo "::endgroup::"
+          done
+          exit $status
+      # The new test has to fail when Stop() does nothing
+      - name: Try the new unit test without the fix
+        if: ${{ !cancelled() }}
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python3 - <<'END'
+          p = 'src/core/tagreaderclient.cpp'
+          t = open(p, encoding='utf-8', newline='').read(); a = 'void TagReaderClient::Stop() { worker_pool_->Stop(); }'
+          assert t.count(a) == 1
+          open(p, 'w', encoding='utf-8', newline='').write(t.replace(a, 'void TagReaderClient::Stop() {}'))
+          END
+          (cd bin && cmake --build . --target tagreaderclient_test > control.log 2>&1) || { tail -50 bin/control.log; exit 1; }
+          cd bin/tests
+          for test in CanBeDeletedOnAnotherThreadOnceStopped RequestsFailOnceStopped; do
+            if python3 ../../pw-tools/scripts/clementine/limit.py 120 ./tagreaderclient_test --gtest_filter="*.$test" > control.log 2>&1; then echo "CONTROL $test: passes without the fix"; else echo "CONTROL $test: fails without the fix"; fi
+            grep -a 'another thread\|Failure\|FAILED' control.log | head -5
+          done
+      - name: Keep this build, and build the version before the fix
+        if: ${{ !cancelled() }}
+        run: |
+          set -ex
+          keep() {
+            mkdir -p "out/$1"
+            cp bin/clementine.exe bin/clementine-tagreader.exe "out/$1/"
+            mkdir -p "out/$1/gstreamer-plugins" "out/$1/gio-modules"
+            for p in app audioconvert audiofx audioresample audiotestsrc autodetect coreelements debugutilsbad equalizer pbtypes playback rawparse replaygain typefindfunctions volume directsound openal wasapi wasapi2 waveform cdio dash gio hls icydemux rtmp2 rtp rtpmanager rtpmanagerbad rtsp soup udp aiff apetag asf auparse avi flv id3demux isomp4 matroska mpegpsdemux mpegtsdemux ogg realmedia wavparse a52dec adpcmdec alaw amrnb amrwbdec audioparsers dsd dtsdec faad fdkaac flac gme gsm lame libav mpg123 mulaw musepack openmpt opus opusparse sndfile speex vorbis wavpack asfmux taglib wavenc xingmux; do cp "$MINGW_PREFIX/lib/gstreamer-1.0/libgst$p.dll" "out/$1/gstreamer-plugins/"; done
+            cp "$MINGW_PREFIX/lib/gio/modules/libgioopenssl.dll" "out/$1/gio-modules/"
+          }
+          keep after
+          git checkout src/core/tagreaderclient.cpp
+          git apply --include=src/core/tagreaderclient.cpp pw-tools/patches/clementine-fix.patch
+          git apply -R pw-tools/patches/clementine-fix.patch
+          git diff --stat
+          (cd bin && cmake --build . > before.log 2>&1) || { tail -50 bin/before.log; exit 1; }
+          keep before
+          if cmp out/before/clementine.exe out/after/clementine.exe; then echo 'Both builds are the same'; exit 1; fi
+      - name: Quit many times, before the fix
+        if: ${{ !cancelled() }}
+        timeout-minutes: 70
+        run: python3 pw-tools/scripts/clementine/quit.py before out/before quit-work tests/data ${{ inputs.rounds || '20' }}
+      - name: Quit many times, with the fix
+        if: ${{ !cancelled() }}
+        timeout-minutes: 70
+        run: python3 pw-tools/scripts/clementine/quit.py after out/after quit-work tests/data ${{ inputs.rounds || '20' }}
+      - name: Every try with the fix has to end well
+        run: |
+          python3 - <<'END'
+          import json
+          bad = [r for r in json.load(open('quit-after.json')) if r['code'] != 0 or r['warnings'] or 'BROKEN' in r['more'] or 'NOT' in r['what']]
+          print(len(bad), 'bad tries'); [print(r) for r in bad]
+          raise SystemExit(bool(bad))
+          END
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: quit-${{ github.job }}-${{ runner.arch }}
+          path: quit-*.json
+          retention-days: 5
+
+  linux:
+    name: Linux x64
+    runs-on: ubuntu-24.04
+    container:
+      image: ubuntu:resolute
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    env:
+      CCACHE_DIR: /ccache
+      CCACHE_MAXSIZE: 400M
+      CCACHE_SLOPPINESS: include_file_mtime,include_file_ctime
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CMAKE_OBJC_COMPILER_LAUNCHER: ccache
+      CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
+    steps:
+      - name: Install dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          for attempt in 1 2 3; do
+            if apt-get update && apt-get install -y python3 ccache cmake dbus-daemon g++ gettext git gstreamer1.0-plugins-bad gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-tools libasound2-dev libboost-dev libboost-serialization-dev libcdio-cdda2 libcdio-dev libchromaprint-dev libcrypto++-dev libdbus-1-dev libfftw3-dev libgl1-mesa-dev libglew-dev libglx-dev libgmock-dev libgpod-dev libgstreamer-plugins-base1.0-dev libgstreamer1.0-dev libgtest-dev libmtp-dev libplist-dev libprotobuf-dev libpulse-dev libqt6core5compat6-dev libqt6opengl6-dev libsparsehash-dev libsqlite3-dev libssl-dev libqt6sql6-sqlite libtag1-dev libusbmuxd-dev libx11-dev libxcb1-dev mold protobuf-compiler qt6-base-dev qt6-base-private-dev qt6-l10n-tools qt6-tools-dev qt6-tools-dev-tools zstd; then exit 0; fi
+            sleep $((attempt * 20))
+          done
+          exit 1
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: clementine-player/Clementine
+          ref: 374dc7652fe7aa1a6bd91327fa578b0337d28cc2
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          path: pw-tools
+      - name: Apply the fix, and a hook for the test
+        run: |
+          git config --global --add safe.directory "$(pwd)"
+          git config --global --add safe.directory '*'
+          git apply --verbose pw-tools/patches/clementine-fix.patch
+          git apply --verbose pw-tools/patches/clementine-quit-test.patch
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: /ccache
+          key: b8-clementine-quit-linux-${{ runner.arch }}-${{ github.run_id }}
+          restore-keys: b8-clementine-quit-linux-${{ runner.arch }}-
+      - name: cmake
+        working-directory: bin
+        run: cmake .. -DCMAKE_LINKER_TYPE=MOLD
+      - name: Build Clementine with the fix
+        working-directory: bin
+        run: |
+          cmake --build . --parallel 4
+      - name: Build the unit tests
+        working-directory: bin
+        run: |
+          grep -q '^GTest_DIR:PATH=.*[a-z]' CMakeCache.txt
+          cmake --build . --parallel 4 --target build_tests
+      - uses: actions/cache/save@v6.1.0
+        if: ${{ !cancelled() }}
+        with:
+          path: /ccache
+          key: b8-clementine-quit-linux-${{ runner.arch }}-${{ github.run_id }}
+      - name: Run all unit tests
+        working-directory: bin/tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          status=0
+          for test in $(find . -maxdepth 1 -type f -executable -name '*_test' | sort); do
+            echo "::group::${test#./}"
+            python3 ../../pw-tools/scripts/clementine/limit.py 600 ./"$test" || { status=1; echo "FAILED PROGRAM: $test"; }
+            echo "::endgroup::"
+          done
+          exit $status
+      # The new test has to fail when Stop() does nothing
+      - name: Try the new unit test without the fix
+        if: ${{ !cancelled() }}
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python3 - <<'END'
+          p = 'src/core/tagreaderclient.cpp'
+          t = open(p, encoding='utf-8', newline='').read(); a = 'void TagReaderClient::Stop() { worker_pool_->Stop(); }'
+          assert t.count(a) == 1
+          open(p, 'w', encoding='utf-8', newline='').write(t.replace(a, 'void TagReaderClient::Stop() {}'))
+          END
+          (cd bin && cmake --build . --parallel 4 --target tagreaderclient_test > control.log 2>&1) || { tail -50 bin/control.log; exit 1; }
+          cd bin/tests
+          for test in CanBeDeletedOnAnotherThreadOnceStopped RequestsFailOnceStopped; do
+            if python3 ../../pw-tools/scripts/clementine/limit.py 120 ./tagreaderclient_test --gtest_filter="*.$test" > control.log 2>&1; then echo "CONTROL $test: passes without the fix"; else echo "CONTROL $test: fails without the fix"; fi
+            grep -a 'another thread\|Failure\|FAILED' control.log | head -5
+          done
+      - name: Keep this build, and build the version before the fix
+        if: ${{ !cancelled() }}
+        run: |
+          set -ex
+          keep() {
+            mkdir -p "out/$1"
+            cp bin/clementine bin/clementine-tagreader "out/$1/"
+          }
+          keep after
+          git checkout src/core/tagreaderclient.cpp
+          git apply --include=src/core/tagreaderclient.cpp pw-tools/patches/clementine-fix.patch
+          git apply -R pw-tools/patches/clementine-fix.patch
+          git diff --stat
+          (cd bin && cmake --build . --parallel 4 > before.log 2>&1) || { tail -50 bin/before.log; exit 1; }
+          keep before
+          if cmp out/before/clementine out/after/clementine; then echo 'Both builds are the same'; exit 1; fi
+      - name: Quit many times, before the fix
+        if: ${{ !cancelled() }}
+        timeout-minutes: 70
+        run: python3 pw-tools/scripts/clementine/quit.py before out/before quit-work tests/data ${{ inputs.rounds || '20' }}
+      - name: Quit many times, with the fix
+        if: ${{ !cancelled() }}
+        timeout-minutes: 70
+        run: python3 pw-tools/scripts/clementine/quit.py after out/after quit-work tests/data ${{ inputs.rounds || '20' }}
+      - name: Every try with the fix has to end well
+        run: |
+          python3 - <<'END'
+          import json
+          bad = [r for r in json.load(open('quit-after.json')) if r['code'] != 0 or r['warnings'] or 'BROKEN' in r['more'] or 'NOT' in r['what']]
+          print(len(bad), 'bad tries'); [print(r) for r in bad]
+          raise SystemExit(bool(bad))
+          END
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: quit-${{ github.job }}-${{ runner.arch }}
+          path: quit-*.json
+          retention-days: 5
+
+  macos:
+    name: macOS Arm64
+    runs-on: macos-15
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 400M
+      CCACHE_SLOPPINESS: include_file_mtime,include_file_ctime
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CMAKE_OBJC_COMPILER_LAUNCHER: ccache
+      CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: clementine-player/Clementine
+          ref: 374dc7652fe7aa1a6bd91327fa578b0337d28cc2
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          path: pw-tools
+      - name: Apply the fix, and a hook for the test
+        run: |
+          git config --global --add safe.directory "$(pwd)"
+          git config --global --add safe.directory '*'
+          git apply --verbose pw-tools/patches/clementine-fix.patch
+          git apply --verbose pw-tools/patches/clementine-quit-test.patch
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: b8-clementine-quit-macos-${{ runner.arch }}-${{ github.run_id }}
+          restore-keys: b8-clementine-quit-macos-${{ runner.arch }}-
+      - name: Install dependencies
+        run: brew bundle
+      - name: cmake
+        working-directory: bin
+        run: |
+          xcode="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$xcode"
+          b="$(brew --prefix)"
+          cmake .. -Wno-dev -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DENABLE_LIBGPOD=OFF -DUSE_BUNDLE=OFF \
+            -DCMAKE_PREFIX_PATH="$b/opt/qt" -DGETTEXT_MSGMERGE_EXECUTABLE="$b/opt/gettext/bin/msgmerge" \
+            -DGETTEXT_MSGFMT_EXECUTABLE="$b/opt/gettext/bin/msgfmt" -DGETTEXT_XGETTEXT_EXECUTABLE="$b/opt/gettext/bin/xgettext"
+      - name: Build Clementine with the fix
+        working-directory: bin
+        run: |
+          cmake --build . --parallel 3
+      - name: Build the unit tests
+        working-directory: bin
+        run: |
+          grep -q '^GTest_DIR:PATH=.*[a-z]' CMakeCache.txt
+          cmake --build . --parallel 3 --target build_tests
+      - uses: actions/cache/save@v6.1.0
+        if: ${{ !cancelled() }}
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: b8-clementine-quit-macos-${{ runner.arch }}-${{ github.run_id }}
+      - name: Run all unit tests
+        working-directory: bin/tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          status=0
+          for test in $(find . -maxdepth 1 -type f -perm -u+x -name '*_test' | sort); do
+            echo "::group::${test#./}"
+            python3 ../../pw-tools/scripts/clementine/limit.py 600 ./"$test" || { status=1; echo "FAILED PROGRAM: $test"; }
+            echo "::endgroup::"
+          done
+          exit $status
+      # The new test has to fail when Stop() does nothing
+      - name: Try the new unit test without the fix
+        if: ${{ !cancelled() }}
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python3 - <<'END'
+          p = 'src/core/tagreaderclient.cpp'
+          t = open(p, encoding='utf-8', newline='').read(); a = 'void TagReaderClient::Stop() { worker_pool_->Stop(); }'
+          assert t.count(a) == 1
+          open(p, 'w', encoding='utf-8', newline='').write(t.replace(a, 'void TagReaderClient::Stop() {}'))
+          END
+          (cd bin && cmake --build . --parallel 3 --target tagreaderclient_test > control.log 2>&1) || { tail -50 bin/control.log; exit 1; }
+          cd bin/tests
+          for test in CanBeDeletedOnAnotherThreadOnceStopped RequestsFailOnceStopped; do
+            if python3 ../../pw-tools/scripts/clementine/limit.py 120 ./tagreaderclient_test --gtest_filter="*.$test" > control.log 2>&1; then echo "CONTROL $test: passes without the fix"; else echo "CONTROL $test: fails without the fix"; fi
+            grep -a 'another thread\|Failure\|FAILED' control.log | head -5
+          done
+      - name: Keep this build, and build the version before the fix
+        if: ${{ !cancelled() }}
+        run: |
+          set -ex
+          keep() {
+            mkdir -p "out/$1"
+            cp -R bin/clementine.app "out/$1/"
+            cp bin/clementine-tagreader "out/$1/clementine.app/Contents/MacOS/"
+            cp bin/clementine-tagreader "out/$1/"
+          }
+          keep after
+          git checkout src/core/tagreaderclient.cpp
+          git apply --include=src/core/tagreaderclient.cpp pw-tools/patches/clementine-fix.patch
+          git apply -R pw-tools/patches/clementine-fix.patch
+          git diff --stat
+          (cd bin && cmake --build . --parallel 3 > before.log 2>&1) || { tail -50 bin/before.log; exit 1; }
+          keep before
+          if cmp out/before/clementine.app/Contents/MacOS/clementine out/after/clementine.app/Contents/MacOS/clementine; then echo 'Both builds are the same'; exit 1; fi
+      - name: Quit many times, before the fix
+        if: ${{ !cancelled() }}
+        timeout-minutes: 70
+        run: python3 pw-tools/scripts/clementine/quit.py before out/before quit-work tests/data ${{ inputs.rounds || '20' }}
+      - name: Quit many times, with the fix
+        if: ${{ !cancelled() }}
+        timeout-minutes: 70
+        run: python3 pw-tools/scripts/clementine/quit.py after out/after quit-work tests/data ${{ inputs.rounds || '20' }}
+      - name: Every try with the fix has to end well
+        run: |
+          python3 - <<'END'
+          import json
+          bad = [r for r in json.load(open('quit-after.json')) if r['code'] != 0 or r['warnings'] or 'BROKEN' in r['more'] or 'NOT' in r['what']]
+          print(len(bad), 'bad tries'); [print(r) for r in bad]
+          raise SystemExit(bool(bad))
+          END
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: quit-${{ github.job }}-${{ runner.arch }}
+          path: quit-*.json
+          retention-days: 5

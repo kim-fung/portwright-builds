@@ -1,0 +1,65 @@
+diff --git a/src/main.cpp b/src/main.cpp
+index 9bbd66b3..ded6de19 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -37,6 +37,7 @@
+ 
+ #include <QDir>
+ #include <QEventLoop>
++#include <QFile>
+ #include <QFont>
+ #include <QLibraryInfo>
+ #include <QNetworkProxyFactory>
+@@ -66,6 +67,8 @@
+ #include "core/player.h"
+ #include "core/potranslator.h"
+ #include "core/song.h"
++#include "core/tagreaderclient.h"
++#include "covers/albumcoverloader.h"
+ #include "core/strictmode.h"
+ #include "core/ubuntuunityhack.h"
+ #include "core/utilities.h"
+@@ -656,6 +659,43 @@ int main(int argc, char* argv[]) {
+     });
+   }
+ 
++  // For tests only: does what a file says, line by line, and removes it.
++  const QString test_file = qEnvironmentVariable("PW_TEST_FILE");
++  QTimer test_timer;
++  QObject::connect(&test_timer, &QTimer::timeout, &w, [&]() {
++    QFile file(test_file);
++    if (!file.open(QIODevice::ReadOnly)) return;
++    const QStringList lines =
++        QString::fromUtf8(file.readAll()).split('\n', Qt::SkipEmptyParts);
++    file.close();
++    if (!file.remove()) return;
++    for (const QString& line : lines) {
++      const QString what = line.section('\t', 0, 0);
++      const QString path = line.section('\t', 1, 1);
++      if (what == "cover") {
++        app.album_cover_loader()->LoadImageAsync(
++            AlbumCoverLoaderOptions(), Song::kEmbeddedCover, QString(), path);
++      } else if (what == "save") {
++        Song song;
++        song.set_title("A new title");
++        song.set_artist("A new artist");
++        TagReaderReply* reply = app.tag_reader_client()->SaveFile(path, song);
++        QObject::connect(reply, SIGNAL(Finished(bool)), reply,
++                         SLOT(deleteLater()));
++        QObject::connect(reply, &TagReaderReply::Finished, [](bool ok) {
++          qLog(Info) << "PW saved" << ok;
++        });
++      } else if (what == "quit") {
++        qLog(Info) << "PW quits";
++        QMetaObject::invokeMethod(&w, "Exit");
++      }
++    }
++  });
++  if (!test_file.isEmpty()) {
++    test_timer.start(5);
++    QTimer::singleShot(0, &w, []() { qLog(Info) << "PW is ready"; });
++  }
++
+   int ret = a.exec();
+ 
+   return ret;
