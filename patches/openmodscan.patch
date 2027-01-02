@@ -22,7 +22,7 @@ index 1053649..37e0640 100644
      ; 3010 = reboot required
      ${If} $0 == 3010
 diff --git a/.github/workflows/build-installer-qt6-win64.yml b/.github/workflows/build-installer-qt6-win64.yml
-index 2824b5d..8722902 100644
+index 2824b5d..1fa574d 100644
 --- a/.github/workflows/build-installer-qt6-win64.yml
 +++ b/.github/workflows/build-installer-qt6-win64.yml
 @@ -1,4 +1,4 @@
@@ -52,7 +52,7 @@ index 2824b5d..8722902 100644
 +            qt_modules: qt5compat qtpdf qtserialport qtserialbus
 +            vcvars: vcvars64.bat
 +          - arch: arm64
-+            os: windows-11-vs2026-arm
++            os: windows-11-arm
 +            generator: Visual Studio 18 2026
 +            qt_host: windows_arm64
 +            qt_arch: win64_msvc2022_arm64

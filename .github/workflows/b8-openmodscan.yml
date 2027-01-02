@@ -31,7 +31,7 @@ jobs:
             qt_modules: qt5compat qtpdf qtserialport qtserialbus
             vcvars: vcvars64.bat
           - arch: arm64
-            os: windows-11-vs2026-arm
+            os: windows-11-arm
             generator: Visual Studio 18 2026
             qt_host: windows_arm64
             qt_arch: win64_msvc2022_arm64
