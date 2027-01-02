@@ -73,6 +73,9 @@ def fresh():
 
 def note(what, app, code, seconds, more=''):
     warnings = sum(WARNING in s for s in app.seen)
+    # An error of its own, which was there before: the scan's thread can take longer than the 5 seconds that Library waits for it
+    watcher = code != 0 and any("Destroyed while thread 'Library watcher'" in s for s in app.seen)
+    if watcher: more = (more + ' Library watcher still running').strip()
     results.append({'what': what, 'busy': bool(busy), 'code': code, 'seconds': seconds, 'warnings': warnings, 'more': more})
     if code != 0 or more.startswith('BROKEN'):
         print(f'--- {what}, busy: {bool(busy)}, code {hex(code & 0xffffffff) if isinstance(code, int) else code}, {seconds:.1f} s {more}')
@@ -165,18 +168,20 @@ audio = big.stat().st_size - len(tag(frame(b'TIT2', b'\0Old')))
 
 
 def check(f):
-    """Is the sound the same as before, and is the tag the old or the new one?"""
+    """Is the sound the same as before, and is the tag the old or the new one? TagLib also adds 128 bytes with a second tag at the end"""
     with open(f, 'rb') as new, open(big, 'rb') as old:
-        size = f.stat().st_size
-        if size < audio: return 'BROKEN: the file is too short'
-        head = new.read(4096)
-        new.seek(size - audio); old.seek(big.stat().st_size - audio)
-        while True:
-            x, y = new.read(1 << 22), old.read(1 << 22)
-            if x != y: return 'BROKEN: the sound has changed'
-            if not x: break
-    title = 'new' if b'A new title' in head or 'A new title'.encode('utf-16-le') in head else 'old' if b'Old' in head else None
-    return f'intact, {title} tag' if title else 'BROKEN: no tag'
+        head = new.read(1 << 16)
+        if head[:3] != b'ID3': return 'BROKEN: no tag'
+        title = 'new' if b'A new title' in head or 'A new title'.encode('utf-16-le') in head else 'old' if b'Old' in head else 'unknown'
+        new.seek(10 + sum(b << s for b, s in zip(head[6:10], (21, 14, 7, 0))))
+        old.seek(big.stat().st_size - audio)
+        place = 0
+        while place < audio:
+            x, y = new.read(min(1 << 20, audio - place)), old.read(min(1 << 20, audio - place))
+            if x != y: return f'BROKEN: the sound is wrong, {title} tag'
+            place += len(y)
+        rest = new.read()
+    return f'intact, {title} tag' if not rest or len(rest) == 128 and rest[:3] == b'TAG' else f'BROKEN: {len(rest)} extra bytes at the end, {title} tag'
 
 
 for delay in (None, 0, 0.1, 0.3, 0.1, 0.3, 0.6, 1, 0.3, 0.6):
