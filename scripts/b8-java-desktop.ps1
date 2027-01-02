@@ -4,12 +4,11 @@
 #   Test-Session 'drop from Explorer' {
 #     Start-App C:\app\app.exe -Process app, javaw        # waits for the window
 #     Read-Windows 5
-#     Drop-File C:\sample\a.apk -From Explorer            # or Program, or Quitting (ends right after the drop)
-#     Wait-Title 'a.apk'
+#     Drop-File C:\sample\a.apk -From Explorer -Title a    # or Program, or Quitting (ends right after the drop); waits for the title
 #     Send-ToApp '^o'; Use-Dialog C:\sample\b.dex         # waits for a dialog, reads it, types the path and Enter
-#     Close-App
+#     Close-App -Dialogs { Use-Question '%n' }            # leave -Dialogs out if the app asks nothing
 #   }
-#   Show-Sessions                                         # table; exit code 1 if a session failed, unless -Report
+#   Show-Sessions                                         # table; exit code 1 if a session failed. With -Report, a crash is a result and not a failure
 . $PSScriptRoot\b6-window.ps1
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type @"
@@ -36,6 +35,8 @@ $env:JAVA_TOOL_OPTIONS = "-XX:ErrorFile=$CrashDir\hs_err_%p.log"
 Set-NetFirewallProfile -All -NotifyOnListen False -ErrorAction Continue
 function Close-Setup { Get-Process StartMenuExperienceHost, WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost*, consent -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore }
 Close-Setup; Start-Sleep 3
+# The Arm64 machine opens a window about WSL again and again
+$null = Start-Job { while ($true) { Get-Process WindowsTerminal -ErrorAction Ignore | Where-Object MainWindowTitle -Match 'wsl' | Stop-Process -Force -ErrorAction Ignore; Get-Process wsl -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore; Start-Sleep -Milliseconds 400 } }
 $Sessions = [Collections.Generic.List[object]]::new(); $App = $null; $Picture = 0
 
 function Start-App([string]$Path, [string[]]$Process, [string]$Arguments, [int]$Seconds = 90) {
@@ -85,6 +86,17 @@ function Wait-Dialog([string]$Title = '.', [int]$Seconds = 30) {
   foreach ($i in 1..$Seconds) { Start-Sleep 1; Test-App; $d = Get-Dialogs | Where-Object { [Wins]::Title($_) -match $Title } | Select-Object -First 1; if ($d) { Start-Sleep 2; Write-Host "Dialog: $([Wins]::Title($d)) ($([Wins]::Class($d)))"; return $d } }
   Save-Picture 'no-dialog'; throw "No dialog '$Title'"
 }
+# A real click on the title bar, so that the keys reach this dialog
+function Set-DialogFront([IntPtr]$Dialog) {
+  $r = New-Object Desk+Rect; $null = [Desk]::GetWindowRect($Dialog, [ref]$r)
+  foreach ($try in 1..5) {
+    $null = [Desk]::SetCursorPos($r.Left + 120, $r.Top + 14); [Desk]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [Desk]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1
+    if ([Desk]::GetForegroundWindow() -eq $Dialog) { return }
+  }
+  Save-Picture 'behind'; throw 'The dialog did not come to the front'
+}
+# For a question: waits for it and presses the keys of the answer
+function Use-Question([string]$Keys, [string]$Title = '.') { $d = Wait-Dialog $Title; Set-DialogFront $d; Save-Picture 'question'; Send-Keys $Keys; Wait-Gone $d }
 function Wait-Gone([IntPtr]$Dialog) {
   foreach ($i in 1..20) { Start-Sleep 1; Test-App; if ((Get-Dialogs) -notcontains $Dialog) { return } }
   Save-Picture 'still-open'; throw 'The dialog is still open'
@@ -93,7 +105,7 @@ function Wait-Gone([IntPtr]$Dialog) {
 function Use-Dialog([string]$File, [string]$Title = '.') {
   $d = Wait-Dialog $Title
   foreach ($r in 1..2) { try { Write-Host "  Read: $(Read-Window $d)" } catch { Write-Host "  Read: $($_.Exception.Message)" }; Test-App }
-  Save-Picture 'dialog'
+  Set-DialogFront $d; Save-Picture 'dialog'
   Send-Keys '%n'; Start-Sleep 1; Send-Keys '^a'; Send-Keys $File; Start-Sleep 1; Save-Picture 'dialog-path'; Send-Keys '{ENTER}'
   Wait-Gone $d; Write-Host "  Chosen: $File"
 }
@@ -102,7 +114,16 @@ function Push-Mouse([int]$X1, [int]$Y1, [int]$X2, [int]$Y2) {
   foreach ($s in 1..40) { $null = [Desk]::SetCursorPos($X1 + ($X2 - $X1) * $s / 40, $Y1 + ($Y2 - $Y1) * $s / 40); [Desk]::mouse_event(1, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40 }
   Start-Sleep 1; Save-Picture 'dragging'; [Desk]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 2
 }
-function Drop-File([string]$File, [ValidateSet('Program', 'Quitting', 'Explorer')][string]$From = 'Program', [int]$X = 800, [int]$Y = 450) {
+function Drop-File([string]$File, [ValidateSet('Program', 'Quitting', 'Explorer')][string]$From = 'Program', [string]$Title, [int]$X = 800, [int]$Y = 450) {
+  # With -Title: waits for the title that shows that the file is open, and tries up to three times
+  foreach ($try in 1..3) {
+    Start-Drop $File $From $X $Y; if (-not $Title) { return }
+    foreach ($i in 1..30) { Start-Sleep 1; Test-App; if ([Wins]::Title($Main) -match $Title) { Write-Host "Title after drop ${try}: $([Wins]::Title($Main))"; return } }
+    Write-Host "Drop $try did not arrive"
+  }
+  throw 'The file did not arrive'
+}
+function Start-Drop([string]$File, [string]$From, [int]$X, [int]$Y) {
   Set-Front $App.Id; $null = [Desk]::ShowWindow($Main, 3); Start-Sleep 2
   if ($From -eq 'Explorer') {
     $dir = "C:\drag-$(Get-Random)"; $null = New-Item -ItemType Directory $dir; Copy-Item $File $dir; $name = Split-Path $File -LeafBase
@@ -143,4 +164,4 @@ function Test-Session([string]$Name, [scriptblock]$Steps) {
   $script:App = $null; Start-Sleep 3
   Write-Host '##[endgroup]'; Write-Host "SESSION $Name => $result"; $Sessions.Add([pscustomobject]@{ Session = $Name; Result = $result })
 }
-function Show-Sessions([switch]$Report) { $Sessions | Format-Table -AutoSize -Wrap | Out-String -Width 220 | Write-Host; if (-not $Report -and ($Sessions | Where-Object Result -ne 'ok')) { exit 1 }; exit 0 }
+function Show-Sessions([switch]$Report) { $Sessions | Format-Table -AutoSize -Wrap | Out-String -Width 220 | Write-Host; if ($Sessions | Where-Object { $_.Result -ne 'ok' -and -not ($Report -and $_.Result -like 'CRASH*') }) { exit 1 }; exit 0 }

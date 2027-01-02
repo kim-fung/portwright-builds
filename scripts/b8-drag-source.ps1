@@ -8,6 +8,6 @@ $form.Add_MouseDown({
   $data = [Windows.Forms.DataObject]::new(); $data.SetFileDropList($list)
   $effect = $form.DoDragDrop($data, 'Copy')
   "$effect" > $Result
-  if ($After -eq 'exit') { [Environment]::Exit(0) }
+  if ($After -eq 'exit') { [Diagnostics.Process]::GetCurrentProcess().Kill() }
 })
 [Windows.Forms.Application]::Run($form)

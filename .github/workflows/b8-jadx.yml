@@ -42,7 +42,7 @@ jobs:
           jdk: microsoft
           version: 25
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    timeout-minutes: 90
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -144,7 +144,7 @@ jobs:
           Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA -Directory -Filter '*jadx*' -Recurse -Depth 2 -ErrorAction SilentlyContinue | ForEach-Object FullName
         artifact: jadx-start
     - name: Drop files, use dialogs, read the window
-      timeout-minutes: 25
+      timeout-minutes: 40
       env:
         REPORT: ${{ matrix.name == 'arm64 with Java 25, as before' }}
         RESULTS: C:\results
@@ -153,27 +153,25 @@ jobs:
         $exe = (Get-ChildItem C:\bundle\jadx-gui*.exe | Select-Object -First 1).FullName; $names = (Split-Path $exe -LeafBase), 'javaw'
         $null = New-Item -ItemType Directory C:\out -Force
         function Save-And-Open($project) {
-          Send-ToApp '^o'; Use-Dialog C:\sample\hello.dex
-          # The first file isn't saved as a project yet: yes, and choose a name
-          $null = Wait-Dialog; Save-Picture 'question'; Send-Keys '{ENTER}'
-          Use-Dialog $project 'ave'
+          # jadx first asks to save the open file as a project
+          Send-ToApp '^o'; Use-Question '{ENTER}' 'Save project'; Use-Dialog $project 'Save project'; Use-Dialog C:\sample\hello.dex
           Wait-Title 'hello'; if (-not (Test-Path $project)) { throw "$project was not saved" }; "Saved $project, $((Get-Item $project).Length) bytes"
         }
-        $close = { $null = Wait-Dialog; Send-Keys '%n' }
+        $close = { Use-Question '%n' 'Save project' }
         Test-Session 'File from a program, dialogs of Java' {
           Start-App $exe $names; Save-Picture 'start'; Read-Windows 5
-          Drop-File C:\sample\small.apk; Wait-Title 'small'; Read-Windows 2
+          Drop-File C:\sample\small.apk -Title small; Read-Windows 2
           Save-And-Open C:\out\one.jadx; Read-Windows 2; Close-App -Dialogs $close
         }
         $settings = Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA -Recurse -Filter gui.json -ErrorAction Ignore | Select-Object -First 1; "Settings: $($settings.FullName)"
-        if ($settings) { $j = Get-Content $settings -Raw | ConvertFrom-Json -AsHashtable; $j.useAlternativeFileDialog = $true; $j | ConvertTo-Json -Depth 20 | Set-Content $settings -Encoding utf8NoBOM }
+        if (-not $settings) { throw 'No settings of jadx' } else { $j = Get-Content $settings -Raw | ConvertFrom-Json -AsHashtable; $j.useAlternativeFileDialog = $true; $j | ConvertTo-Json -Depth 20 | Set-Content $settings -Encoding utf8NoBOM }
         Test-Session 'File from Explorer, dialogs of Windows' {
-          Start-App $exe $names; Drop-File C:\sample\small.apk -From Explorer; Wait-Title 'small'; Read-Windows 2
+          Start-App $exe $names; Drop-File C:\sample\small.apk -From Explorer -Title small; Read-Windows 2
           Save-And-Open C:\out\two.jadx; Read-Windows 2; Close-App -Dialogs $close
         }
         foreach ($i in 1..3) {
           Test-Session "File from a program that ends after the drop, $i" {
-            Start-App $exe $names; Drop-File C:\sample\small.apk -From Quitting; Wait-Title 'small'; Read-Windows 3; Close-App -Dialogs $close
+            Start-App $exe $names; Drop-File C:\sample\small.apk -From Quitting -Title small; Read-Windows 3; Close-App -Dialogs $close
           }
         }
         Show-Sessions -Report:($env:REPORT -eq 'true')

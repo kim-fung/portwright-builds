@@ -35,6 +35,8 @@ jobs:
       with:
         persist-credentials: false
         path: pw
+    - name: No questions about the firewall
+      run: Set-NetFirewallProfile -All -NotifyOnListen False
     - name: Apply the patch
       shell: bash
       run: |-
