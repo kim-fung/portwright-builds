@@ -20,6 +20,7 @@ while time.time() < end and p.poll() is None:
     time.sleep(2)
     for w in Desktop(backend='win32').windows(class_name='#32770', visible_only=True):
         try:
+            if 'Clementine' not in w.window_text() and w.window_text() != 'Installer Language': continue
             buttons = {b.window_text().replace('&', ''): b for b in w.descendants(class_name='Button') if b.is_visible() and b.is_enabled()}
             # Don't start the app at the end
             run = next((b for t, b in buttons.items() if t.startswith('Run Clementine')), None)

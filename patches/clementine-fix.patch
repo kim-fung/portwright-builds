@@ -1,0 +1,120 @@
+diff --git a/ext/libclementine-common/core/workerpool.h b/ext/libclementine-common/core/workerpool.h
+index fef289d3..c9268815 100644
+--- a/ext/libclementine-common/core/workerpool.h
++++ b/ext/libclementine-common/core/workerpool.h
+@@ -88,6 +88,12 @@ class WorkerPool : public _WorkerPoolBase {
+   // Starts all workers.
+   void Start();
+ 
++  // Stops all workers, and returns when they're gone.  Call this while the
++  // WorkerPool's thread is still running if that isn't the thread the
++  // WorkerPool is deleted on: on Windows, a QProcess or QLocalSocket that's
++  // deleted on another thread can still be called back after that.
++  void Stop();
++
+   // Fills in the message's "id" field and creates a reply future.  The message
+   // is queued and the WorkerPool's thread will send it to the next available
+   // worker.  Can be called from any thread.
+@@ -118,6 +124,8 @@ class WorkerPool : public _WorkerPoolBase {
+   // Must only ever be called on my thread.
+   void StartOneWorker(Worker* worker);
+ 
++  void StopWorkers();
++
+   template <typename T>
+   Worker* FindWorker(T Worker::*member, T value) {
+     for (typename QList<Worker>::iterator it = workers_.begin();
+@@ -172,11 +180,33 @@ WorkerPool<HandlerType>::WorkerPool(QObject* parent)
+ 
+ template <typename HandlerType>
+ WorkerPool<HandlerType>::~WorkerPool() {
++  StopWorkers();
++
++  for (ReplyType* reply : message_queue_) {
++    reply->Abort();
++  }
++}
++
++template <typename HandlerType>
++void WorkerPool<HandlerType>::Stop() {
++  if (QThread::currentThread() == thread()) {
++    StopWorkers();
++  } else {
++    QMetaObject::invokeMethod(
++        this, [this]() { StopWorkers(); }, Qt::BlockingQueuedConnection);
++  }
++}
++
++template <typename HandlerType>
++void WorkerPool<HandlerType>::StopWorkers() {
+   for (const Worker& worker : workers_) {
+-    if (worker.local_socket_ && worker.process_) {
+-      disconnect(worker.process_, SIGNAL(errorOccurred(QProcess::ProcessError)), this,
+-                 SLOT(ProcessError(QProcess::ProcessError)));
++    if (worker.process_) {
++      // Don't restart the worker if it has to be killed.
++      disconnect(worker.process_, SIGNAL(errorOccurred(QProcess::ProcessError)),
++                 this, SLOT(ProcessError(QProcess::ProcessError)));
++    }
+ 
++    if (worker.local_socket_ && worker.process_) {
+       // The worker is connected.  Close his socket and wait for him to exit.
+       qLog(Debug) << "Closing worker socket";
+       worker.local_socket_->close();
+@@ -191,11 +221,13 @@ WorkerPool<HandlerType>::~WorkerPool() {
+         worker.process_->kill();
+       }
+     }
+-  }
+ 
+-  for (ReplyType* reply : message_queue_) {
+-    reply->Abort();
++    delete worker.handler_;
++    delete worker.local_socket_;
++    delete worker.local_server_;
++    delete worker.process_;
+   }
++  workers_.clear();
+ }
+ 
+ template <typename HandlerType>
+diff --git a/src/core/application.cpp b/src/core/application.cpp
+index ce66f5c9..f2786f6b 100644
+--- a/src/core/application.cpp
++++ b/src/core/application.cpp
+@@ -305,6 +305,9 @@ Application::~Application() {
+     }
+   }
+ 
++  // The tag reader's processes and sockets have to be deleted on its thread.
++  p_->tag_reader_client_->Stop();
++
+   for (QThread* thread : threads_) {
+     thread->quit();
+   }
+diff --git a/src/core/tagreaderclient.cpp b/src/core/tagreaderclient.cpp
+index 5536f60e..0868c52c 100644
+--- a/src/core/tagreaderclient.cpp
++++ b/src/core/tagreaderclient.cpp
+@@ -66,6 +66,8 @@ TagReaderClient::~TagReaderClient() {}
+ 
+ void TagReaderClient::Start() { worker_pool_->Start(); }
+ 
++void TagReaderClient::Stop() { worker_pool_->Stop(); }
++
+ void TagReaderClient::ReloadSettings() { path_parser_->ReloadSettings(); }
+ 
+ void TagReaderClient::WorkerFailedToStart() {
+diff --git a/src/core/tagreaderclient.h b/src/core/tagreaderclient.h
+index 195af62f..0343a1cb 100644
+--- a/src/core/tagreaderclient.h
++++ b/src/core/tagreaderclient.h
+@@ -51,6 +51,8 @@ class TagReaderClient : public QObject {
+   static int DefaultWorkerCount();
+ 
+   void Start();
++  // Stops the worker processes.  Nothing can be read or saved after this.
++  void Stop();
+   void ReloadSettings();
+ 
+   ReplyType* ReadFile(const QString& filename);

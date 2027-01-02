@@ -1,4 +1,4 @@
-# Builds Clementine's Windows installers for Arm64 and x64 from a pinned commit with the change in patches/ and the steps of its own workflow, which also run its tests. Then it installs each one and plays generated sound files. Publishes nothing.
+# Builds Clementine's Windows installers for Arm64 and x64 from a pinned commit with the two changes in patches/ (a fix for a crash on exit, and the Arm64 installer) and the steps of its own workflow, which also run its tests. Then it installs each one and plays generated sound files. Publishes nothing.
 name: Clementine on Windows Arm64
 'on':
   workflow_dispatch:
@@ -60,9 +60,10 @@ jobs:
         with:
           persist-credentials: false
           path: pw-tools
-      - name: Apply the patch
+      - name: Apply the patches
         shell: bash
         run: |
+          git apply --verbose pw-tools/patches/clementine-fix.patch
           git apply --verbose pw-tools/patches/clementine.patch
           git diff --stat
 
