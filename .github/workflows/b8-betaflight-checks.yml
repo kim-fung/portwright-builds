@@ -1,0 +1,35 @@
+# Runs Betaflight App's own lint, type check and unit tests on a pinned commit with patches/betaflight-app.patch. Publishes nothing.
+name: Betaflight App on Windows Arm64, lint and unit tests
+'on':
+  workflow_dispatch: null
+  push:
+    paths:
+    - .github/workflows/b8-betaflight-checks.yml
+permissions:
+  contents: read
+jobs:
+  checks:
+    name: Lint and unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: betaflight/betaflight-app
+        ref: a0170c405d433ee4fdecea5242101bd35138d76c
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        path: pw-tools
+        persist-credentials: false
+    - run: |-
+        mv pw-tools ../pw
+        git apply --verbose ../pw/patches/betaflight-app.patch
+    - uses: actions/setup-node@v5
+      with:
+        node-version-file: .nvmrc
+        cache: npm
+    - run: npm ci
+    - run: npm run lint
+    - if: ${{ !cancelled() }}
+      run: npm test -- --run
