@@ -82,6 +82,8 @@ check('The list of builds is complete', bool(done))
 time.sleep(5); w = window()
 skipped = re.findall(r'Skipping (\S+) as', log())
 print('Left out:', len(skipped), 'with arm64 in the name:', sum('arm64' in s for s in skipped), '| examples:', [s.rsplit('/', 1)[-1] for s in skipped[:3] + skipped[-3:]])
+if wanted != 'any':
+    check(f'Only builds for {wanted} are offered', len(skipped) > 20 and all(('arm64' in s) == (wanted == 'x64') for s in skipped))
 picture(w, '1-downloads')
 offers = wait(90, lambda: green_buttons(w)) or []
 print('Download buttons in sight:', len(offers))

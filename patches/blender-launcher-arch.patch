@@ -1,0 +1,88 @@
+diff --git a/source/modules/platform_utils.py b/source/modules/platform_utils.py
+index c5ab6cfb..61abcf0d 100644
+--- a/source/modules/platform_utils.py
++++ b/source/modules/platform_utils.py
+@@ -27,8 +27,36 @@ def get_platform() -> Literal["Windows", "Linux", "macOS"]:
+     return platforms[sys.platform]
+ 
+ 
++def is_windows_on_arm() -> bool:
++    if sys.platform != "win32":
++        return False
++
++    import ctypes
++    from ctypes import wintypes
++
++    kernel32 = ctypes.WinDLL("kernel32")
++    if not hasattr(kernel32, "IsWow64Process2"):
++        return False
++
++    ushort_pointer = ctypes.POINTER(wintypes.USHORT)
++    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
++    kernel32.IsWow64Process2.argtypes = [wintypes.HANDLE, ushort_pointer, ushort_pointer]
++    process_machine, native_machine = wintypes.USHORT(), wintypes.USHORT()
++    if not kernel32.IsWow64Process2(
++        kernel32.GetCurrentProcess(), ctypes.byref(process_machine), ctypes.byref(native_machine)
++    ):
++        return False
++
++    IMAGE_FILE_MACHINE_ARM64 = 0xAA64
++    return native_machine.value == IMAGE_FILE_MACHINE_ARM64
++
++
+ @cache
+ def get_architecture() -> str:
++    # platform.machine() can say AMD64 when an x64 build runs on an Arm PC
++    if is_windows_on_arm():
++        return "arm64"
++
+     return platform.machine().lower()
+ 
+ 
+diff --git a/tests/backend/test_platform_utils.py b/tests/backend/test_platform_utils.py
+new file mode 100644
+index 00000000..c234719d
+--- /dev/null
++++ b/tests/backend/test_platform_utils.py
+@@ -0,0 +1,41 @@
++import ctypes
++import platform
++import sys
++from types import SimpleNamespace
++
++import pytest
++
++from source.modules import platform_utils
++
++
++@pytest.mark.parametrize(
++    ("native_machine", "succeeds", "expected"),
++    [
++        (0xAA64, 1, "arm64"),
++        (0x8664, 1, "amd64"),
++        (0xAA64, 0, "amd64"),
++        (None, 0, "amd64"),
++    ],
++)
++def test_get_architecture_asks_windows(monkeypatch, native_machine, succeeds, expected):
++    def is_wow64_process2(_process, _process_machine, native):
++        ctypes.cast(native, ctypes.POINTER(ctypes.c_ushort))[0] = native_machine
++        return succeeds
++
++    kernel32 = SimpleNamespace(GetCurrentProcess=lambda: -1)
++    if native_machine is not None:
++        kernel32.IsWow64Process2 = is_wow64_process2
++
++    monkeypatch.setattr(ctypes, "WinDLL", lambda _name: kernel32, raising=False)
++    monkeypatch.setattr(sys, "platform", "win32")
++    monkeypatch.setattr(platform, "machine", lambda: "AMD64")
++
++    assert platform_utils.get_architecture.__wrapped__() == expected
++
++
++@pytest.mark.parametrize(("platform_name", "machine"), [("linux", "x86_64"), ("darwin", "arm64")])
++def test_get_architecture_other_systems(monkeypatch, platform_name, machine):
++    monkeypatch.setattr(sys, "platform", platform_name)
++    monkeypatch.setattr(platform, "machine", lambda: machine)
++
++    assert platform_utils.get_architecture.__wrapped__() == machine
