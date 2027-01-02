@@ -1,11 +1,11 @@
-# Does Clementine end with an error when it plays short files many times? For Arm64, x64, and the released x64 version on both machines. Uses the installers of an earlier run of b8-clementine.yml. Publishes nothing.
-name: Clementine, play many times
+# Does Clementine crash when it quits while it plays a file? For Arm64 and x64, and x64 on the Arm64 machine. Uses the installers of an earlier run of b8-clementine.yml. Publishes nothing.
+name: Clementine, quit many times
 'on':
   workflow_dispatch:
     inputs:
       from:
         description: The run that built the installers
-        default: '53210823659'
+        default: '53224539298'
         type: string
       times:
         description: How often each file is played
@@ -18,7 +18,7 @@ permissions:
   contents: read
   actions: read
 env:
-  FROM: ${{ inputs.from || '53210823659' }}
+  FROM: ${{ inputs.from || '53224539298' }}
 jobs:
   repeat:
     name: ${{ matrix.what }} on ${{ matrix.os }}
@@ -35,20 +35,17 @@ jobs:
           - {what: Arm64 (2), os: windows-11-arm, artifact: release_mingw-arm64, symbols: symbols-windows-arm64}
           - {what: x64, os: windows-latest, artifact: release_mingw, symbols: symbols-windows}
           - {what: x64, os: windows-11-arm, artifact: release_mingw, symbols: symbols-windows}
-          - {what: Released x64 1.4.12, os: windows-latest, artifact: '', symbols: ''}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v8.0.2
-        if: matrix.artifact
         with:
           name: ${{ matrix.artifact }}
           path: installer
           run-id: ${{ env.FROM }}
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v8.0.2
-        if: matrix.symbols
         with:
           name: ${{ matrix.symbols }}
           path: symbols
@@ -62,10 +59,7 @@ jobs:
           run-id: '53218349761'
           github-token: ${{ github.token }}
       - name: Install and play
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          if (-not (Test-Path installer)) { gh release download 1.4.12 -R clementine-player/Clementine -p 'ClementineSetup-*.exe' -D installer }
           Start-Process -Wait (Get-Item installer/*.exe).FullName /S
           Remove-Item tones/results/music/beep.*
           python scripts/clementine/repeat.py "$env:ProgramFiles\Clementine\clementine.exe" (Get-Item tones/results/music).FullName ${{ inputs.times || '40' }} "$PWD\symbols"
