@@ -28,9 +28,9 @@ def load(on):
 
 class App:
     def __init__(self, *args):
-        self.lines, self.seen = queue.Queue(), []
+        self.lines, self.seen, self.told = queue.Queue(), [], None
         self.p = subprocess.Popen([str(exe), *map(str, args)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
-        threading.Thread(target=self.read, daemon=True).start()
+        self.reader = threading.Thread(target=self.read, daemon=True); self.reader.start()
 
     def read(self):
         for line in self.p.stdout: self.lines.put((time.monotonic(), line.decode('utf-8', 'replace').rstrip()))
@@ -52,15 +52,18 @@ class App:
     def tell(self, *lines):
         part = work / 'command.part'
         part.write_text('\n'.join(lines) + '\n', 'utf-8', newline='\n'); part.replace(work / 'command.txt')
+        if 'quit' in lines: self.told = time.monotonic()
 
     def end(self, since=None):
         """Waits for the end. Returns the exit code or 'hangs', and the seconds since the app was told to quit"""
         try: code = self.p.wait(LIMIT); done = time.monotonic()
         except subprocess.TimeoutExpired: self.p.kill(); self.p.wait(); code, done = 'hangs', time.monotonic()
-        time.sleep(0.2)
+        self.reader.join(10)
         while not self.lines.empty():
             when, line = self.lines.get(); self.seen.append(line)
             if since is None and 'PW quits' in line: since = when
+        # Two processes that write at once can garble the line
+        since = since or self.told
         if since is None: return f'{code}, and never told to quit', 0
         return code, done - since
 
@@ -77,6 +80,9 @@ def note(what, app, code, seconds, more=''):
     watcher = code != 0 and any("Destroyed while thread 'Library watcher'" in s for s in app.seen)
     if watcher: more = (more + ' Library watcher still running').strip()
     results.append({'what': what, 'busy': bool(busy), 'code': code, 'seconds': seconds, 'warnings': warnings, 'more': more})
+    if code == 0 and seconds > 3:
+        print(f'--- SLOW {what}, busy: {bool(busy)}, {seconds:.1f} s')
+        print('\n'.join('    ' + s[:160] for s in app.seen[-400:] if any(x in s for x in ('PW quits', 'Closing worker', 'Killing worker', 'setPriority'))), flush=True)
     if code != 0 or more.startswith('BROKEN'):
         print(f'--- {what}, busy: {bool(busy)}, code {hex(code & 0xffffffff) if isinstance(code, int) else code}, {seconds:.1f} s {more}')
         print('\n'.join('    ' + s[:220] for s in app.seen[-8:]), flush=True)
@@ -126,22 +132,23 @@ for n in range(6):
     load(n % 2)
     for delay in (0, 0.1, 0.3, 1):
         fresh(); a = App() if delay else None
-        if not delay: (work / 'command.txt').write_text('quit\n'); a = App()
+        if not delay: (work / 'command.txt').write_text('quit\n', newline='\n'); a = App()
         elif a.wait_for('PW is ready'): time.sleep(delay); a.tell('quit')
         note('start', a, *a.end())
 
-# 3. Quit during a library scan: 3000 songs that the library hasn't seen yet
+# 3. Quit during a library scan: 6000 songs that the library hasn't seen yet
 library = work / 'library'
 beep = without_tag((sounds / 'beep.mp3').read_bytes())
-for n in range(3000):
+for n in range(6000):
     d = library / f'album {n // 20}'; d.mkdir(parents=True, exist_ok=True)
     (d / f'{n}.mp3').write_bytes(tag(frame(b'TIT2', b'\0Song %d' % n) + frame(b'TALB', b'\0Album %d' % (n // 20))) + beep)
 plain = work / 'plain'; shutil.copytree(template, plain)
 db = sqlite3.connect(database); db.execute('INSERT INTO directories (path, subdirs) VALUES (?, 1)', (library.as_posix(),)); db.commit(); db.close()
 for n in range(12):
     load(n % 2); fresh(); a = App()
-    found = a.wait_for('Reading tags from', count=20 + 40 * (n // 2)); a.tell('quit')
-    note('scan' if found else 'scan (NOT SCANNING)', a, *a.end())
+    a.wait_for('Reading tags from', count=10 + 20 * (n // 2), limit=40); a.tell('quit'); result = a.end()
+    read = sum('Reading tags from' in s for s in a.seen)
+    note('scan' if 0 < read < 6000 else 'scan (NOT SCANNING)', a, *result)
 shutil.rmtree(template); shutil.copytree(plain, template)
 
 # 4. Quit while covers load from the songs themselves: 400 covers with 3 MB each
