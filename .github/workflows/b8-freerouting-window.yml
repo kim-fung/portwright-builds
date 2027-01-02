@@ -84,7 +84,7 @@ jobs:
           Send-ToApp '^s'; Use-Dialog C:\board\saved.dsn -Title Save; Start-Sleep 3; if ((Get-Item C:\board\saved.dsn).Length -lt 500) { throw 'Not saved' }; Write-Host 'Saved'; Close-App
         }
         foreach ($from in 'Explorer', 'Stay', 'Exit') { Test-Session "drop, $from" { Start-Board; Drop-File $small -From $from -Title Issue957; Read-Windows 2; Drop-File $big -From $from -Title DAC2020; Close-App } }
-        foreach ($n in 1, 2) { foreach ($from in 'DieAtDrop', 'DieInRead') { Test-Session "drop, $from, $n" { Start-Board; Drop-File $small -From $from; Start-Sleep 5; Test-App; Read-Windows 1; Close-App } } }
+        foreach ($n in 1, 2) { foreach ($from in 'DieAtDrop', 'DieInRead') { Test-Session "drop, $from, $n" { Start-Board; Drop-File $small -From $from; Start-Sleep 5; Test-App; Read-Windows 1; if (Get-Dialogs) { Use-Question '{ENTER}' -Title Error; Write-Host 'Freerouting showed an error and goes on' }; Close-App } } }
         Show-Sessions -Report
     - if: always()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
