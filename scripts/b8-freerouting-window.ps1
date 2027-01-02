@@ -82,7 +82,7 @@ foreach ($case in $Cases) {
       Start-Process explorer.exe C:\drop; Start-Sleep 8
       $win = $UIA::RootElement.FindAll('Children', $any) | Where-Object { $_.Current.ClassName -eq 'CabinetWClass' } | Select-Object -First 1
       if (-not $win) { Shot 'explorer'; throw 'no Explorer window' }
-      [void][W]::SetWindowPos([IntPtr]$win.Current.NativeWindowHandle, [IntPtr]::Zero, 0, 0, 415, 600, 0); Start-Sleep 2
+      [void][W]::SetWindowPos([IntPtr]$win.Current.NativeWindowHandle, [IntPtr]::new(-1), 0, 0, 415, 600, 0); Clear-Screen; Start-Sleep 2
       $item = $win.FindAll('Descendants', [Windows.Automation.PropertyCondition]::new($UIA::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem)) | Where-Object { $_.Current.Name -like 'Issue957*' } | Select-Object -First 1
       Shot 'explorer'; if (-not $item) { throw 'no file in the Explorer window' }
       $r = $item.Current.BoundingRectangle; $old = Title; $x, $y = Target

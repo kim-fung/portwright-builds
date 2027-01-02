@@ -47,17 +47,16 @@ jobs:
         "Bundled Java: $((Get-Item "$(Split-Path $exe)\runtime\bin\server\jvm.dll").VersionInfo | ForEach-Object { "$($_.ProductVersion), $($_.CompanyName)" })"
         New-Item -ItemType Directory C:\board | Out-Null
         Copy-Item fr\fixtures\Issue508-DAC2020_bm01.dsn, fr\fixtures\Issue957-smoke-ldo-led.dsn C:\board
-    - uses: actions/setup-java@v5
-      if: matrix.java
-      with:
-        distribution: microsoft
-        java-version: ${{ matrix.java }}
     - name: Replace the bundled Java
       if: matrix.java
       run: |-
+        $ProgressPreference = 'SilentlyContinue'; $zip = "microsoft-jdk-${{ matrix.java }}-windows-aarch64.zip"
+        Invoke-WebRequest "https://aka.ms/download-jdk/$zip" -OutFile $zip
+        if ((Get-FileHash $zip).Hash -ne '9496942df521995517b86a0148912b250e503e30660a1ff3feb37a76013e505a') { throw 'Unexpected checksum' }
+        Expand-Archive $zip jdk; $jdk = (Get-ChildItem jdk -Directory).FullName
         $app = Split-Path (Get-Content "$env:RUNNER_TEMP\app.txt").Trim(); Get-Process freerouting -ErrorAction Ignore | Stop-Process -Force
         Remove-Item "$app\runtime" -Recurse -Force
-        & "$env:JAVA_HOME\bin\jlink.exe" -p "$env:JAVA_HOME\jmods" --add-modules java.desktop,java.logging,java.management,java.net.http,java.sql,java.xml,jdk.crypto.ec,jdk.crypto.mscapi,jdk.management --strip-debug --no-header-files --no-man-pages --strip-native-commands --vm=server --output "$app\runtime"
+        & "$jdk\bin\jlink.exe" -p "$jdk\jmods" --add-modules java.desktop,java.logging,java.management,java.net.http,java.sql,java.xml,jdk.crypto.ec,jdk.crypto.mscapi,jdk.management --strip-debug --no-header-files --no-man-pages --strip-native-commands --vm=server --output "$app\runtime"
         "Bundled Java now: $((Get-Item "$app\runtime\bin\server\jvm.dll").VersionInfo.ProductVersion)"
     - name: Use the window
       timeout-minutes: 25
