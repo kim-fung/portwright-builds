@@ -24,6 +24,8 @@ function Wait-For($what, [scriptblock]$test, $seconds = 30) { foreach ($i in 1..
 function Title { $t = [Text.StringBuilder]::new(300); [void][W]::GetWindowText($main, $t, 300); "$t" }
 function Windows-Of-App { $UIA::RootElement.FindAll('Children', [Windows.Automation.PropertyCondition]::new($UIA::ProcessIdProperty, $app.Id)) }
 function Read-Windows($what) { foreach ($w in Windows-Of-App) { $all = $w.FindAll('Subtree', $any); foreach ($e in $all) { [void]$e.Current.Name; [void]$e.GetSupportedPatterns() }; Write-Host "  read $what, '$($w.Current.Name)': $($all.Count) elements" } }
+# A setup page and the Start menu cover the screen of a new machine, and WSL opens a window.
+function Clear-Screen { Get-Process StartMenuExperienceHost, WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost*, wsl -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore; Start-Sleep 2 }
 function Front { $r = [W+R]::new(); [void][W]::GetWindowRect($main, [ref]$r); [void][W]::SetCursorPos($r.L + 330, $r.T + 14); [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100; [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 700 }
 function Dialog($title) { Wait-For "dialog '$title'" { Windows-Of-App | ForEach-Object { $_; $_.FindAll('Children', $any) } | Where-Object { $_.Current.Name -eq $title } | Select-Object -First 1 } 15 }
 function Drag($x1, $y1, $x2, $y2) {
@@ -36,7 +38,7 @@ function Target { $r = [W+R]::new(); [void][W]::GetWindowRect($main, [ref]$r); [
 function Drop-From-Program($file, $after) {
   $old = Title; $out = "$Results\source.txt"; Remove-Item $out -ErrorAction Ignore
   $src = Start-Process pwsh -ArgumentList '-NoProfile', '-STA', '-File', "$PSScriptRoot\b8-drag-source.ps1", '-File', $file, '-After', $after, '-Result', $out -NoNewWindow -PassThru
-  Start-Sleep 7; $x, $y = Target; if ($after -eq 'stay') { Shot 'source' }
+  Start-Sleep 5; Clear-Screen; $x, $y = Target; if ($after -eq 'stay') { Shot 'source' }
   Drag 120 100 $x $y; Release
   Write-Host "  dropped $(Split-Path $file -Leaf), source ($after) says: $(Get-Content $out -ErrorAction Ignore), source ended: $($src.HasExited)"
   if ($after -ne 'kill') { [void](Wait-For "new title after the drop (was '$old')" { (Title) -ne $old }); Write-Host "  title: $(Title)" } else { Start-Sleep 5; Write-Host "  title: $(Title)" }
@@ -53,6 +55,7 @@ foreach ($case in $Cases) {
   if (-not $app -or $main -eq [IntPtr]::Zero) { Shot "no-window-$case"; Get-Process freerouting -ErrorAction Ignore | Stop-Process -Force; $summary += "${case}: no window"; continue }
   [void]$app.Handle; Start-Sleep 5; Write-Host "  title: $(Title)"
   if ($case -ne 'read') { foreach ($w in Windows-Of-App) { if ($w.Current.Name -eq 'General Settings') { [void][W]::PostMessage([IntPtr]$w.Current.NativeWindowHandle, 16, [IntPtr]::Zero, [IntPtr]::Zero) } } }
+  Clear-Screen
   [void][W]::ShowWindow($main, 9); [void][W]::SetWindowPos($main, [IntPtr]::new(-1), 420, 0, 600, 700, 0); Start-Sleep 1; Front
   try {
     if ($case -eq 'read') { foreach ($i in 1..8) { Read-Windows "round $i"; Start-Sleep 2; if ($app.HasExited) { throw 'the app ended' } } }
