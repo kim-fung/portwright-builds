@@ -5,7 +5,7 @@ name: Clementine, quit many times
     inputs:
       from:
         description: The run that built the installers
-        default: '53224539298'
+        default: '53232662496'
         type: string
       times:
         description: How often each file is played
@@ -18,7 +18,7 @@ permissions:
   contents: read
   actions: read
 env:
-  FROM: ${{ inputs.from || '53224539298' }}
+  FROM: ${{ inputs.from || '53232662496' }}
 jobs:
   repeat:
     name: ${{ matrix.what }} on ${{ matrix.os }}
