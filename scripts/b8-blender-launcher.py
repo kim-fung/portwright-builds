@@ -23,7 +23,7 @@ def machine(file):
 
 def clear(): subprocess.run(['powershell', '-Command', 'Get-Process WWAHost, UserOOBEBroker, CloudExperienceHost*, wsl -ErrorAction Ignore | Stop-Process -Force'], capture_output=True)  # windows of a new machine that cover the screen
 def log(): return log_file.read_text('utf-8', 'replace') if log_file.exists() else ''
-def stop(): subprocess.run('taskkill /f /im "Blender Launcher.exe" & taskkill /f /im "Blender Launcher Updater.exe" & taskkill /f /im blender.exe', shell=True, capture_output=True)
+def stop(): subprocess.run(['powershell', '-Command', "Get-Process 'Blender Launcher', 'Blender Launcher Updater', blender -ErrorAction Ignore | Stop-Process -Force"], capture_output=True)  # tasklist and taskkill need WMI, which one test stops
 def wait(seconds, test):
     for _ in range(seconds // 3):
         r = test()
@@ -31,7 +31,7 @@ def wait(seconds, test):
         time.sleep(3)
 
 def window():
-    for pid in map(int, re.findall(r'"Blender Launcher.exe","(\d+)"', subprocess.run(['tasklist', '/fo', 'csv'], capture_output=True, text=True).stdout)):
+    for pid in map(int, subprocess.run(['powershell', '-Command', "(Get-Process 'Blender Launcher' -ErrorAction Ignore).Id"], capture_output=True, text=True).stdout.split()):
         try:
             for w in Application(backend='uia').connect(process=pid).windows():
                 if w.descendants(control_type='TabItem'): return w
