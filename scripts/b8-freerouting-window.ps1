@@ -47,10 +47,10 @@ $summary = @()
 foreach ($case in $Cases) {
   Write-Host "## $case"; $problem = ''; $start = Get-Date
   Start-Process $Path '-de C:\board\Issue508-DAC2020_bm01.dsn --feature_flags.offline_mode=true' -WorkingDirectory C:\crash
-  $app = $null; foreach ($i in 1..60) { Start-Sleep 1; $app = Get-Process freerouting -ErrorAction Ignore | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1; if (-not $app) { continue }
-    $main = [IntPtr]::Zero; foreach ($w in Windows-Of-App) { if ($w.Current.Name -match ' - Freerouting') { $main = [IntPtr]$w.Current.NativeWindowHandle } }
+  $app = $null; foreach ($i in 1..60) { Start-Sleep 1; 
+    $main = [IntPtr]::Zero; foreach ($w in $UIA::RootElement.FindAll('Children', $any)) { if ($w.Current.Name -match ' - Freerouting v') { $main = [IntPtr]$w.Current.NativeWindowHandle; $app = Get-Process -Id $w.Current.ProcessId } }
     if ($main -ne [IntPtr]::Zero -and (Title) -match 'DAC2020') { break } }
-  if (-not $app -or $main -eq [IntPtr]::Zero) { Write-Host 'RESULT no window'; $summary += "${case}: no window"; continue }
+  if (-not $app -or $main -eq [IntPtr]::Zero) { Shot "no-window-$case"; Get-Process freerouting -ErrorAction Ignore | Stop-Process -Force; $summary += "${case}: no window"; continue }
   [void]$app.Handle; Start-Sleep 5; Write-Host "  title: $(Title)"
   if ($case -ne 'read') { foreach ($w in Windows-Of-App) { if ($w.Current.Name -eq 'General Settings') { [void][W]::PostMessage([IntPtr]$w.Current.NativeWindowHandle, 16, [IntPtr]::Zero, [IntPtr]::Zero) } } }
   [void][W]::ShowWindow($main, 9); [void][W]::SetWindowPos($main, [IntPtr]::new(-1), 420, 0, 600, 700, 0); Start-Sleep 1; Front

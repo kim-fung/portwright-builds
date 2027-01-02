@@ -6,7 +6,7 @@ $form.Add_QueryContinueDrag({ if ($After -eq 'kill' -and $_.Action -eq 'Drop') {
 $form.Add_MouseDown({
   $list = [Collections.Specialized.StringCollection]::new(); [void]$list.Add($File)
   $data = [Windows.Forms.DataObject]::new(); $data.SetFileDropList($list)
-  $effect = $form.DoDragDrop($data, 'Copy')
+  $effect = $form.DoDragDrop($data, 'Copy, Move')
   "$effect" > $Result
   if ($After -eq 'exit') { [Diagnostics.Process]::GetCurrentProcess().Kill() }
 })
