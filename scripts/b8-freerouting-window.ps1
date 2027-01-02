@@ -28,6 +28,13 @@ function Read-Windows($what) { foreach ($w in Windows-Of-App) { $all = $w.FindAl
 function Clear-Screen { Get-Process StartMenuExperienceHost, WWAHost, UserOOBEBroker, WebExperienceHostApp, CloudExperienceHost*, wsl -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore; Start-Sleep 2 }
 function Front { $r = [W+R]::new(); [void][W]::GetWindowRect($main, [ref]$r); [void][W]::SetCursorPos($r.L + 330, $r.T + 14); [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100; [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 700 }
 function Dialog($title) { Wait-For "dialog '$title'" { Windows-Of-App | ForEach-Object { $_; $_.FindAll('Children', $any) } | Where-Object { $_.Current.Name -eq $title } | Select-Object -First 1 } 15 }
+# Clicks the title of the dialog first, in case another window took the keyboard.
+function Type-In($title, $keys) {
+  Get-Process wsl -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore; Start-Sleep 1
+  $r = (Dialog $title).Current.BoundingRectangle; [void][W]::SetCursorPos($r.X + $r.Width / 2, $r.Y + 14)
+  [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100; [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 500
+  [Windows.Forms.SendKeys]::SendWait($keys)
+}
 function Drag($x1, $y1, $x2, $y2) {
   [void][W]::SetCursorPos($x1, $y1); Start-Sleep -Milliseconds 400; [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 400
   foreach ($i in 1..30) { [void][W]::SetCursorPos($x1 + ($x2 - $x1) * $i / 30, $y1 + ($y2 - $y1) * $i / 30); [W]::mouse_event(1, 1, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40 }
@@ -61,11 +68,11 @@ foreach ($case in $Cases) {
     if ($case -eq 'read') { foreach ($i in 1..8) { Read-Windows "round $i"; Start-Sleep 2; if ($app.HasExited) { throw 'the app ended' } } }
     if ($case -eq 'dialogs') {
       Front; [Windows.Forms.SendKeys]::SendWait('^o'); [void](Dialog 'Open'); Read-Windows 'the open dialog'; Shot 'open'
-      foreach ($dir in 'C:\Windows\Web', "$env:USERPROFILE\Desktop", 'C:\board') { [Windows.Forms.SendKeys]::SendWait("^a$dir{ENTER}"); Start-Sleep 3; Write-Host "  went to $dir" }
-      $old = Title; Shot 'open-board'; [Windows.Forms.SendKeys]::SendWait("^a$($boards[0]){ENTER}")
+      foreach ($dir in 'C:\Windows\Web', "$env:USERPROFILE\Desktop", 'C:\board') { Type-In 'Open' "^a$dir{ENTER}"; Start-Sleep 3; Write-Host "  went to $dir" }
+      $old = Title; Shot 'open-board'; Type-In 'Open' "^a$($boards[0]){ENTER}"
       [void](Wait-For 'new title after opening' { (Title) -ne $old }); Write-Host "  opened, title: $(Title)"; Start-Sleep 3
       Front; [Windows.Forms.SendKeys]::SendWait('^s'); [void](Dialog 'Save'); Read-Windows 'the save dialog'; Shot 'save'
-      [Windows.Forms.SendKeys]::SendWait('^aC:\board\saved.dsn{ENTER}')
+      Type-In 'Save' '^aC:\board\saved.dsn{ENTER}'
       [void](Wait-For 'saved file' { (Test-Path C:\board\saved.dsn) -and (Get-Item C:\board\saved.dsn).Length -gt 500 }); Write-Host "  saved: $((Get-Item C:\board\saved.dsn).Length) bytes"; Remove-Item C:\board\saved.dsn
     }
     if ($case -eq 'drop') { foreach ($b in $boards[0], $boards[1], $boards[0]) { Drop-From-Program $b stay }; Shot 'drop' }

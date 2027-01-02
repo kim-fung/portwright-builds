@@ -9,13 +9,14 @@ permissions:
   actions: read
 jobs:
   window:
-    name: Window (${{ matrix.arch }})
+    name: Window (${{ matrix.arch }}${{ matrix.java && format(', with Java {0}', matrix.java) }})
     strategy:
       fail-fast: false
       matrix:
         include:
         - {arch: arm64, runner: windows-11-arm}
         - {arch: x64, runner: windows-latest}
+        - {arch: arm64, runner: windows-11-arm, java: 25.0.4}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     defaults:
@@ -46,12 +47,24 @@ jobs:
         "Bundled Java: $((Get-Item "$(Split-Path $exe)\runtime\bin\server\jvm.dll").VersionInfo | ForEach-Object { "$($_.ProductVersion), $($_.CompanyName)" })"
         New-Item -ItemType Directory C:\board | Out-Null
         Copy-Item fr\fixtures\Issue508-DAC2020_bm01.dsn, fr\fixtures\Issue957-smoke-ldo-led.dsn C:\board
+    - uses: actions/setup-java@v5
+      if: matrix.java
+      with:
+        distribution: microsoft
+        java-version: ${{ matrix.java }}
+    - name: Replace the bundled Java
+      if: matrix.java
+      run: |-
+        $app = Split-Path (Get-Content "$env:RUNNER_TEMP\app.txt").Trim(); Get-Process freerouting -ErrorAction Ignore | Stop-Process -Force
+        Remove-Item "$app\runtime" -Recurse -Force
+        & "$env:JAVA_HOME\bin\jlink.exe" -p "$env:JAVA_HOME\jmods" --add-modules java.desktop,java.logging,java.management,java.net.http,java.sql,java.xml,jdk.crypto.ec,jdk.crypto.mscapi,jdk.management --strip-debug --no-header-files --no-man-pages --strip-native-commands --vm=server --output "$app\runtime"
+        "Bundled Java now: $((Get-Item "$app\runtime\bin\server\jvm.dll").VersionInfo.ProductVersion)"
     - name: Use the window
       timeout-minutes: 25
       run: .\scripts\b8-freerouting-window.ps1 -Path (Get-Content "$env:RUNNER_TEMP\app.txt").Trim() -Results "$PWD\results"
     - if: always()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
-        name: window-${{ matrix.arch }}
+        name: window-${{ matrix.arch }}${{ matrix.java }}
         path: results
         retention-days: 14
