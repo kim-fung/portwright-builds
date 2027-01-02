@@ -5,7 +5,7 @@ name: Clementine, quit while it works
     inputs:
       rounds:
         description: How many rounds of 3 plays
-        default: '20'
+        default: '40'
         type: string
   push:
     paths:
@@ -36,6 +36,9 @@ jobs:
       CMAKE_OBJC_COMPILER_LAUNCHER: ccache
       CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
     steps:
+      # Otherwise the patches don't match the files
+      - shell: pwsh
+        run: git config --system core.autocrlf false
       - uses: msys2/setup-msys2@v2.35.0
         with:
           msystem: ${{ matrix.system }}
@@ -167,11 +170,11 @@ jobs:
       - name: Quit many times, before the fix
         if: ${{ !cancelled() }}
         timeout-minutes: 70
-        run: python3 pw-tools/scripts/clementine/quit.py before out/before quit-work tests/data ${{ inputs.rounds || '20' }}
+        run: python3 pw-tools/scripts/clementine/quit.py before out/before quit-work tests/data ${{ inputs.rounds || '40' }}
       - name: Quit many times, with the fix
         if: ${{ !cancelled() }}
         timeout-minutes: 70
-        run: python3 pw-tools/scripts/clementine/quit.py after out/after quit-work tests/data ${{ inputs.rounds || '20' }}
+        run: python3 pw-tools/scripts/clementine/quit.py after out/after quit-work tests/data ${{ inputs.rounds || '40' }}
       - name: Every try with the fix has to end well
         run: |
           python3 - <<'END'
@@ -302,11 +305,11 @@ jobs:
       - name: Quit many times, before the fix
         if: ${{ !cancelled() }}
         timeout-minutes: 70
-        run: python3 pw-tools/scripts/clementine/quit.py before out/before quit-work tests/data ${{ inputs.rounds || '20' }}
+        run: python3 pw-tools/scripts/clementine/quit.py before out/before quit-work tests/data ${{ inputs.rounds || '40' }}
       - name: Quit many times, with the fix
         if: ${{ !cancelled() }}
         timeout-minutes: 70
-        run: python3 pw-tools/scripts/clementine/quit.py after out/after quit-work tests/data ${{ inputs.rounds || '20' }}
+        run: python3 pw-tools/scripts/clementine/quit.py after out/after quit-work tests/data ${{ inputs.rounds || '40' }}
       - name: Every try with the fix has to end well
         run: |
           python3 - <<'END'
@@ -436,11 +439,11 @@ jobs:
       - name: Quit many times, before the fix
         if: ${{ !cancelled() }}
         timeout-minutes: 70
-        run: python3 pw-tools/scripts/clementine/quit.py before out/before quit-work tests/data ${{ inputs.rounds || '20' }}
+        run: python3 pw-tools/scripts/clementine/quit.py before out/before quit-work tests/data ${{ inputs.rounds || '40' }}
       - name: Quit many times, with the fix
         if: ${{ !cancelled() }}
         timeout-minutes: 70
-        run: python3 pw-tools/scripts/clementine/quit.py after out/after quit-work tests/data ${{ inputs.rounds || '20' }}
+        run: python3 pw-tools/scripts/clementine/quit.py after out/after quit-work tests/data ${{ inputs.rounds || '40' }}
       - name: Every try with the fix has to end well
         run: |
           python3 - <<'END'
