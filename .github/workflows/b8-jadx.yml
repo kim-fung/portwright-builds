@@ -169,9 +169,16 @@ jobs:
           Start-App $exe $names; Drop-File C:\sample\small.apk -From Explorer -Title small; Read-Windows 2
           Save-And-Open C:\out\two.jadx; Read-Windows 2; Close-App -Dialogs $close
         }
-        foreach ($i in 1..3) {
-          Test-Session "File from a program that ends after the drop, $i" {
-            Start-App $exe $names; Drop-File C:\sample\small.apk -From Quitting -Title small; Read-Windows 3; Close-App -Dialogs $close
+        Test-Session 'File from a program that ends after the drop' {
+          Start-App $exe $names; Drop-File C:\sample\small.apk -From Exit -Title small; Read-Windows 2; Close-App -Dialogs $close
+        }
+        # The next file has to arrive after that
+        foreach ($i in 1..2) {
+          foreach ($how in 'DieAtDrop', 'DieInRead') {
+            Test-Session "File from a program that dies: $how, $i" {
+              Start-App $exe $names; Drop-File C:\sample\small.apk -From $how; Start-Sleep 5; Test-App; Read-Windows 2
+              Drop-File C:\sample\small.apk -Title small; Close-App -Dialogs $close
+            }
           }
         }
         Show-Sessions -Report:($env:REPORT -eq 'true')

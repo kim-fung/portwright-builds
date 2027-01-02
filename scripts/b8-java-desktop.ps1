@@ -4,7 +4,7 @@
 #   Test-Session 'drop from Explorer' {
 #     Start-App C:\app\app.exe -Process app, javaw        # waits for the window
 #     Read-Windows 5
-#     Drop-File C:\sample\a.apk -From Explorer -Title a    # or Program, or Quitting (ends right after the drop); waits for the title
+#     Drop-File C:\sample\a.apk -From Explorer -Title a    # waits for the title; or from a small program of its own, see b8-java-drag.ps1
 #     Send-ToApp '^o'; Use-Dialog C:\sample\b.dex         # waits for a dialog, reads it, types the path and Enter
 #     Close-App -Dialogs { Use-Question '%n' }            # leave -Dialogs out if the app asks nothing
 #   }
@@ -98,7 +98,7 @@ function Set-DialogFront([IntPtr]$Dialog) {
 # For a question: waits for it and presses the keys of the answer
 function Use-Question([string]$Keys, [string]$Title = '.') { $d = Wait-Dialog $Title; Set-DialogFront $d; Save-Picture 'question'; Send-Keys $Keys; Wait-Gone $d }
 function Wait-Gone([IntPtr]$Dialog) {
-  foreach ($i in 1..20) { Start-Sleep 1; Test-App; if ((Get-Dialogs) -notcontains $Dialog) { return } }
+  foreach ($i in 1..20) { Start-Sleep 1; if ($Closing -and $App.HasExited) { return }; Test-App; if ((Get-Dialogs) -notcontains $Dialog) { return } }
   Save-Picture 'still-open'; throw 'The dialog is still open'
 }
 # For the open and save dialogs of Windows and of Java: both have Alt+N for the file name
@@ -114,7 +114,7 @@ function Push-Mouse([int]$X1, [int]$Y1, [int]$X2, [int]$Y2) {
   foreach ($s in 1..40) { $null = [Desk]::SetCursorPos($X1 + ($X2 - $X1) * $s / 40, $Y1 + ($Y2 - $Y1) * $s / 40); [Desk]::mouse_event(1, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40 }
   Start-Sleep 1; Save-Picture 'dragging'; [Desk]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 2
 }
-function Drop-File([string]$File, [ValidateSet('Program', 'Quitting', 'Explorer')][string]$From = 'Program', [string]$Title, [int]$X = 800, [int]$Y = 450) {
+function Drop-File([string]$File, [ValidateSet('Stay', 'Exit', 'DieAtDrop', 'DieInRead', 'Explorer')][string]$From = 'Stay', [string]$Title, [int]$X = 800, [int]$Y = 450) {
   # With -Title: waits for the title that shows that the file is open, and tries up to three times
   foreach ($try in 1..3) {
     Start-Drop $File $From $X $Y; if (-not $Title) { return }
@@ -138,27 +138,29 @@ function Start-Drop([string]$File, [string]$From, [int]$X, [int]$Y) {
     Push-Mouse ($r.Left + 30) ($r.Top + $r.Height / 2) $X $Y
     try { $w.Quit() } catch { Write-Host "Explorer: $($_.Exception.Message)" }
   } else {
-    Remove-Item "$env:TEMP\drag-result.txt" -ErrorAction Ignore
-    $a = "-NoProfile -STA -File `"$PSScriptRoot\b8-drag-source.ps1`" -File `"$File`""; if ($From -eq 'Quitting') { $a += ' -Quit' }
-    $s = Start-Process powershell.exe $a -PassThru -NoNewWindow; Start-Sleep 6
+    $out = "$env:TEMP\drag-$(Get-Random).txt"
+    $s = Start-Process powershell.exe "-NoProfile -STA -File `"$PSScriptRoot\b8-java-drag.ps1`" -File `"$File`" -After $From -Result `"$out`"" -PassThru -NoNewWindow; $null = $s.Handle
+    foreach ($i in 1..30) { Start-Sleep 1; if ([Wins]::Of($s.Id) | Where-Object { [Wins]::Title($_) -eq 'Drag source' }) { break } }; Start-Sleep 2
     Push-Mouse 130 90 $X $Y
-    Write-Host "Drop from a program: $(Get-Content "$env:TEMP\drag-result.txt" -ErrorAction Ignore), it has ended: $($s.HasExited)"
+    foreach ($i in 1..10) { if (Test-Path $out) { break }; Start-Sleep 1 }; Start-Sleep 1
+    Write-Host "Drop from a program: $(Get-Content $out -ErrorAction Ignore), it has ended: $($s.HasExited)"
+    if (-not (Test-Path $out)) { Write-Host 'The mouse did not start a drag' }
     if (-not $s.HasExited) { Stop-Process -Id $s.Id -Force }
   }
   Write-Host "Dropped $File ($From)"; Save-Picture 'dropped'; Test-App
 }
 # Closes the window like a person. Java must not write a crash log while it ends.
 function Close-App([int]$Seconds = 30, [scriptblock]$Dialogs) {
-  $null = [Wins]::PostMessageW($Main, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
+  $script:Closing = $true; $null = [Wins]::PostMessageW($Main, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
   if ($Dialogs) { & $Dialogs }
   foreach ($i in 1..$Seconds) { Start-Sleep 1; if ($App.HasExited) { break } }
   Start-Sleep 2; $log = Get-ChildItem $CrashDir -Filter hs_err_*.log
   if ($log) { Test-App }
   if (-not $App.HasExited) { Save-Picture 'not-closed'; throw 'The app did not close' }
-  Write-Host "Closed, exit code $($App.ExitCode)"
+  Write-Host "Closed, exit code $($App.ExitCode)"; if ($App.ExitCode) { throw "Exit code $($App.ExitCode) at the end" }
 }
 function Test-Session([string]$Name, [scriptblock]$Steps) {
-  Write-Host "##[group]$Name"; $result = 'ok'; Get-ChildItem $CrashDir -Filter hs_err_*.log | Remove-Item -Force
+  Write-Host "##[group]$Name"; $result = 'ok'; $script:Closing = $false; Get-ChildItem $CrashDir -Filter hs_err_*.log | Remove-Item -Force
   try { $ErrorActionPreference = 'Stop'; & $Steps } catch { $result = $_.Exception.Message; Write-Host "$_ $($_.ScriptStackTrace)"; try { Save-Picture 'failed' } catch {} }
   if ($script:App -and -not $App.HasExited) { Stop-Process -Id $App.Id -Force -ErrorAction Ignore }
   $script:App = $null; Start-Sleep 3
