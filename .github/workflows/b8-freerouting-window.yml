@@ -18,7 +18,7 @@ jobs:
         - {arch: x64, runner: windows-latest}
         - {arch: arm64, runner: windows-11-arm, java: 25.0.4}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
+    timeout-minutes: 50
     defaults:
       run:
         shell: pwsh
@@ -59,8 +59,33 @@ jobs:
         & "$jdk\bin\jlink.exe" -p "$jdk\jmods" --add-modules java.desktop,java.logging,java.management,java.net.http,java.sql,java.xml,jdk.crypto.ec,jdk.crypto.mscapi,jdk.management --strip-debug --no-header-files --no-man-pages --strip-native-commands --vm=server --output "$app\runtime"
         "Bundled Java now: $((Get-Item "$app\runtime\bin\server\jvm.dll").VersionInfo.ProductVersion)"
     - name: Use the window
-      timeout-minutes: 25
-      run: .\scripts\b8-freerouting-window.ps1 -Path (Get-Content "$env:RUNNER_TEMP\app.txt").Trim() -Results "$PWD\results"
+      timeout-minutes: 30
+      env:
+        DRAG_EFFECT: Copy, Move
+        RESULTS: ${{ github.workspace }}\results
+      run: |-
+        . .\scripts\b8-java-desktop.ps1
+        $exe = (Get-Content "$env:RUNNER_TEMP\app.txt").Trim(); $small = 'C:\board\Issue957-smoke-ldo-led.dsn'; $big = 'C:\board\Issue508-DAC2020_bm01.dsn'
+        # Freerouting has a second process with a console, and a second window with settings
+        function Start-Board {
+          Start-App $exe -Process freerouting -Arguments "-de $big --feature_flags.offline_mode=true"
+          foreach ($i in 1..60) {
+            foreach ($p in Get-Process freerouting) { foreach ($w in [Wins]::Of($p.Id)) { if ([Wins]::Title($w) -match 'DAC2020.* - Freerouting v') { $script:App = $p; $script:Main = $w } } }
+            if ([Wins]::Title($Main) -match 'DAC2020.* - Freerouting v') { break }; Start-Sleep 1
+          }
+          if ([Wins]::Title($Main) -notmatch 'DAC2020.* - Freerouting v') { throw 'No board window' }
+          $null = $App.Handle; Start-Sleep 3
+          foreach ($w in [Wins]::Of($App.Id)) { if ([Wins]::Title($w) -eq 'General Settings') { Write-Host "Read: $(Read-Window $w)"; $null = [Wins]::PostMessageW($w, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) } }
+          Start-Sleep 2; Test-App; Write-Host "Board: $([Wins]::Title($Main))"
+        }
+        Test-Session 'read the window' { Start-Board; Read-Windows 8; Close-App }
+        Test-Session 'open and save dialogs' {
+          Start-Board; Send-ToApp '^o'; Use-Dialog $small -Title Open; Wait-Title Issue957
+          Send-ToApp '^s'; Use-Dialog C:\board\saved.dsn -Title Save; Start-Sleep 3; if ((Get-Item C:\board\saved.dsn).Length -lt 500) { throw 'Not saved' }; Write-Host 'Saved'; Close-App
+        }
+        foreach ($from in 'Explorer', 'Stay', 'Exit') { Test-Session "drop, $from" { Start-Board; Drop-File $small -From $from -Title Issue957; Read-Windows 2; Drop-File $big -From $from -Title DAC2020; Close-App } }
+        foreach ($n in 1, 2) { foreach ($from in 'DieAtDrop', 'DieInRead') { Test-Session "drop, $from, $n" { Start-Board; Drop-File $small -From $from; Start-Sleep 5; Test-App; Read-Windows 1; Close-App } } }
+        Show-Sessions -Report
     - if: always()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
