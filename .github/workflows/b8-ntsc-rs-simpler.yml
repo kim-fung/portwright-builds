@@ -1,0 +1,236 @@
+# Builds the standalone app of ntsc-rs for Arm64 and x64 from a pinned commit with both changes in patches/, where the Arm64 build is a normal part of the release, with the steps of its own workflow. Then applies the effect to a picture and a video and starts the app. Publishes nothing.
+name: ntsc-rs on Windows Arm64, simpler workflow
+'on':
+  workflow_dispatch: null
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      SUFFIX: -arm64
+      ARCH: arm64
+    steps: &build
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: ntsc-rs/ntsc-rs
+        ref: 3b31af98cfd5bbb93f1030d812ede1dc5a4edaf7
+        submodules: recursive
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      shell: bash
+      run: |-
+        git apply --verbose tools/patches/ntsc-rs.patch tools/patches/ntsc-rs-simpler.patch
+        git diff --stat
+    - name: Take the steps from the changed workflow
+      shell: bash
+      run: |-
+        python -m pip install -q pyyaml
+        python - <<'EOF'
+        import os, re, yaml
+        flow = yaml.safe_load(open('.github/workflows/build-workspace.yml', encoding='utf-8'))
+        job = flow['jobs']['build-windows']
+        row = next(r for r in job['strategy']['matrix']['include'] if r['suffix'] == os.environ['SUFFIX'])
+        print(row)
+        env = dict(flow['env'], FAST_WORKSPACE='D:\\workspace')
+        with open(os.environ['GITHUB_ENV'], 'a') as f:
+            for k, v in flow['env'].items(): f.write(f'{k}={v}\n')
+        os.makedirs('D:/steps')
+        for s in job['steps']:
+            if 'run' not in s: continue
+            text = re.sub(r'\$\{\{ matrix\.(\w+) \}\}', lambda m: row[m[1]], s['run'])
+            text = re.sub(r'\$\{\{ env\.(\w+) \}\}', lambda m: env[m[1]], text)
+            text = text.replace('$' + '{{ github.workspace }}', os.environ['GITHUB_WORKSPACE'])
+            assert '$' + '{{' not in text, text
+            print('#', s['name']); print(text)
+            open('D:/steps/' + s['name'] + '.ps1', 'w', encoding='utf-8').write("$ErrorActionPreference = 'stop'\n" + text + "\nif ((Test-Path -LiteralPath variable:\\LASTEXITCODE)) { exit $LASTEXITCODE }\n")
+        EOF
+    - name: Set up workspace path
+      shell: pwsh
+      run: '& "D:\steps\Set up workspace path.ps1"'
+    - name: Copy Git repo to D drive
+      shell: pwsh
+      run: '& "D:\steps\Copy Git repo to D drive.ps1"'
+    - name: Download GStreamer packages
+      shell: pwsh
+      run: '& "D:\steps\Download GStreamer packages.ps1"'
+    - name: Install gstreamer
+      shell: pwsh
+      run: '& "D:\steps\Install gstreamer.ps1"'
+    - name: Build Windows binary
+      shell: pwsh
+      working-directory: D:\workspace
+      run: |-
+        rustc -vV
+        & "D:\steps\Build Windows binary.ps1"
+    - name: Inspect
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        python -m pip install -q "git+https://github.com/kim-fung/portwright@v0.11.0"
+        python -m portwright inspect D:\workspace\build\ntsc-rs-windows-standalone
+        exit 0
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ntsc-rs-windows-standalone-${{ env.ARCH }}
+        path: D:\workspace\build\ntsc-rs-windows-standalone
+        retention-days: 5
+        if-no-files-found: error
+    - name: Tests of the effect
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      working-directory: D:\workspace
+      run: cargo test --release -p ntsc-rs
+    - name: Build After Effects plugin
+      if: ${{ env.ARCH == 'x64' }}
+      shell: pwsh
+      working-directory: D:\workspace
+      run: '& "D:\steps\Build After Effects plugin.ps1"'
+    - name: Build OpenFX plugin
+      if: ${{ env.ARCH == 'x64' }}
+      shell: pwsh
+      working-directory: D:\workspace
+      run: |-
+        & "D:\steps\Build OpenFX plugin.ps1"
+        if (!(Test-Path ntsc-rs-ae.aex) -or !(Test-Path crates/openfx-plugin/build/NtscRs.ofx.bundle/Contents/Win64/NtscRs.ofx)) { throw 'A plugin is missing' }
+  x64:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      SUFFIX: ''
+      ARCH: x64
+    steps: *build
+  # New machines without GStreamer, so only the files of the app are used.
+  use-arm64:
+    needs: arm64
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      ARCH: arm64
+    steps: &use
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: ntsc-rs-windows-standalone-${{ env.ARCH }}
+        path: app
+    - name: Apply the effect to a picture and a video
+      shell: pwsh
+      run: |-
+        $ErrorActionPreference='Stop'; $PSNativeCommandUseErrorActionPreference=$true
+        python -m pip install -q pillow
+        New-Item -ItemType Directory out | Out-Null
+        @'
+        from PIL import Image, ImageDraw
+        im = Image.new('RGB', (640, 480))
+        d = ImageDraw.Draw(im)
+        for i, c in enumerate(['white', 'yellow', 'cyan', 'lime', 'magenta', 'red', 'blue', 'black']):
+            d.rectangle([i * 80, 0, i * 80 + 79, 359], fill=c)
+        for x in range(640):
+            d.line([x, 360, x, 479], fill=(x * 255 // 639,) * 3)
+        d.ellipse([220, 120, 420, 320], outline='black', width=6)
+        im.save('out/input.png')
+        '@ | python -
+        $cli = 'app/bin/ntsc-rs-cli.exe'
+        & $cli -i out/input.png -o out/picture.png -c png --single-frame-time 00:00.50 --duration 00:02.00
+        & $cli -i out/input.png -o out/h264.mp4 -c h264 --duration 00:02.00
+        & $cli -i out/input.png -o out/ffv1.mkv -c ffv1 --duration 00:02.00
+        'The MP4 is the input now, so this reads H.264 too.'
+        & $cli -i out/h264.mp4 -o out/twice.mp4 -c h264
+        & $cli -i out/h264.mp4 -o out/from-video.png -c png --single-frame-time 00:01.00
+        Get-ChildItem out | Format-Table Name, Length
+        @'
+        from PIL import Image, ImageChops, ImageStat
+        a = Image.open('out/input.png').convert('RGB')
+        for name in 'picture', 'from-video':
+            b = Image.open(f'out/{name}.png').convert('RGB')
+            diff = sum(ImageStat.Stat(ImageChops.difference(a, b)).mean) / 3
+            print(name, b.size, 'mean difference from the input', round(diff, 2))
+            assert b.size == a.size and 1 < diff < 80
+        '@ | python -
+        foreach ($f in 'h264.mp4', 'ffv1.mkv', 'twice.mp4') { if ((Get-Item "out/$f").Length -lt 20000) { throw "$f is too small" } }
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: ${{ !cancelled() }}
+      with:
+        name: ntsc-rs-output-${{ env.ARCH }}
+        path: out
+        retention-days: 5
+    - uses: ./tools/start-test
+      if: ${{ !cancelled() }}
+      with:
+        path: app
+        main: ntsc-rs-standalone.exe
+        window: 'true'
+        seconds: '30'
+        expect: ${{ env.ARCH }}
+        artifact: ntsc-rs-start-${{ env.ARCH }}
+    - name: Start it with the launcher
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: |-
+        Start-Process app/ntsc-rs-launcher.exe; Start-Sleep 20
+        $p = Get-Process ntsc-rs-standalone
+        $p | Format-List Path, MainWindowTitle
+        $p | Stop-Process -Force
+  use-x64:
+    needs: x64
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      ARCH: x64
+    steps: *use
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: ntsc-rs/ntsc-rs
+        ref: 3b31af98cfd5bbb93f1030d812ede1dc5a4edaf7
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Apply the patch
+      run: git apply --verbose tools/patches/ntsc-rs.patch tools/patches/ntsc-rs-simpler.patch
+    - name: Compare actionlint before and after
+      run: |-
+        lint() { docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -no-color -oneline -shellcheck= -ignore 'label "(windows-11-arm|macos-26)" is unknown' .github/workflows/build-workspace.yml | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort; }
+        lint > after.txt || true
+        git checkout -q .github
+        lint > before.txt || true
+        cat before.txt
+        diff before.txt after.txt
+    - name: Compare the jobs with those of the project
+      run: |-
+        git apply tools/patches/ntsc-rs.patch tools/patches/ntsc-rs-simpler.patch
+        git diff --stat
+        python3 -m pip install -q --break-system-packages pyyaml
+        python3 - <<'EOF'
+        import subprocess, yaml
+        path = '.github/workflows/build-workspace.yml'
+        new = yaml.safe_load(open(path))
+        old = yaml.safe_load(subprocess.run(['git', 'show', 'HEAD:' + path], capture_output=True, text=True, check=True).stdout)
+        for name in old['jobs']:
+            print(name, 'unchanged' if old['jobs'][name] == new['jobs'][name] else 'changed')
+        assert [n for n in old['jobs'] if old['jobs'][n] != new['jobs'][n]] == ['build-windows']
+        assert 'continue-on-error' not in open(path).read()
+        EOF
