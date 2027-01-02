@@ -1,0 +1,46 @@
+# Runs the project's own benchmark with several row counts in filter_plane, all on the same machine and in mixed order. Publishes nothing.
+name: ntsc-rs, speed by row count
+'on':
+  workflow_dispatch:
+    inputs:
+      systems:
+        default: '["windows-11-arm","ubuntu-24.04-arm","windows-2022","macos-26"]'
+      machines:
+        default: '[1,2,3]'
+      rounds:
+        default: '10'
+      rounds_4k:
+        default: '5'
+permissions:
+  contents: read
+jobs:
+  rows:
+    name: ${{ matrix.system }} ${{ matrix.machine }}
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ${{ fromJSON(inputs.systems) }}
+        machine: ${{ fromJSON(inputs.machines) }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: ntsc-rs/ntsc-rs
+        ref: 3b31af98cfd5bbb93f1030d812ede1dc5a4edaf7
+        persist-credentials: false
+        path: src
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        path: tools
+    - name: Build and measure
+      shell: bash
+      run: |-
+        py=python3; [ "$RUNNER_OS" = Windows ] && py=python
+        PYTHONUTF8=1 $py -u tools/scripts/b8-ntsc-rows/rows.py src ${{ inputs.rounds }} ${{ inputs.rounds_4k }} ${{ matrix.system }}-${{ matrix.machine }} ${{ matrix.machine == 1 && '--tests' || '' }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: rows-${{ matrix.system }}-${{ matrix.machine }}
+        path: result.json
+        retention-days: 5
