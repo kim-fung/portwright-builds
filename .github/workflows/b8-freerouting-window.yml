@@ -43,7 +43,7 @@ jobs:
         $p = Start-Process msiexec -ArgumentList /i, (Get-Item msi\freerouting-2.7.0-windows-${{ matrix.arch }}.msi).FullName, /qn, /norestart -Wait -PassThru; "msiexec: $($p.ExitCode)"
         $exe = (Get-ChildItem "$env:LOCALAPPDATA\freerouting", "$env:ProgramFiles\freerouting" -Filter freerouting.exe -Recurse -ErrorAction Ignore | Select-Object -First 1).FullName; $exe
         $exe > "$env:RUNNER_TEMP\app.txt"
-        Get-Content "$(Split-Path $exe)\runtime\release" | Select-String 'JAVA_RUNTIME_VERSION|IMPLEMENTOR|OS_ARCH' | ForEach-Object { "Bundled $($_.Line)" }
+        "Bundled Java: $((Get-Item "$(Split-Path $exe)\runtime\bin\server\jvm.dll").VersionInfo | ForEach-Object { "$($_.ProductVersion), $($_.CompanyName)" })"
         New-Item -ItemType Directory C:\board | Out-Null
         Copy-Item fr\fixtures\Issue508-DAC2020_bm01.dsn, fr\fixtures\Issue957-smoke-ldo-led.dsn C:\board
     - name: Use the window
